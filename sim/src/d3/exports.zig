@@ -1,3 +1,4 @@
+// (hole diff-exports :tags tools :sev wrong-behavior) out of order: the 0.17 port took the C layout off the structs they pass
 // the D3 model function by function, on the loaded car (d3_load_car), for tools/forcediff.py, groundiff.py,
 // mathdiff.py and friends
 const std = @import("std");

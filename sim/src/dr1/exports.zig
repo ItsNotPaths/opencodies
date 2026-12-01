@@ -1,3 +1,4 @@
+// (hole diff-exports) out of order: the 0.17 port took the C layout off the structs they pass; the tools are not here
 // the DR1 model function by function, for tools/dr1/fndiff.py
 const std = @import("std");
 const aero = @import("aero.zig");

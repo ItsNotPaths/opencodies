@@ -48,6 +48,7 @@ const start: body.State = .{ // wheels just touching flat ground
     .angvel = splat(0),
 };
 
+// (hole world-module :tags world :sev missing-system :needs world-core) World shares sim.zig with Sim and the C ABI
 // where the wheels find the ground: one plane per wheel until a level is loaded
 pub const World = struct {
     planes: [4]ground.Plane = ground.flat,
@@ -247,6 +248,7 @@ pub fn toAbi(s: body.State) State {
     return .{ .pos = s.pos, .axes = .{ s.axes[0], s.axes[1], s.axes[2] }, .vel = s.vel, .angvel = s.angvel };
 }
 
+// (hole abi-boundary :tags world :sev wrong-behavior) the exports trust their pointers: a null from C is undefined behavior
 // the made-up friction-circle car (sim/data/cars/hatch.zon) on flat ground, without surfaces to borrow from
 export fn sim_create() ?*Sim {
     const s = allocator.create(Sim) catch return null;

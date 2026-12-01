@@ -131,6 +131,7 @@ fn inside(f: Triangle, q: V3) bool {
     return true;
 }
 
+// (hole world-core) the same row, bounds and inverse inertia as fork/cars.zig
 // one constraint row on the body: dot(lin, v) + dot(ang, w), its summed impulse within lo..hi
 const Row = struct {
     lin: V3,
