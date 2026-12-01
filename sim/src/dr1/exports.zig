@@ -104,7 +104,8 @@ export fn dr1_force_response_tables(sys: *suspension.System, b: *const body.Rigi
 }
 
 export fn dr1_drivetrain_integrate(d: *drivetrain.Drivetrain, car: *drivetrain.CarSide, engine_torque: f32, h: f32, copy: bool) void {
-    drivetrain.integrate(d, car, engine_torque, h, copy);
+    drivetrain.integrate(d, car, engine_torque, h);
+    if (copy) drivetrain.copyBack(d, car);
 }
 
 export fn dr1_rigid_integrate(b: *body.RigidBody, dt: f32) void {

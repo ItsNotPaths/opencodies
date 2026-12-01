@@ -1,7 +1,6 @@
 // the drivetrain (DriveTrainIntegrator, *(T+0x840)): a fixed tree of components that pull the state of what
 // is below them and push torque down. engine -> clutch -> gearbox -> centre diff -> front diff -> brakes FL FR
 // -> wheels, and centre diff -> rear clutch -> rear diff -> brakes RL RR -> wheels
-const std = @import("std");
 const body = @import("body.zig");
 const math = @import("math.zig");
 
@@ -370,9 +369,9 @@ pub fn centreAngvel(d: *Drivetrain) f32 {
     return t.pull(.centre).angvel;
 }
 
-// 0xee20e0 DriveTrainIntegrator::integrate for one substep. copy: write the result back to the car (false:
-// a dry run for the stability assist; the drivetrain state still moves)
-pub fn integrate(d: *Drivetrain, car: *CarSide, engine_torque: f32, h: f32, copy: bool) void {
+// 0xee20e0 DriveTrainIntegrator::integrate for one substep; the car side only gives its inputs (the stability
+// assist's dry run). copyBack then writes the result to the car
+pub fn integrate(d: *Drivetrain, car: *CarSide, engine_torque: f32, h: f32) void {
     const t: Tree = .{ .d = d, .h = h };
     for (&d.wheels, car_wheel) |*w, i| {
         w.driving_torque = 0;
@@ -406,8 +405,10 @@ pub fn integrate(d: *Drivetrain, car: *CarSide, engine_torque: f32, h: f32, copy
         w.state.torque = w.driving_torque + w.road_torque;
         w.state.angvel = step(w.state.torque, w.state.angvel, w.state.inertia, h);
     }
-    if (!copy) return;
+}
 
+// the tail of 0xee20e0: the engine and wheel speeds and the transmission torque into the car side
+pub fn copyBack(d: *const Drivetrain, car: *CarSide) void {
     const w = math.minss(d.engine.angvel, d.rev_limit);
     car.engine_rate = if (0 > w) 0 else w;
     car.engine_rate_sum = (if (0 > w) 0 else math.maxss(0, w)) + car.engine_rate_sum;

@@ -882,7 +882,8 @@ pub fn subUpdate(sys: *System, car: Car, springs: Springs, traction: Traction, d
     }
 
     toSide(sys.*, data.*, wheels.*, car, side);
-    drivetrain.integrate(d, side, torque, dt, true);
+    drivetrain.integrate(d, side, torque, dt);
+    drivetrain.copyBack(d, side);
     for (data, wheels, 0..) |*x, *w, i| {
         x.rotation_rate = side.rotation_rate[i];
         x.forward_velocity = side.forward_velocity[i];
@@ -1181,7 +1182,7 @@ fn stabilityAssist(sys: *System, v: Vehicle, data: [4]WheelData, wheels: *[4]Whe
         sys.braking_torque[run.wheel] = math.maxss(sys.braking_torque[run.wheel], wheels[run.wheel].max_brake_torque);
         v.side.braking_torque = sys.braking_torque;
         const keep = dt.*;
-        drivetrain.integrate(dt, v.side, if (run.closed_throttle) torque_closed else torque, h, false);
+        drivetrain.integrate(dt, v.side, if (run.closed_throttle) torque_closed else torque, h);
         var score: f32 = 0;
         for (data, wheels.*, hub, 0..) |x, w, vh, i| {
             const roll = dt.wheels[(i + 2) % 4].state.angvel * w.radius; // drivetrain order FL FR RL RR
