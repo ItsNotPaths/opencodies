@@ -7,12 +7,12 @@ const V3 = vec.V3;
 const splat = vec.splat;
 const dot = vec.dot;
 
-pub const Impulse = extern struct {
+pub const Impulse = struct {
     full: V3,
     weighted: V3, // each substep impulse times the fraction of the step left after it
 };
 
-pub const Contact = extern struct { // one wheel's impulses, applied in this order
+pub const Contact = struct { // one wheel's impulses, applied in this order
     point: V3, // world
     suspension: Impulse, // along the axis, body inertia
     lateral: Impulse, // tyre inertia

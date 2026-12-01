@@ -375,6 +375,6 @@ fn clampUnit(x: f32) f32 {
 
 fn mix(a: Graph, wa: f32, b: Graph, wb: f32) Graph {
     var out: Graph = undefined;
-    inline for (std.meta.fields(Graph)) |f| @field(out, f.name) = @field(a, f.name) * wa + @field(b, f.name) * wb;
+    inline for (@typeInfo(Graph).@"struct".field_names) |name| @field(out, name) = @field(a, name) * wa + @field(b, name) * wb;
     return out;
 }

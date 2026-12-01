@@ -24,7 +24,7 @@ const dot = vec.dot;
 
 const even = [1]f32{1}; // substeps of one length
 
-pub const Wheel = extern struct {
+pub const Wheel = struct {
     travel: f32 = 0, // m, hub along the suspension axis
     travel_rate: f32 = 0,
     spin: f32 = 0, // rad/s
@@ -51,9 +51,9 @@ pub const Engine = extern struct {
     reacted: f32 = 0, // mean seen by the reaction torque
 };
 
-pub const State = extern struct {
+pub const State = struct {
     body: body.State,
-    wheels: [4]Wheel = .{Wheel{}} ** 4,
+    wheels: [4]Wheel = @splat(Wheel{}),
     engine: Engine = .{},
     jitter: u32 = 0,
     time: f32 = 0, // s, drives the road bumps
@@ -75,7 +75,7 @@ pub const Dir = enum { axis, lat, lon };
 
 pub const Response = coupling.Response;
 
-pub const WheelStep = extern struct { // one wheel block of T = car+0x690
+pub const WheelStep = struct { // one wheel block of T = car+0x690
     point: V3, // contact point
     axis: V3, // suspension axis
     lat: V3,
@@ -110,7 +110,7 @@ pub const WheelStep = extern struct { // one wheel block of T = car+0x690
     visual_bump: f32, // the part of the bumps that moves only the drawn wheel
 
     pub fn rows(w: WheelStep, dir: Dir) Response {
-        return w.response[@intFromEnum(dir)];
+        return w.response[@backingInt(dir)];
     }
 
     pub fn turn(w: *WheelStep, dw: f32, radius: f32) void {
@@ -119,7 +119,7 @@ pub const WheelStep = extern struct { // one wheel block of T = car+0x690
     }
 };
 
-pub const Step = extern struct {
+pub const Step = struct {
     wheels: [4]WheelStep,
     accel: V3, // (v - v0)/dt of the force code
     ang_accel: V3,

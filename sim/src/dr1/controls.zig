@@ -28,25 +28,25 @@ pub const Control = enum(u4) {
 };
 
 pub fn get(s: *const State, c: Control) f32 {
-    return @bitCast(s.controls[@intFromEnum(c)]);
+    return @bitCast(s.controls[@backingInt(c)]);
 }
 
 pub fn set(s: *State, c: Control, x: f32) void {
-    s.controls[@intFromEnum(c)] = @bitCast(x);
+    s.controls[@backingInt(c)] = @bitCast(x);
 }
 
 // a bool reads and writes the low byte only, also of a float control
 pub fn flag(s: *const State, c: Control) bool {
-    return s.controls[@intFromEnum(c)] & 0xff != 0;
+    return s.controls[@backingInt(c)] & 0xff != 0;
 }
 
 pub fn setFlag(s: *State, c: Control, b: bool) void {
-    const i = @intFromEnum(c);
+    const i = @backingInt(c);
     s.controls[i] = (s.controls[i] & ~@as(u32, 0xff)) | @intFromBool(b);
 }
 
 fn requested(s: *const State) i32 {
-    return @bitCast(s.controls[@intFromEnum(Control.gear)]);
+    return @bitCast(s.controls[@backingInt(Control.gear)]);
 }
 
 fn unit(x: f32) f32 {
@@ -67,7 +67,7 @@ pub fn update(s: *State, dt: f32) void {
     s.brake = brk;
     s.engine.throttle = thr;
     s.engine.drift_friction[0] = 1;
-    s.horn = @truncate(s.controls[@intFromEnum(Control.horn)]);
+    s.horn = @truncate(s.controls[@backingInt(Control.horn)]);
     if (s.launch.enabled and s.launch.active) {
         if (!s.launch.available and flag(s, .handbrake) or brk > 0 or 0.1 > thr) {
             s.launch.active = false;
@@ -495,7 +495,7 @@ pub fn gearbox(s: *State, dt: f32) void {
 }
 
 fn setRequested(s: *State, g: i32) void {
-    s.controls[@intFromEnum(Control.gear)] = @bitCast(g);
+    s.controls[@backingInt(Control.gear)] = @bitCast(g);
 }
 
 fn toNeutral(s: *State, old: i32) void {
@@ -671,10 +671,10 @@ fn bestGear(s: *State, lifted: bool) i32 {
     const rho = aero.airDensity(s.altitude, s.sea_level_raw);
     const by_load = unit(load_sum / @as(f32, @floatFromInt(counted)) / 0.1);
 
-    var throttle_torque = [_]f32{0} ** 11;
-    var full_torque = [_]f32{0} ** 11;
-    var gear_rate = [_]f32{0} ** 11;
-    var weight = [_]f32{0} ** 11;
+    var throttle_torque: [11]f32 = @splat(0);
+    var full_torque: [11]f32 = @splat(0);
+    var gear_rate: [11]f32 = @splat(0);
+    var weight: [11]f32 = @splat(0);
     for (1..11) |gi| {
         const g: i32 = @intCast(gi);
         const ratio = t.ratios[gi];

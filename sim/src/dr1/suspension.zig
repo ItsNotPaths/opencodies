@@ -108,7 +108,6 @@ fn clampTo(x: f32, cap: f32) f32 {
     return if (x > cap) cap else math.maxss(x, -cap);
 }
 
-
 // SuspensionSystemWheelData (T+0x10 + 0x1c0 i): the fields the tyre impulses read and write
 pub const WheelData = extern struct {
     pos: [4]f32, // +0x0 m_wheelWorldPos: the hub

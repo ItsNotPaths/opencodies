@@ -8,6 +8,7 @@ const expect = testing.expect;
 const approx = testing.expectApproxEqAbs;
 const gpa = testing.allocator;
 const V3 = @Vector(3, f32);
+var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 test "a tyre curve peaks at its peak slip and falls toward the sliding level" {
     const g: dr1.tyre.Graph = .{ .peak_x1 = 0.2, .peak_x4 = 0.25, .peak_y1 = 1, .peak_y4 = 0, .end_y1 = 0.8, .shape_1 = 2, .shape_4 = 2, .preshape_1 = 0.25, .preshape_4 = 0.25 };
@@ -50,12 +51,11 @@ test "the world moves the body by its end velocity" {
 }
 
 fn coupe() !dr1.Car {
-    return dr1.zon.parse(dr1.Car, gpa, data.coupe);
+    return dr1.zon.parse(dr1.Car, gpa, files.allocator(), data.coupe);
 }
 
 test "the hull pushes a car sunk into the ground out, and stops its fall" {
     const c = try coupe();
-    defer std.zon.parse.free(gpa, c);
     var track = try dr1.mesh.Mesh.testQuad(gpa);
     defer track.deinit();
     var p: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .vel = .{ 0, -3, 0, 0 }, .angvel = @splat(0) };
@@ -66,8 +66,7 @@ test "the hull pushes a car sunk into the ground out, and stops its fall" {
 
 // the coupe at rest on 100 m of made-up tarmac, through the sim as sim_load_dr1_car puts it
 fn onTarmac(c: dr1.Car) !dr1.sim.Sim {
-    const all = try dr1.zon.parse([]dr1.material.Material, gpa, data.materials);
-    defer gpa.free(all);
+    const all = try dr1.zon.parse([]dr1.material.Material, gpa, files.allocator(), data.materials);
     const quad = [2]dr1.mesh.Triangle{
         .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
         .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
@@ -90,7 +89,6 @@ fn height(s: *const dr1.sim.Sim) f32 {
 
 test "the coupe settles on its two-segment springs" {
     const c = try coupe();
-    defer std.zon.parse.free(gpa, c);
     var s = try onTarmac(c);
     defer s.world.deinit();
     defer dr1.sim.allocator.free(s.game.dr1.track_materials);
@@ -103,7 +101,6 @@ test "the coupe settles on its two-segment springs" {
 
 test "the coupe drives forward in first and stops on the brake" {
     const c = try coupe();
-    defer std.zon.parse.free(gpa, c);
     var s = try onTarmac(c);
     defer s.world.deinit();
     defer dr1.sim.allocator.free(s.game.dr1.track_materials);

@@ -11,7 +11,7 @@ pub const Body = struct {
     inertia: V3, // body frame diagonal, kg m^2
 };
 
-pub const State = extern struct {
+pub const State = struct {
     pos: V3,
     axes: [3]V3, // body axes in world (D3 matrix rows): right, up, forward
     vel: V3,

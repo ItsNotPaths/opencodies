@@ -147,18 +147,19 @@ pub const Field = std.meta.FieldEnum(Material);
 // m with each field it holds as null, or in another bumps model, taken from the car's match
 pub fn borrow(m: Material, from: Material) struct { Material, std.EnumSet(Field) } {
     var out = m;
-    var taken: std.EnumSet(Field) = .initEmpty();
-    inline for (@typeInfo(Material).@"struct".fields) |f| {
-        const mine = @field(m, f.name);
-        const theirs = @field(from, f.name);
-        const take = switch (@typeInfo(f.type)) {
+    var taken: std.EnumSet(Field) = .empty;
+    const info = @typeInfo(Material).@"struct";
+    inline for (info.field_names, info.field_types) |name, Type| {
+        const mine = @field(m, name);
+        const theirs = @field(from, name);
+        const take = switch (@typeInfo(Type)) {
             .optional => mine == null and theirs != null,
             .@"union" => std.meta.activeTag(mine) != std.meta.activeTag(theirs),
             else => false,
         };
         if (take) {
-            @field(out, f.name) = theirs;
-            taken.insert(@field(Field, f.name));
+            @field(out, name) = theirs;
+            taken.insert(@field(Field, name));
         }
     }
     return .{ out, taken };

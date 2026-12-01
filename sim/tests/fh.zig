@@ -27,6 +27,7 @@ fn curves(max_slip: f32) tyre.Curves {
 const lat = tyre.table(curves(0.86));
 const long = tyre.table(curves(1.1));
 const front: tyre.Wheel = .{ .rear = false, .handbrake = false };
+var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 fn force(load: f32, v_long: f32, v_lat: f32, v_slip: f32) tyre.Out {
     return tyre.friction(lat, long, front, .{}, .{}, load, v_long, v_lat, v_slip, 0, 0, 20);
@@ -186,8 +187,7 @@ const Loaded = struct { p: car.Params, s: car.State, c: fh.Car };
 
 // a made-up car from its file, at rest
 fn fromFile(text: [:0]const u8) !Loaded {
-    const c = try fh.zon.parse(fh.Car, std.testing.allocator, text);
-    errdefer std.zon.parse.free(std.testing.allocator, c);
+    const c = try fh.zon.parse(fh.Car, std.testing.allocator, files.allocator(), text);
     const p = try fh.spec.params(c);
     const pose: fh.body.State = .{ .pos = .{ 0, 0.35, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .vel = @splat(0), .angvel = @splat(0) };
     return .{ .p = p, .s = car.rest(p, pose), .c = c };
@@ -203,7 +203,6 @@ test "a car from its file sits at its ride height with its weight on the springs
 
 fn sitsAtRideHeight(text: [:0]const u8) !void {
     var m = try fromFile(text);
-    defer std.zon.parse.free(std.testing.allocator, m.c);
     run(m.p, &m.s, .{}, 3);
     var load: f32 = 0;
     for (m.s.wheels) |w| load += w.load;
@@ -220,7 +219,6 @@ test "a car from its file accelerates, shifts up on its own and brakes to a stop
 
 fn accelerates(text: [:0]const u8) !void {
     var m = try fromFile(text);
-    defer std.zon.parse.free(std.testing.allocator, m.c);
     m.p.gearbox.mode = .automatic;
     fh.gearbox.shiftPoints(&m.p.gearbox);
     run(m.p, &m.s, .{ .gear = 1 }, 1);
@@ -245,7 +243,6 @@ fn square(m: fh.material.Material) !fh.mesh.Mesh {
 // m/s lost in 1 s of full braking from 20 m/s
 fn braking(track: *const fh.mesh.Mesh) !f32 {
     var m = try roadster();
-    defer std.zon.parse.free(std.testing.allocator, m.c);
     m.s.body.pos[2] = -40;
     for (0..180) |_| car.step(m.p, &m.s, .{ .gear = 1 }, .{ .track = track }, 1.0 / 60.0);
     m.s.body.vel = .{ 0, 0, 20 };
@@ -274,7 +271,6 @@ fn drive(m: anytype, in: car.Input, seconds: f32) void {
 
 test "a manual box changes gear on request in 0.75 of the automatic times" {
     var m = try roadster();
-    defer std.zon.parse.free(std.testing.allocator, m.c);
     m.p.gearbox.mode = .manual;
     drive(&m, .{ .gear = 1 }, 1);
     drive(&m, .{ .gear = 1, .throttle = 1 }, 3);
@@ -289,7 +285,6 @@ test "a manual box changes gear on request in 0.75 of the automatic times" {
 
 test "with the clutch pedal: a launch, a shift, then the clutch dumped at idle in third stalls the engine for 2 s" {
     var m = try roadster();
-    defer std.zon.parse.free(std.testing.allocator, m.c);
     m.p.gearbox.mode = .clutch_pedal;
     drive(&m, .{ .gear = 1, .clutch = 1 }, 1);
     // launch: revs up, the pedal comes up over 1 s

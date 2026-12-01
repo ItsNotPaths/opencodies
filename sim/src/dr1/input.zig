@@ -14,7 +14,7 @@ pub fn apply(s: *car.State, in: sim.Input) void {
     controls.set(s, .steering, in.steer); // both games: + turns left
     controls.set(s, .manual_clutch, in.clutch);
     controls.set(s, .handbrake, if (in.handbrake) 1 else 0);
-    s.controls[@intFromEnum(controls.Control.gear)] = @bitCast(request(s.transmission, in.gear));
+    s.controls[@backingInt(controls.Control.gear)] = @bitCast(request(s.transmission, in.gear));
 }
 
 // the ABI gear (1..top, 10 reverse, else neutral) as a DR1 request; none while the box is in it

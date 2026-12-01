@@ -16,6 +16,7 @@ const steps = 100; // after it
 
 const Snap = [sim.snapshot_size]u8;
 const Trace = [steps][2]Snap; // each step, up to two cars
+var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 // flat tarmac, a wall across +z
 fn onLevel(s: *sim.Sim) !void {
@@ -31,8 +32,7 @@ fn onLevel(s: *sim.Sim) !void {
 }
 
 fn tarmac() !rollback.material.Material {
-    const all = try rollback.zon.parse([]rollback.material.Material, gpa, data.materials);
-    defer gpa.free(all);
+    const all = try rollback.zon.parse([]rollback.material.Material, gpa, files.allocator(), data.materials);
     return all[rollback.material.find(all, "TSD*".*).?];
 }
 

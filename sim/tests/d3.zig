@@ -11,6 +11,7 @@ const approx = std.testing.expectApproxEqAbs;
 const gpa = std.testing.allocator;
 
 const hatch = sim.default_car;
+var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 // on flat made-up tarmac
 fn settled() sim.Sim {
@@ -21,8 +22,7 @@ fn settled() sim.Sim {
 }
 
 fn tarmac() d3.material.Material {
-    const all = d3.zon.parse([]d3.material.Material, gpa, data.materials) catch unreachable;
-    defer gpa.free(all);
+    const all = d3.zon.parse([]d3.material.Material, gpa, files.allocator(), data.materials) catch unreachable;
     return all[d3.material.find(all, "TSD*".*).?];
 }
 
@@ -81,7 +81,7 @@ test "a spring at travel 0 carries its static load" {
 }
 
 test "a small steer turns both fronts the same way, the inner wheel more" {
-    var wheels: [4]d3.force.Wheel = .{d3.force.Wheel{}} ** 4;
+    var wheels: [4]d3.force.Wheel = @splat(d3.force.Wheel{});
     for (0..50) |_| d3.steering.update(hatch, &wheels, -0.2, 20, 0.01);
     try expect(wheels[2].steer < 0 and wheels[3].steer < wheels[2].steer);
     try std.testing.expectEqual(@as(f32, 0), wheels[0].steer);
@@ -125,8 +125,7 @@ test "the hull pushes a sunk car out and stops its fall" {
 }
 
 test "a car that backs hard into a thin tall box keeps a finite state" {
-    const ms = try d3.zon.parse([]d3.material.Material, gpa, data.materials);
-    defer gpa.free(ms);
+    const ms = try d3.zon.parse([]d3.material.Material, gpa, files.allocator(), data.materials);
     var s: sim.Sim = .{};
     s.world.track = try groundAndPost(ms, .{ 0, -3 });
     defer s.world.track.?.deinit();
@@ -180,10 +179,8 @@ test "the road model reaches a top speed in 5th" {
 }
 
 test "the made-up car and surfaces load from their files" {
-    const c = try d3.zon.parse(Car, gpa, data.hatch);
-    defer std.zon.parse.free(gpa, c);
+    const c = try d3.zon.parse(Car, gpa, files.allocator(), data.hatch);
     try std.testing.expectEqual(hatch.mass, c.mass);
-    const ms = try d3.zon.parse([]d3.material.Material, gpa, data.materials);
-    defer gpa.free(ms);
+    const ms = try d3.zon.parse([]d3.material.Material, gpa, files.allocator(), data.materials);
     try expect(d3.material.find(ms, "TSD*".*) != null);
 }

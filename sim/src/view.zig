@@ -41,8 +41,9 @@ export fn sim_load_mesh(s: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4
 }
 
 fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*:0]const u8) !Mesh {
-    const materials = try zon.load([]Material, allocator, std.mem.span(materials_path));
-    defer allocator.free(materials);
+    var files: std.heap.ArenaAllocator = .init(allocator);
+    defer files.deinit();
+    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
     if (materials.len == 0) return error.NoMaterials;
     const tris = try allocator.alloc(mesh.Triangle, corners.len);
     defer allocator.free(tris);

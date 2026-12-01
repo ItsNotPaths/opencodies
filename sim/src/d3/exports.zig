@@ -59,14 +59,18 @@ export fn body_step(b: *const Body, st: *State, f: *const Forces, dt: f32) void 
 }
 
 var car: Car = sim.default_car; // the car the functions below use
-var loaded = false; // car came from a file
+var car_file: ?std.heap.ArenaAllocator = null; // holds car when it came from a file
 
 // a car file (sim/data/cars, import/d3.py); false keeps the car
 export fn d3_load_car(path: [*:0]const u8) bool {
-    const c = zon.load(Car, allocator, std.mem.span(path)) catch return false;
-    if (loaded) std.zon.parse.free(allocator, car);
+    var file: std.heap.ArenaAllocator = .init(allocator);
+    const c = zon.load(Car, allocator, file.allocator(), std.mem.span(path)) catch {
+        file.deinit();
+        return false;
+    };
+    if (car_file) |old| old.deinit();
     car = c;
-    loaded = true;
+    car_file = file;
     return true;
 }
 
@@ -91,7 +95,9 @@ export fn world_set_planes(w: *World, planes: *const [4]ground.Plane) void {
 
 // the planes' material: the one material of a file
 export fn world_set_plane_material(w: *World, path: [*:0]const u8) bool {
-    const m = zon.load(Material, allocator, std.mem.span(path)) catch return false;
+    var file: std.heap.ArenaAllocator = .init(allocator);
+    defer file.deinit();
+    const m = zon.load(Material, allocator, file.allocator(), std.mem.span(path)) catch return false;
     w.plane_material = m;
     return true;
 }

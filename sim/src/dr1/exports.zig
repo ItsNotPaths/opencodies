@@ -271,28 +271,32 @@ export fn dr1_spec_save(s: *const car_.State, g: *const ground.Ground, materials
 // all of a materials file as the step's materials (spec.groundMaterial); returns the count, writes up to cap
 export fn dr1_spec_load_materials(path: [*:0]const u8, out: [*]ground.Material, cap: u32) u32 {
     const gpa = sim_root.allocator;
-    const all = spec.load([]Material, gpa, std.mem.span(path)) catch return 0;
-    defer std.zon.parse.free(gpa, all);
+    var file: std.heap.ArenaAllocator = .init(gpa);
+    defer file.deinit();
+    const all = spec.load([]Material, gpa, file.allocator(), std.mem.span(path)) catch return 0;
     const n = @min(all.len, cap);
     for (all[0..n], out[0..n]) |m, *g| g.* = spec.groundMaterial(m);
     return @intCast(all.len);
 }
 
 // the car and the track's materials from the files, kept until the next load
-var loaded: ?struct { car: @import("../car.zig").Car, materials: []ground.Material } = null;
+const Loaded = struct { files: std.heap.ArenaAllocator, car: @import("../car.zig").Car, materials: []ground.Material };
+var loaded: ?Loaded = null;
 
 export fn dr1_spec_load(car_path: [*:0]const u8, materials_path: [*:0]const u8, track: *const mesh.Mesh) bool {
+    if (loaded) |l| l.files.deinit();
+    loaded = specLoad(car_path, materials_path, track) catch null;
+    return loaded != null;
+}
+
+fn specLoad(car_path: [*:0]const u8, materials_path: [*:0]const u8, track: *const mesh.Mesh) !Loaded {
     const gpa = sim_root.allocator;
-    if (loaded) |l| {
-        std.zon.parse.free(gpa, l.car);
-        gpa.free(l.materials);
-        loaded = null;
-    }
-    const c = spec.load(@import("../car.zig").Car, gpa, std.mem.span(car_path)) catch return false;
-    const all = spec.load([]Material, gpa, std.mem.span(materials_path)) catch return false;
-    defer std.zon.parse.free(gpa, all);
-    loaded = .{ .car = c, .materials = spec.trackMaterials(gpa, track, all) catch return false };
-    return true;
+    var files: std.heap.ArenaAllocator = .init(gpa);
+    errdefer files.deinit();
+    const a = files.allocator();
+    const c = try spec.load(@import("../car.zig").Car, gpa, a, std.mem.span(car_path));
+    const all = try spec.load([]Material, gpa, a, std.mem.span(materials_path));
+    return .{ .files = files, .car = c, .materials = try spec.trackMaterials(a, track, all) };
 }
 
 export fn dr1_spec_init(from: *const car_.State, out: *car_.State) void {
@@ -361,11 +365,10 @@ export fn dr1_body_contacts(p: *body.WorldPose, track: *const mesh.Mesh, dt: f32
 // softness table (impact_n entries, none if 0)
 export fn dr1_car_set_hull(car_path: [*:0]const u8, corners: [*]const [3]f32, counts: [*]const u32, n: u32, margin: f32, friction: f32, softness_: f32, impact: [*]const f32, impact_n: u32) bool {
     const gpa = sim_root.allocator;
-    var c = spec.load(@import("../car.zig").Car, gpa, std.mem.span(car_path)) catch return false;
-    defer std.zon.parse.free(gpa, c);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var c = spec.load(@import("../car.zig").Car, gpa, a, std.mem.span(car_path)) catch return false;
     const pieces = a.alloc(chassis.Piece, n) catch return false;
     var at: usize = 0;
     for (pieces, counts[0..n]) |*p, k| {
@@ -374,9 +377,7 @@ export fn dr1_car_set_hull(car_path: [*:0]const u8, corners: [*]const [3]f32, co
         p.* = piece;
         at += k;
     }
-    const old = c.hull;
     c.hull = .{ .pieces = pieces, .margin = margin, .friction = friction, .softness = softness_, .impact_softness = if (impact_n > 0) impact[0..impact_n] else null };
-    defer c.hull = old;
     spec.save(std.mem.span(car_path), c) catch return false;
     return true;
 }

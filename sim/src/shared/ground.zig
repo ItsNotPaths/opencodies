@@ -12,8 +12,8 @@ const clamp = std.math.clamp;
 
 pub const none: f32 = -1000; // 0xefe768, no hit
 
-pub const Plane = extern struct { normal: V3 = .{ 0, 1, 0 }, offset: f32 = 0 }; // dot(normal, x) = offset; normal 0: a hole
-pub const flat: [4]Plane = .{Plane{}} ** 4;
+pub const Plane = struct { normal: V3 = .{ 0, 1, 0 }, offset: f32 = 0 }; // dot(normal, x) = offset; normal 0: a hole
+pub const flat: [4]Plane = @splat(Plane{});
 
 pub const Ground = union(enum) {
     planes: Planes,
@@ -35,7 +35,7 @@ pub const plain: Material = .{ .name = material.named("gen", "PLAN".*), .depth =
 
 pub const Hit = @import("mesh.zig").Hit;
 
-pub const Probe = extern struct { // wheel i in the predicted pose
+pub const Probe = struct { // wheel i in the predicted pose
     mount: V3,
     axes: [3]V3,
     axis: V3, // suspension axis
@@ -45,7 +45,7 @@ pub const Probe = extern struct { // wheel i in the predicted pose
     contact_offset: f32 = 0, // W+0x16c
 };
 
-pub const Contact = extern struct { height: f32, normal: V3, material: ?*const Material };
+pub const Contact = struct { height: f32, normal: V3, material: ?*const Material };
 
 pub const Wheel = struct { x: f32, ray_top: f32, travel_min: f32 }; // body frame x, the travel window the ray spans
 
@@ -105,6 +105,6 @@ test "flat ground under a level mount" {
     const probe: Probe = .{ .mount = .{ 0, 0.05, 0 }, .axes = axes, .axis = axes[1], .air = 0, .last = 0 };
     const c = query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20);
     try std.testing.expectApproxEqAbs(@as(f32, -0.05), c.height, 1e-6);
-    const holes: [4]Plane = .{Plane{ .normal = splat(0) }} ** 4;
+    const holes: [4]Plane = @splat(Plane{ .normal = splat(0) });
     try std.testing.expectEqual(none, query(wheel, gain, .{ .planes = .{ .each = holes } }, 0, probe, 0, 20).height);
 }

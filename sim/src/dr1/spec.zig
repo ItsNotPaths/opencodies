@@ -284,7 +284,7 @@ fn applyDrivetrain(c: Car, s: *State) void {
     applyDiff(&d.centre, tree.centre);
     applyDiff(&d.front, tree.front);
     applyDiff(&d.rear, tree.rear);
-    s.side.centre_index = @intFromEnum(tree.centre.kind);
+    s.side.centre_index = @backingInt(tree.centre.kind);
     s.side.clutch_on_handbrake = tree.clutch_on_handbrake;
     s.side.handbrake_uses_rear_clutch = tree.handbrake_uses_rear_clutch;
 
@@ -638,7 +638,7 @@ pub fn trackMaterials(gpa: std.mem.Allocator, track: *const mesh.Mesh, all: []co
 pub fn groundMaterial(m: Material) ground.Material {
     var simulation: suspension.Surface = undefined;
     const loose = m.loose orelse std.mem.zeroes(material.Loose); // firm ground
-    inline for (@typeInfo(material.Loose).@"struct".fields) |f| @field(simulation, f.name) = @field(loose, f.name);
+    inline for (@typeInfo(material.Loose).@"struct".field_names) |name| @field(simulation, name) = @field(loose, name);
     simulation.tyre_code = m.tyre_class orelse 0; // the tyre's graphs off the ground
     const none: material.Slowdown = .{ .full_speed = 1 }; // 0, without a 0/0
     return .{
@@ -658,7 +658,7 @@ pub fn groundMaterial(m: Material) ground.Material {
 // back: groundMaterial(materialOf(g)) has g's bits; grip, hardness and side drag stay null
 pub fn materialOf(g: ground.Material) Material {
     var loose: material.Loose = undefined;
-    inline for (@typeInfo(material.Loose).@"struct".fields) |f| @field(loose, f.name) = @field(g.simulation, f.name);
+    inline for (@typeInfo(material.Loose).@"struct".field_names) |name| @field(loose, name) = @field(g.simulation, name);
     return .{
         .name = material.named("dr1", g.code),
         .depth = g.depth,

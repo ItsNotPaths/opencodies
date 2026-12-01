@@ -7,7 +7,7 @@ const splat = vec.splat;
 const dot = vec.dot;
 const cross = vec.cross;
 
-pub const Hit = extern struct { t: f32, normal: V3, material: *const Material }; // t along from -> to
+pub const Hit = struct { t: f32, normal: V3, material: *const Material }; // t along from -> to
 
 pub const Triangle = struct {
     corners: [3]V3,
