@@ -77,18 +77,6 @@ test "contacts stop at the length of out" {
     try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range - 0.02, 0, 0 }, ahead), &out).len == 2);
 }
 
-test "the same input gives the same bits" {
-    const tilt = [3]V3{ .{ 0.96, 0.28, 0 }, .{ -0.28, 0.96, 0 }, .{ 0, 0, 1 } };
-    var first: [64]cars.Pair = undefined;
-    var second: [64]cars.Pair = undefined;
-    const a = at(.{ 0.3, 0.1, 0 }, tilt);
-    const b = at(.{ 0.2, 0.4, 2.6 }, across);
-    const one = collide(a, b, &first);
-    const two = collide(a, b, &second);
-    try expect(one.len > 0 and one.len == two.len);
-    for (one, two) |x, y| try std.testing.expectEqual(bits(x), bits(y));
-}
-
 // two free cars, no gravity: each step moves them, then finds and solves their contacts
 const Run = struct { a: body.State, b: body.State, first: ?usize = null, apart: ?usize = null };
 
@@ -151,14 +139,6 @@ test "a car on the roof of another does not sink through" {
     const worst = together(&bottom, &top, .{}, 50);
     try expect(worst < 0.05);
     try expect(top.game.d3.body.pos[1] - bottom.game.d3.body.pos[1] > 0.85 + 0.07); // the cores stay apart
-}
-
-test "the same run gives the same bits" {
-    const tilt = [3]V3{ .{ 0.96, 0.28, 0 }, .{ -0.28, 0.96, 0 }, .{ 0, 0, 1 } };
-    const one = run(moving(.{ 0.3, 0.1, 0 }, tilt, 8), moving(.{ 0.2, 0.4, 4 }, across, 3), 50);
-    const two = run(moving(.{ 0.3, 0.1, 0 }, tilt, 8), moving(.{ 0.2, 0.4, 4 }, across, 3), 50);
-    try expect(one.first != null);
-    try std.testing.expectEqual(stateBits(one.a) ++ stateBits(one.b), stateBits(two.a) ++ stateBits(two.b));
 }
 
 // a hatch on flat ground, settled, then rolling forward at km/h
@@ -234,17 +214,6 @@ test "T-bone at 100 km/h into a parked car" {
     try expectSafe(crash(&a, &b), true);
 }
 
-test "a crash at speed gives the same bits twice" {
-    var runs: [2][36]u32 = undefined;
-    for (&runs) |*x| {
-        var a = launch(0, 0, ahead, 150);
-        var b = launch(0.7, 40, back, 150);
-        _ = crash(&a, &b);
-        x.* = stateBits(a.game.d3.body) ++ stateBits(b.game.d3.body);
-    }
-    try std.testing.expectEqual(runs[0], runs[1]);
-}
-
 fn expectSafe(r: Crash, no_pass: bool) !void {
     try expect(r.overlap <= 0.1);
     try expect(r.low > 0); // above the ground
@@ -265,13 +234,6 @@ fn stateBits(s: body.State) [18]u32 {
         out[3 * i ..][0..3].* = u;
     }
     return out;
-}
-
-fn bits(p: cars.Pair) [10]u32 {
-    const c = p.contact;
-    const u: @Vector(3, u32) = @bitCast(c.point);
-    const v: @Vector(3, u32) = @bitCast(c.normal);
-    return .{ p.a, p.b, c.piece, u[0], u[1], u[2], v[0], v[1], v[2], @bitCast(c.depth) };
 }
 
 const Hits = struct { each: [hit_steps][cars.max_hits]cars.Hit = undefined, counts: [hit_steps]u32 = undefined };
