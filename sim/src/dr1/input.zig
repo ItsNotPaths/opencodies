@@ -1,5 +1,4 @@
 // the ABI Input as the DR1 driver controls (CAR_CONTROLS), written before each updateAll
-const std = @import("std");
 const sim = @import("../sim.zig");
 const car = @import("car.zig");
 const controls = @import("controls.zig");
@@ -22,17 +21,4 @@ fn request(t: car.Transmission, gear: i32) i32 {
     const want: i32 = if (gear == 10 or gear >= 1 and gear <= t.top_gear) gear else 0;
     if (want == t.gear) return 0;
     return if (want == 0) neutral else want;
-}
-
-test "the ABI gear as a DR1 request" {
-    var t = std.mem.zeroes(car.Transmission);
-    t.top_gear = 5;
-    t.gear = 2;
-    try std.testing.expectEqual(@as(i32, 0), request(t, 2));
-    try std.testing.expectEqual(@as(i32, 3), request(t, 3));
-    try std.testing.expectEqual(@as(i32, 10), request(t, 10));
-    try std.testing.expectEqual(neutral, request(t, 0));
-    try std.testing.expectEqual(neutral, request(t, 7));
-    t.gear = 0;
-    try std.testing.expectEqual(@as(i32, 0), request(t, 0));
 }

@@ -166,15 +166,3 @@ pub fn sinCos(x: f32) [2]f32 {
     const cos_ = if (q & 1 == 0) c else s;
     return .{ if (q & 2 == 0) sin_ else -sin_, if ((q & 3) + 1 & 2 == 0) cos_ else -cos_ };
 }
-
-test "game trig and pow near the libm values" {
-    for ([_]f32{ -3, -0.5, 0, 1e-3, 0.3, 1.2, 7, 100 }) |x| {
-        try std.testing.expectApproxEqAbs(@sin(x), sin(x), 1e-6);
-        try std.testing.expectApproxEqAbs(@cos(x), cos(x), 1e-6);
-        const s, const c = sinCos(x);
-        try std.testing.expectApproxEqAbs(@sin(x), s, 2e-6);
-        try std.testing.expectApproxEqAbs(@cos(x), c, 2e-6);
-    }
-    try std.testing.expectEqual(@as(f32, 1), pow(1, 1.3));
-    try std.testing.expectApproxEqRel(std.math.pow(f32, 0.37, 1.3), pow(0.37, 1.3), 1e-6);
-}

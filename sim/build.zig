@@ -19,7 +19,6 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(b.addLibrary(.{ .linkage = .dynamic, .name = "sim", .root_module = mod }));
 
     const test_step = b.step("test", "run sim tests");
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
 
     // tests/<name>.zig imports src/<name>.zig as <name>, the made-up cars and surfaces as "data"
     const data = b.createModule(.{ .root_source_file = b.path("data/data.zig") });

@@ -1,4 +1,3 @@
-const std = @import("std");
 const vec = @import("vec.zig");
 
 const V3 = vec.V3;
@@ -131,23 +130,4 @@ fn solve(g: [3][3]f64, r: [3]f64, k: usize) ?[3]f64 {
 fn det3(m: [3][3]f64) f64 {
     return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
         m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-}
-
-const testing = std.testing;
-
-test "a cube corner above a triangle: the corner and the point under it" {
-    const cube = [_]V3{ .{ 0, 1, 0 }, .{ 1, 1, 0 }, .{ 0, 2, 0 }, .{ 1, 2, 0 }, .{ 0, 1, 1 }, .{ 1, 1, 1 }, .{ 0, 2, 1 }, .{ 1, 2, 1 } };
-    const tri = [_]V3{ .{ -5, 0, -5 }, .{ 5, 0, -5 }, .{ 0, 0, 5 } };
-    const c = closest(&tri, &cube);
-    try testing.expectApproxEqAbs(1, c.distance, 1e-5);
-    try testing.expectApproxEqAbs(0, c.a[1], 1e-5);
-    try testing.expectApproxEqAbs(1, c.b[1], 1e-5);
-}
-
-test "edge against edge, and overlap" {
-    const a = [_]V3{ .{ -1, 0, 0 }, .{ 1, 0, 0 } };
-    const b = [_]V3{ .{ 0, 2, -1 }, .{ 0, 2, 1 } };
-    try testing.expectApproxEqAbs(2, closest(&a, &b).distance, 1e-5);
-    const c = [_]V3{ .{ 0, -1, -1 }, .{ 0, 1, -1 }, .{ 0, 0, 1 } };
-    try testing.expectApproxEqAbs(0, closest(&a, &c).distance, 1e-5);
 }

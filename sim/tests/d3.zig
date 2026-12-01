@@ -184,3 +184,200 @@ test "the made-up car and surfaces load from their files" {
     const ms = try d3.zon.parse([]d3.material.Material, gpa, files.allocator(), data.materials);
     try expect(d3.material.find(ms, "TSD*".*) != null);
 }
+
+// a JPAK with one entry, track.vcqtc, holding chunk
+fn jpakOf(buffer: []u8, chunk: []const u8) []u8 {
+    const name = "track.vcqtc\x00";
+    const entry_at = 32;
+    const name_at = entry_at + 32;
+    const data_at = name_at + name.len;
+    @memset(buffer[0..data_at], 0);
+    std.mem.writeInt(u32, buffer[8..12], 1, .little);
+    std.mem.writeInt(u32, buffer[entry_at..][0..4], name_at, .little);
+    std.mem.writeInt(u32, buffer[entry_at + 4 ..][0..4], @intCast(chunk.len), .little);
+    std.mem.writeInt(u32, buffer[entry_at + 8 ..][0..4], data_at, .little);
+    @memcpy(buffer[name_at..][0..name.len], name);
+    @memcpy(buffer[data_at..][0..chunk.len], chunk);
+    return buffer[0 .. data_at + chunk.len];
+}
+
+// a chunk over 0..16 m: three vertices, one triangle of them in the material TSD*
+fn oneTriangle() [52 + 4 + 24 + 4]u8 {
+    var c: [52 + 4 + 24 + 4]u8 = @splat(0);
+    for ([_]f32{ 0, 0, 0, 16, 1, 16 }, 0..) |x, i| std.mem.writeInt(u32, c[4 * i ..][0..4], @bitCast(x), .little);
+    std.mem.writeInt(i32, c[24..28], -1, .little); // triangles
+    std.mem.writeInt(i32, c[28..32], -3, .little); // vertices
+    std.mem.writeInt(u32, c[32..36], 1, .little); // codes
+    std.mem.writeInt(u32, c[36..40], 56, .little);
+    std.mem.writeInt(u32, c[44..48], 80, .little);
+    @memcpy(c[52..56], "TSD*");
+    const half = 1 << 23;
+    for ([_][2]u24{ .{ 0, 0 }, .{ half, 0 }, .{ 0, half } }, 0..) |xz, k| {
+        std.mem.writeInt(u24, c[56 + 8 * k ..][0..3], xz[0], .big);
+        std.mem.writeInt(u24, c[56 + 8 * k + 5 ..][0..3], xz[1], .big);
+    }
+    c[80..84].* = .{ 0, 0, 2, 1 }; // first vertex 0, slot 0, then +2 and +1: facing up
+    return c;
+}
+
+fn loadTrack(bytes: []const u8) !d3.mesh.Mesh {
+    const ms = try d3.zon.parse([]d3.material.Material, gpa, files.allocator(), data.materials);
+    return d3.jpk.load(gpa, bytes, ms, .d3);
+}
+
+test "a track file: one triangle, its corners, its face up and its material" {
+    var buffer: [256]u8 = undefined;
+    const chunk = oneTriangle();
+    var track = try loadTrack(jpakOf(&buffer, &chunk));
+    defer track.deinit();
+    try expect(track.triangles.len == 1);
+    const t = track.triangles[0];
+    try approx(8, t.corners[1][2], 1e-6);
+    try approx(1, t.normal[1], 1e-6);
+    try std.testing.expectEqualSlices(u8, "TSD*", &track.materials[t.material].code());
+}
+
+test "a broken track file is an error, never a crash" {
+    var buffer: [256]u8 = undefined;
+    try std.testing.expectError(error.Truncated, loadTrack(""));
+    try std.testing.expectError(error.Truncated, loadTrack(buffer[0..31]));
+
+    const good = oneTriangle();
+    const file = jpakOf(&buffer, &good);
+    std.mem.writeInt(u32, file[32 + 8 ..][0..4], 0xffff_fff0, .little); // the entry's start + size wraps a u32
+    try std.testing.expectError(error.Truncated, loadTrack(file));
+
+    var chunk = good;
+    std.mem.writeInt(i32, chunk[24..28], 1, .little); // a count that is not negated
+    try std.testing.expectError(error.BadCount, loadTrack(jpakOf(&buffer, &chunk)));
+    std.mem.writeInt(i32, chunk[24..28], std.math.minInt(i32), .little);
+    try std.testing.expectError(error.BadCount, loadTrack(jpakOf(&buffer, &chunk)));
+
+    chunk = good;
+    std.mem.writeInt(i32, chunk[28..32], -1000, .little); // more vertices than the chunk holds
+    try std.testing.expectError(error.Truncated, loadTrack(jpakOf(&buffer, &chunk)));
+
+    chunk = good;
+    chunk[82] = 7; // a corner past the vertices
+    try std.testing.expectError(error.BadTriangle, loadTrack(jpakOf(&buffer, &chunk)));
+
+    try std.testing.expectError(error.Truncated, loadTrack(jpakOf(&buffer, good[0..51])));
+}
+
+fn expectVec(expected: V3, actual: V3, tolerance: f32) !void {
+    inline for (0..3) |k| try approx(expected[k], actual[k], tolerance);
+}
+
+const integrate = d3.integrate;
+const identity: [3]V3 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+const at_rest: d3.body.State = .{ .pos = @splat(0), .axes = identity, .vel = @splat(0), .angvel = @splat(0) };
+const no_impulse: integrate.Impulse = .{ .full = @splat(0), .weighted = @splat(0) };
+const box: d3.body.Body = .{ .mass = 1000, .inertia = .{ 1700, 2000, 400 } };
+const no_forces: integrate.Forces = .{ .accel = @splat(0), .ang_accel = @splat(0), .tyre_inertia = box.inertia, .contacts = &.{} };
+
+test "free fall is exact for constant acceleration" {
+    var f = no_forces;
+    f.accel = .{ 0, -9.81, 0 };
+    var s = at_rest;
+    s.vel = .{ 3, 0, 0 };
+    for (0..25) |_| s = integrate.step(box, s, f, 0.04);
+    try expectVec(.{ 3, -4.905, 0 }, s.pos, 1e-4);
+    try expectVec(.{ 3, -9.81, 0 }, s.vel, 1e-4);
+}
+
+test "pure spin keeps |w| and turns the axes" {
+    const ball: d3.body.Body = .{ .mass = 1, .inertia = @splat(2) };
+    var s = at_rest;
+    s.angvel = .{ 0, std.math.pi / 2.0, 0 };
+    for (0..100) |_| s = integrate.step(ball, s, no_forces, 0.01);
+    try approx(std.math.pi / 2.0, @sqrt(d3.vec.dot(s.angvel, s.angvel)), 1e-6);
+    try expectVec(.{ 1, 0, 0 }, s.axes[2], 1e-5); // forward turns to right about +y
+    try expectVec(.{ 0, 0, -1 }, s.axes[0], 1e-5);
+}
+
+test "impulse at the centre of mass only pushes" {
+    const j: V3 = .{ 100, 0, 50 };
+    const half: V3 = @splat(0.5);
+    var f = no_forces;
+    f.contacts = &.{.{ .point = @splat(0), .suspension = .{ .full = j, .weighted = j * half }, .lateral = no_impulse, .longitudinal = no_impulse, .across = no_impulse }};
+    const s = integrate.step(box, at_rest, f, 0.1);
+    const mass: V3 = @splat(box.mass);
+    try expectVec(j / mass, s.vel, 1e-6);
+    try expectVec(@as(V3, @splat(0.1)) * j * half / mass, s.pos, 1e-6);
+    try expectVec(@splat(0), s.angvel, 0);
+}
+
+test "off-centre impulse spins by the matching inertia" {
+    const j: V3 = .{ 0, 100, 0 };
+    const at_nose: V3 = .{ 0, 0, 2 };
+    var f = no_forces;
+    f.tyre_inertia = .{ 3400, 2000, 400 };
+    f.contacts = &.{
+        .{ .point = at_nose, .suspension = .{ .full = j, .weighted = j }, .lateral = no_impulse, .longitudinal = no_impulse, .across = no_impulse },
+        .{ .point = at_nose, .suspension = no_impulse, .lateral = .{ .full = j, .weighted = j }, .longitudinal = no_impulse, .across = no_impulse },
+    };
+    const s = integrate.step(box, at_rest, f, 0.01);
+    try expectVec(.{ -200.0 / 1700.0 - 200.0 / 3400.0, 0, 0 }, s.angvel, 1e-6);
+}
+
+test "a ray straight down onto the quad, each face once" {
+    var m = try d3.mesh.Mesh.testQuad(gpa);
+    defer m.deinit();
+    const h = m.raycast(.{ 0.2, 1, 0.2 }, .{ 0.2, -3, 0.2 }).?;
+    try approx(0.25, h.t, 1e-7);
+    try approx(1, h.normal[1], 1e-6);
+    try expect(m.raycast(.{ 60, 1, 0 }, .{ 60, -3, 0 }) == null);
+    var buffer: [8]d3.mesh.Triangle = undefined;
+    try std.testing.expectEqual(2, m.faces(.{ -60, -1, -60 }, .{ 60, 1, 60 }, &buffer).len);
+}
+
+test "game trig and pow near the libm values" {
+    const m = d3.d3math;
+    for ([_]f32{ -3, -0.5, 0, 1e-3, 0.3, 1.2, 7, 100 }) |x| {
+        try approx(@sin(x), m.sin(x), 1e-6);
+        try approx(@cos(x), m.cos(x), 1e-6);
+        const s, const c = m.sinCos(x);
+        try approx(@sin(x), s, 2e-6);
+        try approx(@cos(x), c, 2e-6);
+    }
+    try std.testing.expectEqual(@as(f32, 1), m.pow(1, 1.3));
+    try std.testing.expectApproxEqRel(std.math.pow(f32, 0.37, 1.3), m.pow(0.37, 1.3), 1e-6);
+}
+
+test "a cube corner above a triangle: the corner and the point under it" {
+    const cube = [_]V3{ .{ 0, 1, 0 }, .{ 1, 1, 0 }, .{ 0, 2, 0 }, .{ 1, 2, 0 }, .{ 0, 1, 1 }, .{ 1, 1, 1 }, .{ 0, 2, 1 }, .{ 1, 2, 1 } };
+    const triangle = [_]V3{ .{ -5, 0, -5 }, .{ 5, 0, -5 }, .{ 0, 0, 5 } };
+    const c = d3.gjk.closest(&triangle, &cube);
+    try approx(1, c.distance, 1e-5);
+    try approx(0, c.a[1], 1e-5);
+    try approx(1, c.b[1], 1e-5);
+}
+
+test "edge against edge, and overlap" {
+    const a = [_]V3{ .{ -1, 0, 0 }, .{ 1, 0, 0 } };
+    const b = [_]V3{ .{ 0, 2, -1 }, .{ 0, 2, 1 } };
+    try approx(2, d3.gjk.closest(&a, &b).distance, 1e-5);
+    const c = [_]V3{ .{ 0, -1, -1 }, .{ 0, 1, -1 }, .{ 0, 0, 1 } };
+    try approx(0, d3.gjk.closest(&a, &c).distance, 1e-5);
+}
+
+test "flat ground under a level mount" {
+    const g = d3.ground;
+    const wheel: g.Wheel = .{ .x = 0.8, .ray_top = 0.3, .travel_min = -0.15 };
+    const gain: d3.bumps.Gain = .{ .surface_factor = 0, .amplification = 1 };
+    const probe: g.Probe = .{ .mount = .{ 0, 0.05, 0 }, .axes = identity, .axis = identity[1], .air = 0, .last = 0 };
+    try approx(-0.05, g.query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20).height, 1e-6);
+    const holes: [4]g.Plane = @splat(.{ .normal = @splat(0) });
+    try std.testing.expectEqual(g.none, g.query(wheel, gain, .{ .planes = .{ .each = holes } }, 0, probe, 0, 20).height);
+}
+
+test "road noise stays in its range and repeats every 256 wavelengths" {
+    const gain: d3.bumps.Gain = .{ .surface_factor = 1, .amplification = 1 };
+    const unit: @FieldType(d3.material.Bumps, "by_time") = .{ .wavelength = 1, .magnitude = 128, .contact_share = 0, .car_share = 1 }; // the noise itself
+    for (0..200) |k| {
+        const time = @as(f32, @floatFromInt(k)) * 0.375;
+        const n = d3.bumps.height(gain, unit, 3, time, 10);
+        try expect(n >= -128 and n <= 127);
+        try std.testing.expectEqual(n, d3.bumps.height(gain, unit, 3, time + 256, 10));
+    }
+}

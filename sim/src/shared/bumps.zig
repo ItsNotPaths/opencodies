@@ -36,12 +36,3 @@ fn lattice(n: i32) i32 {
     const x = @sqrt(@as(f32, @floatFromInt(n)) + 2.158833) * 987345.625;
     return @as(i32, @intFromFloat(x)) & 0xff;
 }
-
-test "noise stays in its range and repeats every 256 steps" {
-    for (0..200) |k| {
-        const u = @as(f32, @floatFromInt(k)) * 0.375;
-        const n = noise(u, 3);
-        try std.testing.expect(n >= -128 and n <= 127);
-        try std.testing.expectEqual(n, noise(u + 256, 3));
-    }
-}

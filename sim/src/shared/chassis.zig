@@ -38,7 +38,6 @@ const project_iterations = 3;
 
 const reach = 0.5; // m, deepest a hull corner may sit behind a face and still count when the cores overlap
 const face_normal_cos = 0.7;
-const merge = 0.05; // m, 0x7e2970 drops a corner this close to an earlier one
 const max_contacts = 256;
 const max_faces = 4096;
 const max_corners = 1024; // all pieces of a hull
@@ -209,10 +208,4 @@ fn project(b: body.Body, s: body.State, contacts: []const Contact) body.State {
     moved.angvel = splat(0);
     for (0..project_iterations) |_| for (rows[0..contacts.len]) |*r| r.relax(b, &moved, 0, r.hi);
     return body.advance(moved, 1);
-}
-
-const testing = std.testing;
-
-test {
-    _ = gjk;
 }

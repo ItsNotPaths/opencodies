@@ -232,9 +232,11 @@ pub const Dr1 = struct {
 
 pub const allocator = std.heap.page_allocator;
 
+const max_file_size = 256 << 20; // a track.jpk is tens of MB
+
 pub fn readFile(path: [*:0]const u8) ![]u8 {
     const io = std.Io.Threaded.global_single_threaded.io();
-    return std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(path), allocator, .unlimited);
+    return std.Io.Dir.cwd().readFileAlloc(io, std.mem.span(path), allocator, .limited(max_file_size));
 }
 
 pub fn fromAbi(st: State) body.State {
@@ -531,27 +533,4 @@ export fn sim_fh_gearbox(s: *Sim, mode: u32) bool {
     fh_gearbox.shiftPoints(&f.params.gearbox);
     f.state.box.target = f.state.box.gear;
     return true;
-}
-
-test {
-    _ = @import("shared/body.zig");
-    _ = @import("shared/bumps.zig");
-    _ = @import("shared/chassis.zig");
-    _ = @import("shared/coupling.zig");
-    _ = @import("shared/d3math.zig");
-    _ = @import("shared/ground.zig");
-    _ = @import("shared/surface.zig");
-    _ = @import("material.zig");
-    _ = @import("shared/mesh.zig");
-    _ = @import("d3/drivetrain.zig");
-    _ = @import("d3/engine.zig");
-    _ = @import("d3/force.zig");
-    _ = @import("d3/integrate.zig");
-    _ = @import("d3/longitudinal.zig");
-    _ = @import("d3/steering.zig");
-    _ = @import("d3/suspension.zig");
-    _ = @import("d3/tyre.zig");
-    _ = @import("dr1/tyre.zig");
-    _ = @import("dr1/input.zig");
-    _ = @import("dr1/spec.zig");
 }

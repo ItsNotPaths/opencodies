@@ -66,15 +66,3 @@ const Reader = struct {
         return r.data[r.at..end];
     }
 };
-
-test "a two-material file" {
-    const bxml = "\x00BXML\x00" ++
-        "\x0e\x00\x00\x00\x00MATERIALS\x00\x00" ++
-        "\x00\x00\x00\x00\x01MATERIAL\x00name\x00DRT*\x00\x00" ++
-        "\x00\x00\x00\x00\x03MECHANICS\x00grip\x001.800\x00depth\x000.01\x00bumpsrealproportion\x002\x00\x00" ++
-        "\x04\x05\x00\x00\x00\x00\x04\x05\x00\x00\x00\x00" ++
-        "\x00\x00\x00\x00\x01MATERIAL\x00name\x00TSD*\x00\x00\x04\x05\x00\x00\x00\x00\x04\x05\x00\x00\x00\x00";
-    const cs = try codes(std.testing.allocator, bxml);
-    defer std.testing.allocator.free(cs);
-    try std.testing.expectEqualSlices([4]u8, &.{ "DRT*".*, "TSD*".* }, cs);
-}

@@ -178,14 +178,3 @@ fn hitFraction(origin: V3, ray: V3, v: [3]V3) ?f32 {
     if (t < -tolerance or t > just_past_one) return null;
     return t;
 }
-
-test "a ray straight down onto the quad, each face once" {
-    var m = try Mesh.testQuad(std.testing.allocator);
-    defer m.deinit();
-    const h = m.raycast(.{ 0.2, 1, 0.2 }, .{ 0.2, -3, 0.2 }).?;
-    try std.testing.expectApproxEqAbs(@as(f32, 0.25), h.t, 1e-7);
-    try std.testing.expectApproxEqAbs(@as(f32, 1), h.normal[1], 1e-6);
-    try std.testing.expect(m.raycast(.{ 60, 1, 0 }, .{ 60, -3, 0 }) == null);
-    var buf: [8]Triangle = undefined;
-    try std.testing.expectEqual(2, m.faces(.{ -60, -1, -60 }, .{ 60, 1, 60 }, &buf).len);
-}

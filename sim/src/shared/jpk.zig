@@ -32,7 +32,7 @@ pub fn load(gpa: std.mem.Allocator, jpk: []const u8, materials: []const Material
     while (try it.next()) |e| {
         if (!std.mem.endsWith(u8, e.name, ".vcqtc")) continue;
         try chunk(gpa, e.data, materials, packing, index, &tris);
-        index += 1;
+        index = std.math.add(u16, index, 1) catch return error.TooManyChunks;
     }
     return mesh.Mesh.init(gpa, tris.items, materials);
 }
@@ -42,12 +42,12 @@ fn chunk(gpa: std.mem.Allocator, data: []const u8, materials: []const Material, 
     if (data.len < 52) return error.Truncated;
     const lo: V3 = .{ f32At(data, 0), f32At(data, 4), f32At(data, 8) };
     const hi: V3 = .{ f32At(data, 12), f32At(data, 16), f32At(data, 20) };
-    const tri_count: usize = @intCast(-@as(i32, @bitCast(le32(data, 24))));
-    const vert_count: usize = @intCast(-@as(i32, @bitCast(le32(data, 28))));
+    const tri_count = try negatedCount(data, 24);
+    const vert_count = try negatedCount(data, 28);
     const code_count: usize = @min(le32(data, 32), 16);
     const verts_at: usize = le32(data, 36);
     const tris_at: usize = le32(data, 44);
-    if (verts_at + 8 * vert_count > data.len or tris_at + 4 * tri_count > data.len or 52 + 4 * code_count > data.len) return error.Truncated;
+    if (!fits(data, verts_at, 8, vert_count) or !fits(data, tris_at, 4, tri_count) or !fits(data, 52, 4, code_count)) return error.Truncated;
 
     const vertices = try gpa.alloc(V3, vert_count);
     defer gpa.free(vertices);
@@ -86,6 +86,20 @@ fn chunk(gpa: std.mem.Allocator, data: []const u8, materials: []const Material, 
     }
 }
 
+// the header stores the counts negated
+fn negatedCount(data: []const u8, at: usize) !usize {
+    const raw: i32 = @bitCast(le32(data, at));
+    if (raw > 0 or raw == std.math.minInt(i32)) return error.BadCount;
+    return @intCast(-raw);
+}
+
+// count records of size bytes from at lie inside data, without overflow on a 32-bit usize
+fn fits(data: []const u8, at: usize, size: usize, count: usize) bool {
+    const length = std.math.mul(usize, size, count) catch return false;
+    const end = std.math.add(usize, at, length) catch return false;
+    return end <= data.len;
+}
+
 fn le32(data: []const u8, at: usize) u32 {
     return std.mem.readInt(u32, data[at..][0..4], .little);
 }
@@ -114,7 +128,7 @@ const Entries = struct {
         if (at + 12 > e.data.len) return error.Truncated;
         const name_at, const size, const start = .{ le32(e.data, at), le32(e.data, at + 4), le32(e.data, at + 8) };
         const end = std.mem.indexOfScalarPos(u8, e.data, name_at, 0) orelse return error.Truncated;
-        if (start + size > e.data.len) return error.Truncated;
+        if (!fits(e.data, start, 1, size)) return error.Truncated;
         return .{ .name = e.data[name_at..end], .data = e.data[start..][0..size] };
     }
 };

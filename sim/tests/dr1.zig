@@ -111,3 +111,59 @@ test "the coupe drives forward in first and stops on the brake" {
     run(&s, .{ .brake = 1, .gear = 1 }, 4);
     try approx(0, s.game.dr1.state.body.vel[2], 0.3);
 }
+
+test "a saved car file loads back the same, over an older and longer file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const c = try coupe();
+    const old: [64 << 10]u8 = @splat('x');
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "car.zon", .data = &old });
+    var buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/car.zon", .{tmp.sub_path});
+    try dr1.zon.save(path, c);
+    try testing.expectEqualDeep(c, try dr1.zon.load(dr1.Car, gpa, files.allocator(), path));
+}
+
+// the DR1 gear request that an ABI gear makes, the box in gear now, top gear 5
+fn gearRequest(now: i32, gear: i32) i32 {
+    var s = std.mem.zeroes(dr1.car.State);
+    s.transmission.top_gear = 5;
+    s.transmission.gear = now;
+    dr1.input.apply(&s, .{ .gear = gear });
+    return @bitCast(s.controls[@backingInt(dr1.controls.Control.gear)]);
+}
+
+test "the ABI gear as a DR1 request" {
+    const neutral = 9;
+    try testing.expectEqual(0, gearRequest(2, 2)); // in it already: none
+    try testing.expectEqual(3, gearRequest(2, 3));
+    try testing.expectEqual(10, gearRequest(2, 10));
+    try testing.expectEqual(neutral, gearRequest(2, 0));
+    try testing.expectEqual(neutral, gearRequest(2, 7)); // past top gear
+    try testing.expectEqual(0, gearRequest(0, 0));
+}
+
+const two_materials = "\x00BXML\x00" ++
+    "\x0e\x00\x00\x00\x00MATERIALS\x00\x00" ++
+    "\x00\x00\x00\x00\x01MATERIAL\x00name\x00DRT*\x00\x00" ++
+    "\x00\x00\x00\x00\x03MECHANICS\x00grip\x001.800\x00depth\x000.01\x00bumpsrealproportion\x002\x00\x00" ++
+    "\x04\x05\x00\x00\x00\x00\x04\x05\x00\x00\x00\x00" ++
+    "\x00\x00\x00\x00\x01MATERIAL\x00name\x00TSD*\x00\x00\x04\x05\x00\x00\x00\x00\x04\x05\x00\x00\x00\x00";
+
+test "a two-material surface file" {
+    const codes = try dr1.surface.codes(gpa, two_materials);
+    defer gpa.free(codes);
+    try testing.expectEqualSlices([4]u8, &.{ "DRT*".*, "TSD*".* }, codes);
+}
+
+test "a broken surface file is an error, never a crash" {
+    try testing.expectError(error.NotBxml, dr1.surface.codes(gpa, ""));
+    try testing.expectError(error.NotBxml, dr1.surface.codes(gpa, "<xml>"));
+    for (7..two_materials.len - 12) |n| { // every cut inside an element
+        if (dr1.surface.codes(gpa, two_materials[0..n])) |codes| gpa.free(codes) else |_| {}
+    }
+    const no_code = "\x00BXML\x00\x00\x00\x00\x00\x00MATERIAL\x00\x00";
+    try testing.expectError(error.NoCode, dr1.surface.codes(gpa, no_code));
+    const long_code = "\x00BXML\x00\x00\x00\x00\x00\x01MATERIAL\x00name\x00TOOLONG\x00\x00";
+    try testing.expectError(error.BadCode, dr1.surface.codes(gpa, long_code));
+}

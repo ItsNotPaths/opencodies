@@ -97,14 +97,3 @@ pub fn slopeGrip(m: Material, normal: V3, speed: f32) f32 {
     if (d >= 0 or (m.metal() and speed >= 5)) return 1;
     return @max(5 * d + 1, 0.2);
 }
-
-test "flat ground under a level mount" {
-    const wheel: Wheel = .{ .x = 0.8, .ray_top = 0.3, .travel_min = -0.15 };
-    const gain: bumps.Gain = .{ .surface_factor = 0, .amplification = 1 };
-    const axes: [3]V3 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
-    const probe: Probe = .{ .mount = .{ 0, 0.05, 0 }, .axes = axes, .axis = axes[1], .air = 0, .last = 0 };
-    const c = query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20);
-    try std.testing.expectApproxEqAbs(@as(f32, -0.05), c.height, 1e-6);
-    const holes: [4]Plane = @splat(Plane{ .normal = splat(0) });
-    try std.testing.expectEqual(none, query(wheel, gain, .{ .planes = .{ .each = holes } }, 0, probe, 0, 20).height);
-}
