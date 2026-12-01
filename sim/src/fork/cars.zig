@@ -40,6 +40,7 @@ const iterations = 5;
 const project_slop = 0.02; // m, depth that the position pass leaves
 const project_iterations = 3;
 
+// (hole world-core :tags world :sev missing-system) car pairs only; statics and free bodies are not on this narrow phase and solve
 // pairs a < b where the cores come closer than both margins plus the distance the pair can close in the next
 // step (speculative contacts): one contact per piece pair, a's pieces first, merged by point; a full pair swaps
 // its shallowest for a deeper one

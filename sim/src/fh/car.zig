@@ -1,6 +1,7 @@
 // The vehicle step: n equal substeps of semi-implicit Euler over the body, the wheel travels and spins, the
 // steering, the engine and the clutch. FH2 CCarDynamics::Update 0x82e35338, IntegrateEuler 0x82e352a0,
 // CalcForceTorque 0x82e341d0, CalcFrictionForceTorque 0x82e31bf8, StateStep 0x82e26360.
+// Unsupported: frozen as ported, not part of the world (ws.md, workstream W).
 const std = @import("std");
 const vec = @import("../shared/vec.zig");
 const body = @import("../shared/body.zig");

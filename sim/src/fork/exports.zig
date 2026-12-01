@@ -7,6 +7,7 @@ const max_cars = cars.max_cars;
 var hits: [cars.max_hits]cars.Hit = undefined; // of the last sim_collide_cars
 var hit_count: usize = 0;
 
+// (hole world-abi :tags world :sev missing-system :needs (world-statics dr1-hull-on-world)) cars by Sim pointer, D3 only: no world handle, slots, world_step or one snapshot
 // after each car's sim_step: D3 cars with a hull push each other apart; other cars take no part
 pub export fn sim_collide_cars(sims: [*]const *Sim, count: u32, dt: f32) void {
     var list: [max_cars]cars.Car = undefined;

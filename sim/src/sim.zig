@@ -61,6 +61,7 @@ pub const World = struct {
     }
 
     // the car's hull against the track, if both exist
+    // (hole world-statics :tags world :sev wrong-behavior :needs world-core) D3 on chassis.zig: no look-ahead; a thin post in the hull gives a negative depth
     pub fn collide(w: *World, c: Car, b: *body.State, dt: f32) void {
         const t = if (w.track) |*t| t else return;
         if (c.hull) |h| chassis.step(c.rigid(), h, b, t, dt);
@@ -493,7 +494,7 @@ pub export fn sim_step(s: *Sim, input: *const Input, dt: f32) void {
             dr1_car.frame(&d.state, dt, d.ground(s.car, t));
             dr1_world.step(s.car, &d.state, pose, t, dt);
         },
-        .fh => |*f| {
+        .fh => |*f| { // unsupported, frozen: keeps shared/chassis.zig (ws.md, workstream W)
             const in = input.*;
             const box = f.params.gearbox;
             const gear = if (box.mode == .automatic) automaticRequest(in.gear, f.state.box.gear) else manualRequest(in.gear, box.top);
