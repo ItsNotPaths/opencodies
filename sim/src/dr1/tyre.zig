@@ -1,4 +1,3 @@
-const std = @import("std");
 const math = @import("math.zig");
 
 // SGraphData: one force curve of a tyre compound, x = slip, y = force over the static wheel load;

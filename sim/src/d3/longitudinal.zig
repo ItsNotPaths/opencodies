@@ -1,5 +1,4 @@
 // A one-dimensional model of the car along its road: engine, gears, brakes, drag and rolling, fitted to telemetry
-const std = @import("std");
 const Input = @import("../sim.zig").Input;
 const Dataset = @import("../car.zig").Car;
 const sample = @import("car.zig").sample;

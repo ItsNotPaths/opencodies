@@ -1,5 +1,4 @@
 const std = @import("std");
-const car_ = @import("car.zig");
 const force = @import("force.zig");
 
 const Car = @import("../car.zig").Car;

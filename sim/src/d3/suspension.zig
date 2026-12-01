@@ -1,7 +1,6 @@
 const std = @import("std");
 const body = @import("../shared/body.zig");
 const vec = @import("../shared/vec.zig");
-const car_ = @import("car.zig");
 const force = @import("force.zig");
 
 const Car = @import("../car.zig").Car;
