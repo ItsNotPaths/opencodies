@@ -343,3 +343,56 @@ test "contacts whose normals cancel leave both cars finite" {
     _ = cars.solve(&list, &pairs, dt, &hits);
     for ([_]body.State{ sa, sb }) |s| for ([_]V3{ s.pos, s.vel, s.angvel }) |v| try expect(std.math.isFinite(@reduce(.Add, v)));
 }
+
+// The pair phase as it was at 3e533b8, the bits that any rework of the collision code must keep. Each record, little
+// endian: u32 car count, each car's body state going in (stateBits), u64 outHash of what came out. Recorded over
+// these tests' crashes (head on and glancing at each of speeds, the T-bone, the parked touch), a car into two parked
+// ones, and two free-flight runs, at each step where the cars had contacts
+const pair_records = @embedFile("data/car_pairs.bin");
+
+test "the pair phase keeps its bits" {
+    var rest: []const u8 = pair_records;
+    var count: usize = 0;
+    while (rest.len > 0) : (count += 1) {
+        const n = try take(u32, &rest);
+        try expect(n >= 2 and n <= cars.max_cars);
+        var sims: [cars.max_cars]sim.Sim = @splat(.{});
+        var list: [cars.max_cars]*sim.Sim = undefined;
+        for (sims[0..n], list[0..n]) |*s, *l| {
+            var u: [18]u32 = undefined;
+            for (&u) |*x| x.* = try take(u32, &rest);
+            s.game.d3.body = fromBits(u);
+            l.* = s;
+        }
+        fork.exports.sim_collide_cars(&list, n, dt);
+        try std.testing.expectEqual(try take(u64, &rest), outHash(list[0..n]));
+    }
+    try expect(count == 322);
+}
+
+fn take(T: type, rest: *[]const u8) !T {
+    if (rest.len < @sizeOf(T)) return error.Truncated;
+    defer rest.* = rest.*[@sizeOf(T)..];
+    return std.mem.readInt(T, rest.*[0..@sizeOf(T)], .little);
+}
+
+fn fromBits(u: [18]u32) body.State {
+    var v: [6]V3 = undefined;
+    for (&v, 0..) |*x, i| x.* = @bitCast(@as(@Vector(3, u32), u[3 * i ..][0..3].*));
+    return .{ .pos = v[0], .axes = .{ v[1], v[2], v[3] }, .vel = v[4], .angvel = v[5] };
+}
+
+// the states and hits of the last sim_collide_cars
+fn outHash(sims: []const *sim.Sim) u64 {
+    var h = std.hash.Wyhash.init(0);
+    for (sims) |s| for (stateBits(s.game.d3.body)) |u| hashU32(&h, u);
+    var hits: [cars.max_hits]cars.Hit = undefined;
+    const n = fork.exports.sim_hits(&hits, cars.max_hits);
+    hashU32(&h, n);
+    for (hits[0..n]) |x| for ([_]u32{ x.a, x.b, @bitCast(x.impulse), @bitCast(x.speed) }) |u| hashU32(&h, u);
+    return h.final();
+}
+
+fn hashU32(h: *std.hash.Wyhash, u: u32) void {
+    h.update(&std.mem.toBytes(std.mem.nativeToLittle(u32, u)));
+}
