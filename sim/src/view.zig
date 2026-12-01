@@ -163,7 +163,7 @@ fn viewFh(p: fh_car.Params, st: fh_car.State) CarView {
 
 // a ray along body up through the contact
 fn surfaceUnder(s: *Sim, at: V3, up: V3) [4]u8 {
-    const t = s.world.track orelse return "TSD*".*;
+    const t = s.world.track orelse return s.world.plane_material.code();
     const hit = t.raycast(at + up * splat(0.5), at - up * splat(0.5)) orelse return "----".*;
     return hit.material.code();
 }
