@@ -1,8 +1,9 @@
 package sim
 
 import "core:math"
+import "core:math/linalg"
 
-// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) slip curve and combined slip ported; curve inputs from the contact, the two regimes, stick and slip, force, heat, wear, pressure and the soil model still to port; ledger: ledger/tyre.txt
+// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) slip curves, the two regimes, stick and slip, and force ported; heat, wear, pressure, the contact patch and the soil model still to port; ledger: ledger/tyre.txt
 
 // the axis every load curve is sampled on, N
 TYRE_LOAD_AXIS :: [8]f32{0, 2000, 3000, 4000, 5000, 6000, 9000, 20000}
@@ -16,6 +17,8 @@ Tyre :: struct {
 	cornering_peak_slip:   [8]f32, // rad, over load
 	traction_peak_slip:    [8]f32, // slip ratio, over load
 	reference_friction:    f32, // 1 in every shipped car
+	lateral_stiffness:     f32, // N/m, the carcass holding the patch sideways
+	torsional_stiffness:   f32, // N m/rad, the carcass holding the patch from turning about the axle
 }
 
 // One direction of the tyre's slip curve at the current load.
@@ -66,13 +69,49 @@ sample_uniform :: proc(table: [$Count]f32, position: f32) -> f32 {
 	return fraction * table[index + 1] + (1 - fraction) * table[index]
 }
 
+// The tyre's contact frame: forward along the road under the wheel, lateral across it.
+Tyre_Frame :: struct {
+	lateral:        [3]f32,
+	forward:        [3]f32,
+	normal:         [3]f32,
+	camber:         f32, // minus the sine of the camber angle
+	camber_cosine:  f32,
+}
+
+// The frame from the ground normal and the wheel's axle; none when the wheel lies on its side.
+contact_frame :: proc(normal, axle: [3]f32) -> (frame: Tyre_Frame, upright: bool) {
+	forward := linalg.cross(normal, axle)
+	length := linalg.length(forward)
+	if length <= 0.1 do return
+	frame.forward = forward / length
+	frame.lateral = linalg.cross(frame.forward, normal)
+	frame.normal = normal
+	frame.camber = -linalg.dot(normal, axle)
+	frame.camber_cosine = linalg.dot(frame.lateral, axle)
+	return frame, true
+}
+
 // The contact patch's motion, in the tyre's contact frame.
 Tyre_Motion :: struct {
-	lateral: f32, // m/s
-	forward: f32, // m/s
-	speed:   f32, // m/s, of the whole contact velocity
-	spin:    f32, // rad/s, negative when rolling forward
-	camber:  f32, // minus the sine of the camber angle
+	lateral:    f32, // m/s
+	forward:    f32, // m/s
+	speed:      f32, // m/s, along the road
+	spin:       f32, // rad/s, negative when rolling forward
+	camber:     f32, // minus the sine of the camber angle
+	axle_speed: f32, // m/s, along the axle
+}
+
+tyre_motion :: proc(frame: Tyre_Frame, velocity, axle: [3]f32, spin: f32) -> Tyre_Motion {
+	lateral := linalg.dot(frame.lateral, velocity)
+	forward := linalg.dot(frame.forward, velocity)
+	return {
+		lateral = lateral,
+		forward = forward,
+		speed = math.sqrt(forward * forward + lateral * lateral),
+		spin = spin,
+		camber = frame.camber,
+		axle_speed = linalg.dot(axle, velocity),
+	}
 }
 
 // What the contact patch holds this step.
@@ -82,8 +121,10 @@ Tyre_Contact :: struct {
 	kinetic_friction: f32,
 	stiffness_factor: f32, // from the tyre pressure
 	sink:             f32, // m into soft ground
-	patch_length:     f32, // m
-	radius:           f32, // m, rolling
+	patch_length:       f32, // m
+	radius:             f32, // m, rolling
+	hub_height:         f32, // m above the ground
+	rolling_resistance: f32, // of the surface
 }
 
 // The two directions' slip curves at this contact.
@@ -186,4 +227,156 @@ slip_used :: proc(slip, peak_slip, end_slip: f32) -> f32 {
 @(private = "file")
 side_of :: proc(value: f32) -> f32 {
 	return value < 0 ? -1 : 1
+}
+
+// What the tyre keeps between steps.
+Tyre_State :: struct {
+	deflection:   [2]f32, // the patch held by the carcass: m sideways, rad about the axle
+	sliding:      bool, // the stopped patch has broken away
+	in_contact:   bool, // touched the ground last step
+	held_forward: [3]f32, // the road direction a stopped tyre keeps
+}
+
+// What the tyre gives the wheel, in its contact frame.
+Tyre_Output :: struct {
+	force:        [3]f32, // N: lateral, forward, normal
+	torque:       [3]f32, // N m: about lateral, forward, normal
+	spin_torque:  f32, // N m on the wheel's spin: the patch's twist and rolling resistance
+	slip_used:    f32, // largest of the slip shares, 0 to 2, for wear
+}
+
+// The patch's forces this step. Below 1 m/s the static model holds the car, above 2 m/s the slip model drives it,
+// blended between.
+tyre_forces :: proc(tyre: Tyre, state: ^Tyre_State, frame: Tyre_Frame, motion: Tyre_Motion, contact: Tyre_Contact, step: f32) -> Tyre_Output {
+	slipping := clamp(motion.speed - 1, 0, 1)
+	holding := 1 - slipping
+	lateral_stiffness := tyre.lateral_stiffness * contact.stiffness_factor
+	ease := clamp((motion.speed - 10) / 10, 0, 1)
+	torsional_stiffness := tyre.torsional_stiffness * contact.stiffness_factor * (0.9 * ease + 0.1)
+	spin_slip := -motion.forward / contact.radius - motion.spin
+
+	// the patch is carried along the axle, rolls back off a cambered wheel, and twists by the spin slip
+	camber_radius: f32 = abs(frame.camber) < 1e-4 ? 1e7 : contact.hub_height / frame.camber
+	roll_off := (1 - math.cos(motion.forward / camber_radius * step)) * camber_radius
+	state.deflection.x += motion.axle_speed * step - roll_off * (1 - frame.camber_cosine)
+	state.deflection.y -= spin_slip * step
+
+	slip_target, held_target: [2]f32
+	slip_used, held_used: f32
+	trail: f32
+	if slipping > 0 {
+		slip := slip_forces(grip_at_load(tyre, contact, motion), contact, motion)
+		slip_target.x = limit_deflection(slip.force.x, frame.camber_cosine * lateral_stiffness, state.deflection.x)
+		slip_target.y = limit_deflection(contact.radius * slip.force.y, torsional_stiffness, state.deflection.y)
+		slip_used = max(slip.slip_used.x, slip.slip_used.y)
+		trail = slip.trail
+	}
+	if holding > 0 {
+		held_target, held_used = stick_or_slip(state, contact, lateral_stiffness, torsional_stiffness)
+	} else {
+		state.sliding = false
+	}
+	state.deflection = holding * held_target + slipping * slip_target
+
+	lateral := -state.deflection.x * lateral_stiffness * frame.camber_cosine
+	twist := -state.deflection.y * torsional_stiffness
+	forward := twist / contact.radius
+	if holding > 0 {
+		if sign_of(lateral) == sign_of(motion.lateral) {
+			lateral *= clamp(1 - 5 * spin_slip * spin_slip, 0.6, 1) * holding + slipping
+		}
+		if sign_of(twist) != sign_of(spin_slip) {
+			ease_off := 1 / (1 + 10 * abs(spin_slip)) * holding + slipping
+			forward *= ease_off
+			twist *= ease_off
+		}
+	}
+	yaw := hold_heading(state, frame, motion, contact, holding, step)
+	about_normal := sign_of(motion.forward) * trail * slipping * lateral - slipping * state.deflection.x * forward + yaw
+	rolling := -0.5 * contact.patch_length * contact.rolling_resistance * contact.load * slipping * sign_of(motion.spin)
+	state.in_contact = true
+	return {
+		force = {lateral, forward, contact.load},
+		torque = {twist, -contact.radius * frame.camber_cosine * lateral + contact.radius * frame.camber * contact.load, about_normal},
+		spin_torque = twist + rolling,
+		slip_used = slipping * slip_used + holding * held_used,
+	}
+}
+
+// A tyre off the ground lets its patch go.
+lift_tyre :: proc(state: ^Tyre_State) {
+	state.deflection = 0
+	state.in_contact = false
+}
+
+// The slip force the patch's spring may carry: kept while its pull is no stronger and the same way, trimmed to
+// the force when it pulls harder, let go when it pulls the other way.
+@(private = "file")
+limit_deflection :: proc(force, stiffness, deflection: f32) -> f32 {
+	pull := -stiffness * deflection
+	if force <= 0 {
+		if force <= pull do return pull > 0 ? 0 : deflection
+	} else {
+		if force >= pull do return pull >= 0 ? deflection : 0
+	}
+	return stiffness > 0.001 ? -force / stiffness : 0
+}
+
+// The stopped patch is a spring: it sticks until it pulls harder than load times static grip, then slides at
+// kinetic grip until it pulls less than that. The original had the two limits the other way round, so between
+// them the patch could change state every step.
+@(private = "file")
+stick_or_slip :: proc(state: ^Tyre_State, contact: Tyre_Contact, lateral_stiffness, torsional_stiffness: f32) -> (target: [2]f32, slip_used: f32) {
+	pull := [2]f32{-lateral_stiffness * state.deflection.x, -torsional_stiffness * state.deflection.y / contact.radius}
+	size := pull.x * pull.x + pull.y * pull.y
+	limit := contact.load * (state.sliding ? contact.kinetic_friction : contact.static_friction)
+	if size <= limit * limit {
+		state.sliding = false
+		return state.deflection, 0
+	}
+	scale: f32 = 0
+	if size > 1e-5 && contact.load > 0.001 do scale = min(contact.load * contact.kinetic_friction / math.sqrt(size), 1)
+	state.sliding = true
+	return state.deflection * scale, 2
+}
+
+// A stopped tyre keeps the road direction it had, and twists back to it with a yaw torque, up to what the load
+// and grip allow. Moving lets it go. The original only let go of a twist one way; both ways here.
+@(private = "file")
+hold_heading :: proc(state: ^Tyre_State, frame: Tyre_Frame, motion: Tyre_Motion, contact: Tyre_Contact, holding, step: f32) -> f32 {
+	if holding == 0 || !state.in_contact {
+		state.held_forward = frame.forward
+		return 0
+	}
+	off_road := linalg.dot(state.held_forward, frame.normal)
+	if abs(off_road) > 0.005 {
+		state.held_forward -= frame.normal * off_road
+		length := linalg.length(state.held_forward)
+		if length <= 0.1 {
+			state.held_forward = frame.forward
+			return 0
+		}
+		state.held_forward /= length
+	}
+	twist := linalg.dot(frame.lateral, state.held_forward)
+	limit := clamp(contact.load * contact.kinetic_friction * 2.222e-5, 0, 0.3) * holding
+	let_go := (clamp(abs(motion.speed), 0.3, 100) - 0.3) * step
+	moved := false
+	if let_go > 0 && twist != 0 {
+		twist = abs(twist) <= let_go ? 0 : twist - sign_of(twist) * let_go
+		moved = true
+	}
+	if abs(twist) > limit {
+		twist = sign_of(twist) * limit
+		moved = true
+	}
+	if moved do state.held_forward = frame.forward * math.sqrt(1 - twist * twist) + frame.lateral * twist
+	return -900 * twist
+}
+
+@(private = "file")
+sign_of :: proc(value: f32) -> f32 {
+	if value > 0 do return 1
+	if value < 0 do return -1
+	return 0
 }
