@@ -16,23 +16,23 @@ pub fn save(path: []const u8, value: anytype) !void {
 
 const max_file_size = 64 << 20; // a car or a materials list is well under 1 MB
 
-// the result lives in arena and goes with it; gpa holds only the scratch
-pub fn load(T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, path: []const u8) !T {
-    const source = try std.Io.Dir.cwd().readFileAllocOptions(io(), path, gpa, .limited(max_file_size), .of(u8), 0);
-    defer gpa.free(source);
-    return parseNamed(T, gpa, arena, source, path);
+// the result lives in arena and goes with it; allocator holds only the scratch
+pub fn load(T: type, allocator: std.mem.Allocator, arena: std.mem.Allocator, path: []const u8) !T {
+    const source = try std.Io.Dir.cwd().readFileAllocOptions(io(), path, allocator, .limited(max_file_size), .of(u8), 0);
+    defer allocator.free(source);
+    return parseNamed(T, allocator, arena, source, path);
 }
 
-pub fn parse(T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, source: [:0]const u8) !T {
-    return parseNamed(T, gpa, arena, source, "<zon>");
+pub fn parse(T: type, allocator: std.mem.Allocator, arena: std.mem.Allocator, source: [:0]const u8) !T {
+    return parseNamed(T, allocator, arena, source, "<zon>");
 }
 
-fn parseNamed(T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, source: [:0]const u8, name: []const u8) !T {
+fn parseNamed(T: type, allocator: std.mem.Allocator, arena: std.mem.Allocator, source: [:0]const u8, name: []const u8) !T {
     @setEvalBranchQuota(100_000);
     var diagnostics: std.zon.parse.Diagnostics = undefined;
-    return std.zon.parse.fromSlice(T, .{ .gpa = gpa, .arena = arena, .source = source, .diagnostics = &diagnostics }) catch |err| {
-        if (err == error.ParseZon) diagnostics.log(name);
-        return err;
+    return std.zon.parse.fromSlice(T, .{ .gpa = allocator, .arena = arena, .source = source, .diagnostics = &diagnostics }) catch |parse_error| {
+        if (parse_error == error.ParseZon) diagnostics.log(name);
+        return parse_error;
     };
 }
 

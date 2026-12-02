@@ -15,14 +15,14 @@ pub const Triangle = struct {
     material: u16, // into Mesh.materials
     chunk: u16 = 0, // the track.jpk chunk; the chassis contact keeps one contact per chunk
 
-    pub fn overlaps(f: Triangle, lo: V3, hi: V3) bool {
-        const v = f.corners;
-        return !@reduce(.Or, @min(v[0], v[1], v[2]) > hi) and !@reduce(.Or, @max(v[0], v[1], v[2]) < lo);
+    pub fn overlaps(triangle: Triangle, low: V3, high: V3) bool {
+        const corners = triangle.corners;
+        return !@reduce(.Or, @min(corners[0], corners[1], corners[2]) > high) and !@reduce(.Or, @max(corners[0], corners[1], corners[2]) < low);
     }
 
     pub fn fromCorners(corners: [3]V3, material: u16) Triangle {
-        const v = corners;
-        return .{ .corners = v, .normal = vec.normalize(cross(v[1] - v[0], v[2] - v[0])), .material = material };
+        const vertices = corners;
+        return .{ .corners = vertices, .normal = vec.normalize(cross(vertices[1] - vertices[0], vertices[2] - vertices[0])), .material = material };
     }
 };
 
@@ -40,91 +40,91 @@ pub const Mesh = struct {
     cells: std.AutoHashMapUnmanaged(Cell, Range) = .empty,
     refs: []u32 = &.{}, // triangle indices, grouped by cell
 
-    pub fn init(gpa: std.mem.Allocator, triangles: []const Triangle, materials: []const Material) !Mesh {
-        var m: Mesh = .{ .arena = .init(gpa), .triangles = &.{}, .materials = &.{} };
-        errdefer m.arena.deinit();
-        const a = m.arena.allocator();
-        m.triangles = try a.dupe(Triangle, triangles);
-        m.materials = try a.dupe(Material, materials);
-        try m.bin(gpa);
-        return m;
+    pub fn init(allocator: std.mem.Allocator, triangles: []const Triangle, materials: []const Material) !Mesh {
+        var mesh: Mesh = .{ .arena = .init(allocator), .triangles = &.{}, .materials = &.{} };
+        errdefer mesh.arena.deinit();
+        const arena_allocator = mesh.arena.allocator();
+        mesh.triangles = try arena_allocator.dupe(Triangle, triangles);
+        mesh.materials = try arena_allocator.dupe(Material, materials);
+        try mesh.bin(allocator);
+        return mesh;
     }
 
-    pub fn deinit(m: *Mesh) void {
-        m.arena.deinit();
+    pub fn deinit(mesh: *Mesh) void {
+        mesh.arena.deinit();
     }
 
-    fn bin(m: *Mesh, gpa: std.mem.Allocator) !void {
+    fn bin(mesh: *Mesh, allocator: std.mem.Allocator) !void {
         const Ref = struct { cell: Cell, tri: u32 };
         var refs: std.ArrayList(Ref) = .empty;
-        defer refs.deinit(gpa);
-        for (m.triangles, 0..) |t, i| {
-            var cells = Cells.init(cellSpan(t));
-            while (cells.next()) |c| try refs.append(gpa, .{ .cell = c, .tri = @intCast(i) });
+        defer refs.deinit(allocator);
+        for (mesh.triangles, 0..) |triangle, triangle_index| {
+            var cells = Cells.init(cellSpan(triangle));
+            while (cells.next()) |cell| try refs.append(allocator, .{ .cell = cell, .tri = @intCast(triangle_index) });
         }
         std.mem.sort(Ref, refs.items, {}, struct {
-            fn less(_: void, p: Ref, q: Ref) bool {
-                if (p.cell[1] != q.cell[1]) return p.cell[1] < q.cell[1];
-                if (p.cell[0] != q.cell[0]) return p.cell[0] < q.cell[0];
-                return p.tri < q.tri;
+            fn less(_: void, left: Ref, right: Ref) bool {
+                if (left.cell[1] != right.cell[1]) return left.cell[1] < right.cell[1];
+                if (left.cell[0] != right.cell[0]) return left.cell[0] < right.cell[0];
+                return left.tri < right.tri;
             }
         }.less);
-        const a = m.arena.allocator();
-        m.refs = try a.alloc(u32, refs.items.len);
+        const arena_allocator = mesh.arena.allocator();
+        mesh.refs = try arena_allocator.alloc(u32, refs.items.len);
         var start: u32 = 0;
-        for (refs.items, m.refs, 0..) |r, *out, k| {
-            out.* = r.tri;
-            const last = k + 1 == refs.items.len or !std.meta.eql(refs.items[k + 1].cell, r.cell);
+        for (refs.items, mesh.refs, 0..) |ref, *out, ref_index| {
+            out.* = ref.tri;
+            const last = ref_index + 1 == refs.items.len or !std.meta.eql(refs.items[ref_index + 1].cell, ref.cell);
             if (!last) continue;
-            try m.cells.put(a, r.cell, .{ .start = start, .end = @intCast(k + 1) });
-            start = @intCast(k + 1);
+            try mesh.cells.put(arena_allocator, ref.cell, .{ .start = start, .end = @intCast(ref_index + 1) });
+            start = @intCast(ref_index + 1);
         }
     }
 
-    fn inCell(m: Mesh, c: Cell) []const u32 {
-        const r = m.cells.get(c) orelse return &.{};
-        return m.refs[r.start..r.end];
+    fn inCell(mesh: Mesh, cell: Cell) []const u32 {
+        const range = mesh.cells.get(cell) orelse return &.{};
+        return mesh.refs[range.start..range.end];
     }
 
     // 0x7e9340 without the quadtree: the nearest hit over the whole ray; the lower triangle index wins a tie
-    pub fn raycast(m: Mesh, from: V3, to: V3) ?Hit {
+    pub fn raycast(mesh: Mesh, from: V3, to: V3) ?Hit {
         const ray = to - from;
         var best: ?struct { t: f32, tri: u32 } = null;
         var cells = Cells.init(.{ cellOf(@min(from, to)), cellOf(@max(from, to)) });
-        while (cells.next()) |c| for (m.inCell(c)) |i| {
-            const t = hitFraction(from, ray, m.triangles[i].corners) orelse continue;
-            if (best == null or t < best.?.t or (t == best.?.t and i < best.?.tri)) best = .{ .t = t, .tri = i };
+        while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
+            const fraction = hitFraction(from, ray, mesh.triangles[triangle_index].corners) orelse continue;
+            if (best == null or fraction < best.?.t or (fraction == best.?.t and triangle_index < best.?.tri)) best = .{ .t = fraction, .tri = triangle_index };
         };
-        const b = best orelse return null;
-        const tri = m.triangles[b.tri];
-        return .{ .t = b.t, .normal = tri.normal, .material = &m.materials[tri.material] };
+        const chosen = best orelse return null;
+        const triangle = mesh.triangles[chosen.tri];
+        return .{ .t = chosen.t, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
     }
 
     // the triangles whose box meets lo..hi, each once, by cell and then index
-    pub fn faces(m: Mesh, lo: V3, hi: V3, out: []Triangle) []Triangle {
-        const first = cellOf(lo);
-        var cells = Cells.init(.{ first, cellOf(hi) });
+    pub fn faces(mesh: Mesh, low: V3, high: V3, out: []Triangle) []Triangle {
+        const first = cellOf(low);
+        var cells = Cells.init(.{ first, cellOf(high) });
         var count: usize = 0;
-        while (cells.next()) |c| for (m.inCell(c)) |i| {
-            const t = m.triangles[i];
-            const tlo = cellSpan(t)[0];
-            if (@max(tlo[0], first[0]) != c[0] or @max(tlo[1], first[1]) != c[1]) continue; // listed in an earlier cell
-            if (!t.overlaps(lo, hi)) continue;
+        while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
+            const triangle = mesh.triangles[triangle_index];
+            const triangle_low = cellSpan(triangle)[0];
+            if (@max(triangle_low[0], first[0]) != cell[0] or @max(triangle_low[1], first[1]) != cell[1]) continue; // listed in an earlier cell
+            if (!triangle.overlaps(low, high)) continue;
             if (count == out.len) return out;
-            out[count] = t;
+            out[count] = triangle;
             count += 1;
         };
         return out[0..count];
     }
 
     // a flat 100 m TSD* square around the origin, for tests
-    pub fn testQuad(gpa: std.mem.Allocator) !Mesh {
+    pub fn testQuad(allocator: std.mem.Allocator) !Mesh {
         const materials = [_]Material{@import("ground.zig").plain};
         const quad = [2]Triangle{
             .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
             .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
         };
-        return init(gpa, &quad, &materials);
+        return init(allocator, &quad, &materials);
     }
 };
 
@@ -138,43 +138,43 @@ const Cells = struct {
         return .{ .lo = box[0], .hi = box[1], .at = box[0] };
     }
 
-    fn next(c: *Cells) ?Cell {
-        if (c.at[1] > c.hi[1]) return null;
-        const out = c.at;
-        c.at[0] += 1;
-        if (c.at[0] > c.hi[0]) c.at = .{ c.lo[0], c.at[1] + 1 };
+    fn next(cells: *Cells) ?Cell {
+        if (cells.at[1] > cells.hi[1]) return null;
+        const out = cells.at;
+        cells.at[0] += 1;
+        if (cells.at[0] > cells.hi[0]) cells.at = .{ cells.lo[0], cells.at[1] + 1 };
         return out;
     }
 };
 
-fn cellOf(p: V3) Cell {
-    return .{ @intFromFloat(@floor(p[0] / cell_size)), @intFromFloat(@floor(p[2] / cell_size)) };
+fn cellOf(point: V3) Cell {
+    return .{ @intFromFloat(@floor(point[0] / cell_size)), @intFromFloat(@floor(point[2] / cell_size)) };
 }
 
-fn cellSpan(t: Triangle) [2]Cell {
-    const v = t.corners;
-    return .{ cellOf(@min(v[0], v[1], v[2]) - splat(pad)), cellOf(@max(v[0], v[1], v[2]) + splat(pad)) };
+fn cellSpan(triangle: Triangle) [2]Cell {
+    const corners = triangle.corners;
+    return .{ cellOf(@min(corners[0], corners[1], corners[2]) - splat(pad)), cellOf(@max(corners[0], corners[1], corners[2]) + splat(pad)) };
 }
 
 const tolerance: f32 = 1e-6; // 0xe85e08
 const just_past_one: f32 = 0x1.000008p0; // 0xf00a60
 
 // 0x8055d0: two-sided Moller-Trumbore, the fraction of ray at the hit
-fn hitFraction(origin: V3, ray: V3, v: [3]V3) ?f32 {
-    const v0, const v1, const v2 = v;
-    const e1 = v1 - v0;
-    const e2 = v2 - v0;
-    const p = cross(ray, e2);
-    const det = dot(p, e1);
-    if (det > -tolerance and det < tolerance) return null;
-    const inv = 1 / det;
-    const s = origin - v0;
-    const u = dot(p, s) * inv;
-    if (u < -tolerance or u > just_past_one) return null;
-    const q = cross(s, e1);
-    const w = dot(ray, q) * inv;
-    if (w < -tolerance or w + u > just_past_one) return null;
-    const t = dot(e2, q) * inv;
-    if (t < -tolerance or t > just_past_one) return null;
-    return t;
+fn hitFraction(origin: V3, ray: V3, corners: [3]V3) ?f32 {
+    const first_corner, const second_corner, const third_corner = corners;
+    const first_edge = second_corner - first_corner;
+    const second_edge = third_corner - first_corner;
+    const perpendicular = cross(ray, second_edge);
+    const determinant = dot(perpendicular, first_edge);
+    if (determinant > -tolerance and determinant < tolerance) return null;
+    const inverse = 1 / determinant;
+    const to_origin = origin - first_corner;
+    const first_weight = dot(perpendicular, to_origin) * inverse;
+    if (first_weight < -tolerance or first_weight > just_past_one) return null;
+    const edge_cross = cross(to_origin, first_edge);
+    const second_weight = dot(ray, edge_cross) * inverse;
+    if (second_weight < -tolerance or second_weight + first_weight > just_past_one) return null;
+    const fraction = dot(second_edge, edge_cross) * inverse;
+    if (fraction < -tolerance or fraction > just_past_one) return null;
+    return fraction;
 }

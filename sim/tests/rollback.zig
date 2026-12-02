@@ -8,7 +8,7 @@ const sim = rollback.sim;
 const mesh = rollback.mesh;
 const dt = sim.d3_dt;
 const expect = std.testing.expect;
-const gpa = std.testing.allocator;
+const allocator = std.testing.allocator;
 
 const wall_z = 30; // m
 const before = 50; // steps before the snapshot
@@ -19,47 +19,47 @@ const Trace = [steps][2]Snap; // each step, up to two cars
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 // flat tarmac, a wall across +z
-fn onLevel(s: *sim.Sim) !void {
-    const T = mesh.Triangle;
-    const tris = [4]T{
+fn onLevel(car: *sim.Sim) !void {
+    const Triangle = mesh.Triangle;
+    const triangles = [4]Triangle{
         .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
         .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
         .fromCorners(.{ .{ -50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 0, wall_z } }, 0),
         .fromCorners(.{ .{ 50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 5, wall_z } }, 0),
     };
-    try s.world.setTrack(try mesh.Mesh.init(sim.allocator, &tris, &.{try tarmac()}));
-    try expect(s.fitLevel());
+    try car.world.setTrack(try mesh.Mesh.init(sim.allocator, &triangles, &.{try tarmac()}));
+    try expect(car.fitLevel());
 }
 
 fn tarmac() !rollback.material.Material {
-    const all = try rollback.zon.parse([]rollback.material.Material, gpa, files.allocator(), data.materials);
-    return all[rollback.material.find(all, "TSD*".*).?];
+    const materials = try rollback.zon.parse([]rollback.material.Material, allocator, files.allocator(), data.materials);
+    return materials[rollback.material.find(materials, "TSD*".*).?];
 }
 
 // car 0 drives with varied inputs, car 1 stays parked
-fn input(i: usize, car: usize) sim.Input {
+fn input(step: usize, car: usize) sim.Input {
     if (car > 0) return .{};
     return .{
-        .steer = if (i % 30 < 15) 0.1 else -0.1,
-        .throttle = if (i % 25 == 24) 0 else 1,
-        .brake = if (i % 40 == 39) 0.5 else 0,
-        .gear = if (i < 40) 1 else 2,
-        .handbrake = i % 70 == 69,
+        .steer = if (step % 30 < 15) 0.1 else -0.1,
+        .throttle = if (step % 25 == 24) 0 else 1,
+        .brake = if (step % 40 == 39) 0.5 else 0,
+        .gear = if (step < 40) 1 else 2,
+        .handbrake = step % 70 == 69,
     };
 }
 
 const Seen = struct { reach: f32 = -std.math.inf(f32), hits: usize = 0 }; // reach: car 0's farthest z
 
 // steps from..from+n: each car, then car against car
-fn drive(cars: []const *sim.Sim, from: usize, n: usize, trace: ?*Trace) Seen {
+fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) Seen {
     var seen: Seen = .{};
-    for (from..from + n, 0..) |i, k| {
-        for (cars, 0..) |c, j| sim.sim_step(c, &input(i, j), dt);
+    for (from..from + count, 0..) |step, step_index| {
+        for (cars, 0..) |car, car_index| sim.sim_step(car, &input(step, car_index), dt);
         rollback.fork.sim_collide_cars(cars.ptr, @intCast(cars.len), dt);
         var hit: [1]rollback.Hit = undefined;
         seen.hits += rollback.fork.sim_hits(&hit, 1);
         seen.reach = @max(seen.reach, cars[0].game.d3.body.pos[2]);
-        if (trace) |t| for (cars, 0..) |c, j| sim.sim_snapshot(c, &t[k][j]);
+        if (trace) |recording| for (cars, 0..) |car, car_index| sim.sim_snapshot(car, &recording[step_index][car_index]);
     }
     return seen;
 }
@@ -69,48 +69,48 @@ fn drive(cars: []const *sim.Sim, from: usize, n: usize, trace: ?*Trace) Seen {
 fn replays(cars: []const *sim.Sim, fresh: []const *sim.Sim) !Seen {
     _ = drive(cars, 0, before, null);
     var snaps: [2]Snap = undefined;
-    for (cars, 0..) |c, j| sim.sim_snapshot(c, &snaps[j]);
-    const first = try gpa.create(Trace);
-    defer gpa.destroy(first);
-    const again = try gpa.create(Trace);
-    defer gpa.destroy(again);
+    for (cars, 0..) |car, car_index| sim.sim_snapshot(car, &snaps[car_index]);
+    const first = try allocator.create(Trace);
+    defer allocator.destroy(first);
+    const again = try allocator.create(Trace);
+    defer allocator.destroy(again);
     first.* = std.mem.zeroes(Trace);
     const seen = drive(cars, before, steps, first);
     for (&[_][]const *sim.Sim{ cars, fresh }) |run| {
         again.* = std.mem.zeroes(Trace);
-        for (run, 0..) |c, j| try expect(sim.sim_restore(c, &snaps[j]));
+        for (run, 0..) |car, car_index| try expect(sim.sim_restore(car, &snaps[car_index]));
         _ = drive(run, before, steps, again);
-        for (first, again) |x, y| try std.testing.expectEqualSlices(u8, std.mem.asBytes(&x), std.mem.asBytes(&y));
+        for (first, again) |first_step, again_step| try std.testing.expectEqualSlices(u8, std.mem.asBytes(&first_step), std.mem.asBytes(&again_step));
     }
     return seen;
 }
 
 fn hatchOnLevel() !sim.Sim {
-    var s: sim.Sim = .{};
-    try onLevel(&s);
-    return s;
+    var car: sim.Sim = .{};
+    try onLevel(&car);
+    return car;
 }
 
 test "a restored car runs the same bits, into a wall" {
-    var a = try hatchOnLevel();
-    defer a.world.deinit();
+    var car = try hatchOnLevel();
+    defer car.world.deinit();
     var fresh = try hatchOnLevel();
     defer fresh.world.deinit();
-    const seen = try replays(&.{&a}, &.{&fresh});
+    const seen = try replays(&.{&car}, &.{&fresh});
     const nose = wall_z - 1.95; // m, the hatch's centre with its nose at the wall
     try expect(seen.reach > nose - 0.3 and seen.reach < nose); // the hull met the wall and held
 }
 
 test "two cars restored together run the same bits through a hit" {
-    var a = try hatchOnLevel();
-    defer a.world.deinit();
-    var b = try hatchOnLevel();
-    defer b.world.deinit();
-    b.game.d3.body.pos[2] = 22; // a runs into it after the snapshot and pushes it into the wall
+    var first_car = try hatchOnLevel();
+    defer first_car.world.deinit();
+    var second_car = try hatchOnLevel();
+    defer second_car.world.deinit();
+    second_car.game.d3.body.pos[2] = 22; // a runs into it after the snapshot and pushes it into the wall
     var fresh: [2]sim.Sim = .{ try hatchOnLevel(), try hatchOnLevel() };
-    defer for (&fresh) |*f| f.world.deinit();
+    defer for (&fresh) |*fresh_car| fresh_car.world.deinit();
     fresh[1].game.d3.body.pos[2] = 22;
-    const seen = try replays(&.{ &a, &b }, &.{ &fresh[0], &fresh[1] });
+    const seen = try replays(&.{ &first_car, &second_car }, &.{ &fresh[0], &fresh[1] });
     try expect(seen.hits > 0);
 }
 
@@ -132,25 +132,25 @@ test "the same state by another route has the same hash" {
 }
 
 test "1 ulp in any position or velocity component changes the hash" {
-    var s = try hatchOnLevel();
-    defer s.world.deinit();
-    _ = drive(&.{&s}, 0, before, null);
-    const base = sim.sim_hash(&s);
-    const b = &s.game.d3.body;
-    for ([_]*rollback.vec.V3{ &b.pos, &b.vel, &b.angvel }) |v| inline for (0..3) |k| {
-        const was = v[k];
-        v[k] = @bitCast(@as(u32, @bitCast(was)) + 1);
-        try expect(sim.sim_hash(&s) != base);
-        v[k] = was;
+    var car = try hatchOnLevel();
+    defer car.world.deinit();
+    _ = drive(&.{&car}, 0, before, null);
+    const base = sim.sim_hash(&car);
+    const body = &car.game.d3.body;
+    for ([_]*rollback.vec.V3{ &body.pos, &body.vel, &body.angvel }) |vector| inline for (0..3) |lane| {
+        const was = vector[lane];
+        vector[lane] = @bitCast(@as(u32, @bitCast(was)) + 1);
+        try expect(sim.sim_hash(&car) != base);
+        vector[lane] = was;
     };
-    try std.testing.expectEqual(base, sim.sim_hash(&s));
+    try std.testing.expectEqual(base, sim.sim_hash(&car));
 }
 
 test "leftover memory in a vector's padding lane does not change the hash" {
-    var s = try hatchOnLevel();
-    defer s.world.deinit();
-    _ = drive(&.{&s}, 0, before, null);
-    const base = sim.sim_hash(&s);
-    for (&s.game.d3.body.axes) |*v| @memset(std.mem.asBytes(v)[12..], 0xab);
-    try std.testing.expectEqual(base, sim.sim_hash(&s));
+    var car = try hatchOnLevel();
+    defer car.world.deinit();
+    _ = drive(&.{&car}, 0, before, null);
+    const base = sim.sim_hash(&car);
+    for (&car.game.d3.body.axes) |*axis| @memset(std.mem.asBytes(axis)[12..], 0xab);
+    try std.testing.expectEqual(base, sim.sim_hash(&car));
 }

@@ -19,24 +19,24 @@ pub const State = struct {
 };
 
 // 0x7e9e00 and caller
-pub fn applyImpulse(s: *State, b: Body, j: V3, arm: V3) void {
-    s.vel += splat(1 / b.mass) * j;
-    s.angvel += toWorld(s.axes, toBody(s.axes, cross(arm, j)) / b.inertia);
+pub fn applyImpulse(state: *State, body: Body, impulse: V3, arm: V3) void {
+    state.vel += splat(1 / body.mass) * impulse;
+    state.angvel += toWorld(state.axes, toBody(state.axes, cross(arm, impulse)) / body.inertia);
 }
 
 // 0x7d76b0
-pub fn advance(s: State, h: f32) State {
-    var out = s;
-    out.pos += splat(h) * s.vel;
-    const w2 = dot(s.angvel, s.angvel);
-    if (w2 > 1e-34) {
-        const w = @sqrt(w2);
-        const turn = vec.rotation(s.angvel * splat(1 / w), w * h);
-        for (&out.axes) |*a| a.* = toWorld(turn, a.*);
+pub fn advance(state: State, substep: f32) State {
+    var out = state;
+    out.pos += splat(substep) * state.vel;
+    const spin_squared = dot(state.angvel, state.angvel);
+    if (spin_squared > 1e-34) {
+        const rate = @sqrt(spin_squared);
+        const turn = vec.rotation(state.angvel * splat(1 / rate), rate * substep);
+        for (&out.axes) |*axis| axis.* = toWorld(turn, axis.*);
     }
     return out;
 }
 
-pub fn pointVelocity(s: State, p: V3) V3 {
-    return s.vel + cross(s.angvel, p - s.pos);
+pub fn pointVelocity(state: State, point: V3) V3 {
+    return state.vel + cross(state.angvel, point - state.pos);
 }

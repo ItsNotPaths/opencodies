@@ -12,30 +12,30 @@ var hit_count: usize = 0;
 pub export fn sim_collide_cars(sims: [*]const *Sim, count: u32, dt: f32) void {
     var list: [max_cars]cars.Car = undefined;
     var index: [max_cars]u32 = undefined; // into sims
-    var n: usize = 0;
-    for (sims[0..@min(count, max_cars)], 0..) |s, i| {
-        const d = switch (s.game) {
-            .d3 => |*d| d,
+    var car_count: usize = 0;
+    for (sims[0..@min(count, max_cars)], 0..) |sim, sim_index| {
+        const d3 = switch (sim.game) {
+            .d3 => |*d3| d3,
             .dr1, .fh => continue,
         };
-        const hull = s.car.hull orelse continue;
-        list[n] = .{ .body = s.car.rigid(), .hull = hull, .state = &d.body };
-        index[n] = @intCast(i);
-        n += 1;
+        const hull = sim.car.hull orelse continue;
+        list[car_count] = .{ .body = sim.car.rigid(), .hull = hull, .state = &d3.body };
+        index[car_count] = @intCast(sim_index);
+        car_count += 1;
     }
     var found: [cars.max_pairs]cars.Pair = undefined;
-    const pairs = cars.collide(list[0..n], &found, dt);
-    const out = cars.solve(list[0..n], pairs, dt, &hits);
-    for (out) |*h| {
-        h.a = index[h.a];
-        h.b = index[h.b];
+    const pairs = cars.collide(list[0..car_count], &found, dt);
+    const out = cars.solve(list[0..car_count], pairs, dt, &hits);
+    for (out) |*hit| {
+        hit.a = index[hit.a];
+        hit.b = index[hit.b];
     }
     hit_count = out.len;
 }
 
 // the hits of the last sim_collide_cars, at most max; a < b index its sims
-pub export fn sim_hits(out: [*]cars.Hit, max: u32) u32 {
-    const n = @min(hit_count, max);
-    @memcpy(out[0..n], hits[0..n]);
-    return @intCast(n);
+pub export fn sim_hits(out: [*]cars.Hit, limit: u32) u32 {
+    const count = @min(hit_count, limit);
+    @memcpy(out[0..count], hits[0..count]);
+    return @intCast(count);
 }

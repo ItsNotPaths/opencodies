@@ -1,23 +1,23 @@
 const std = @import("std");
-const sim = @import("sim.zig");
+const sim_model = @import("sim.zig");
 const vec = @import("shared/vec.zig");
-const body = @import("shared/body.zig");
+const body_model = @import("shared/body.zig");
 const force = @import("d3/force.zig");
 const suspension = @import("d3/suspension.zig");
 const mesh = @import("shared/mesh.zig");
 const zon = @import("zon.zig");
-const material = @import("material.zig");
-const Material = material.Material;
+const material_model = @import("material.zig");
+const Material = material_model.Material;
 const dr1_car = @import("dr1/car.zig");
 const dr1_ground = @import("dr1/ground.zig");
 const fh_car = @import("fh/car.zig");
 const Mesh = mesh.Mesh;
 
-const Sim = sim.Sim;
+const Sim = sim_model.Sim;
 const V3 = vec.V3;
 const splat = vec.splat;
 const dot = vec.dot;
-const allocator = sim.allocator;
+const allocator = sim_model.allocator;
 
 pub const WheelView = extern struct {
     centre: [3]f32, // body frame, hub at the current travel
@@ -35,9 +35,9 @@ pub const WheelView = extern struct {
 pub const CarView = extern struct { engine_rpm: f32, wheels: [4]WheelView };
 
 // a plain triangle list as a level, materials by code from a list of Material (sim/data/materials); no sea level (0)
-export fn sim_load_mesh(s: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4]u8, count: u32, materials_path: [*:0]const u8) bool {
-    s.world.setTrack(loadMesh(corners[0..count], codes[0..count], materials_path) catch return false) catch return false;
-    return s.fitLevel();
+export fn sim_load_mesh(sim: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4]u8, count: u32, materials_path: [*:0]const u8) bool {
+    sim.world.setTrack(loadMesh(corners[0..count], codes[0..count], materials_path) catch return false) catch return false;
+    return sim.fitLevel();
 }
 
 fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*:0]const u8) !Mesh {
@@ -45,49 +45,49 @@ fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*
     defer files.deinit();
     const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
     if (materials.len == 0) return error.NoMaterials;
-    const tris = try allocator.alloc(mesh.Triangle, corners.len);
-    defer allocator.free(tris);
-    for (tris, corners, codes) |*t, c, code| t.* = .fromCorners(.{ c[0], c[1], c[2] }, @intCast(material.find(materials, code) orelse 0));
-    return Mesh.init(allocator, tris, materials);
+    const triangles = try allocator.alloc(mesh.Triangle, corners.len);
+    defer allocator.free(triangles);
+    for (triangles, corners, codes) |*triangle, triangle_corners, code| triangle.* = .fromCorners(.{ triangle_corners[0], triangle_corners[1], triangle_corners[2] }, @intCast(material_model.find(materials, code) orelse 0));
+    return Mesh.init(allocator, triangles, materials);
 }
 
-export fn view_track_triangle_count(s: *const Sim) u32 {
-    const t = s.world.track orelse return 0;
-    return @intCast(t.triangles.len);
+export fn view_track_triangle_count(sim: *const Sim) u32 {
+    const track = sim.world.track orelse return 0;
+    return @intCast(track.triangles.len);
 }
 
 // returns the count written
-export fn view_track_triangles(s: *const Sim, corners: [*][3][3]f32, codes: [*][4]u8, max: u32) u32 {
-    const t = s.world.track orelse return 0;
-    const n = @min(max, t.triangles.len);
-    for (t.triangles[0..n], corners[0..n], codes[0..n]) |tri, *out, *code| {
-        for (out, tri.corners) |*o, v| o.* = v;
-        code.* = t.materials[tri.material].code();
+export fn view_track_triangles(sim: *const Sim, corners: [*][3][3]f32, codes: [*][4]u8, limit: u32) u32 {
+    const track = sim.world.track orelse return 0;
+    const count = @min(limit, track.triangles.len);
+    for (track.triangles[0..count], corners[0..count], codes[0..count]) |triangle, *out, *code| {
+        for (out, triangle.corners) |*target_corner, corner| target_corner.* = corner;
+        code.* = track.materials[triangle.material].code();
     }
-    return @intCast(n);
+    return @intCast(count);
 }
 
-export fn view_car(s: *Sim, out: *CarView) void {
-    switch (s.game) {
-        .d3 => |*st| viewD3(s, st.*, out),
-        .dr1 => |*d| out.* = viewDr1(d.state, if (s.world.track) |*t| t else null),
-        .fh => |*f| out.* = viewFh(f.params, f.state),
+export fn view_car(sim: *Sim, out: *CarView) void {
+    switch (sim.game) {
+        .d3 => |*d3| viewD3(sim, d3.*, out),
+        .dr1 => |*dr1| out.* = viewDr1(dr1.state, if (sim.world.track) |*track| track else null),
+        .fh => |*fh| out.* = viewFh(fh.params, fh.state),
     }
 }
 
 // an FH car's top gear; -1 for the others
-export fn view_top_gear(s: *const Sim) i32 {
-    return switch (s.game) {
-        .fh => |*f| @intCast(f.params.gearbox.top),
+export fn view_top_gear(sim: *const Sim) i32 {
+    return switch (sim.game) {
+        .fh => |*fh| @intCast(fh.params.gearbox.top),
         else => -1,
     };
 }
 
 // the DR1 or FH gearbox's gear: 1..top, 10 reverse, 0 neutral. -1 for D3: its gear is the input's
-export fn view_gear(s: *const Sim) i32 {
-    return switch (s.game) {
-        .dr1 => |*d| d.state.transmission.gear,
-        .fh => |*f| @intCast(f.state.box.gear),
+export fn view_gear(sim: *const Sim) i32 {
+    return switch (sim.game) {
+        .dr1 => |*dr1| dr1.state.transmission.gear,
+        .fh => |*fh| @intCast(fh.state.box.gear),
         .d3 => -1,
     };
 }
@@ -96,74 +96,74 @@ fn rpm(rate: f32) f32 {
     return rate * 60 / (2 * std.math.pi);
 }
 
-fn viewD3(s: *Sim, st: force.State, out: *CarView) void {
-    const b = st.body;
-    out.engine_rpm = rpm(st.engine.rate);
-    for (&out.wheels, st.wheels, s.car.wheels) |*v, w, p| {
-        const geo = suspension.geometry(b, p, w.steer);
-        const contact = suspension.contactPoint(geo, w.travel);
-        const speed = body.pointVelocity(b, contact);
-        const lon, const lat = .{ dot(speed, geo.lon), dot(speed, geo.lat) };
-        const rolling = @abs(lon) > 0.5;
-        v.* = .{
-            .centre = p.rest_position + p.spring_axis * splat(w.travel),
-            .radius = p.radius,
-            .steer = std.math.asin(w.steer),
-            .travel = w.travel,
-            .spin = w.spin,
-            .load = @max(0, p.spring.linear.rate * (w.travel - p.spring.linear.preload)),
-            .slip_angle = if (rolling) std.math.atan2(lat, @abs(lon)) else 0,
-            .slip_ratio = (w.spin * p.radius - lon) / @max(@abs(lon), 1),
-            .grounded = w.contact,
-            .surface = surfaceUnder(s, contact, b.axes[1]),
+fn viewD3(sim: *Sim, state: force.State, out: *CarView) void {
+    const body = state.body;
+    out.engine_rpm = rpm(state.engine.rate);
+    for (&out.wheels, state.wheels, sim.car.wheels) |*wheel_view, wheel, fitted| {
+        const geometry = suspension.geometry(body, fitted, wheel.steer);
+        const contact = suspension.contactPoint(geometry, wheel.travel);
+        const speed = body_model.pointVelocity(body, contact);
+        const longitudinal, const lateral = .{ dot(speed, geometry.lon), dot(speed, geometry.lat) };
+        const rolling = @abs(longitudinal) > 0.5;
+        wheel_view.* = .{
+            .centre = fitted.rest_position + fitted.spring_axis * splat(wheel.travel),
+            .radius = fitted.radius,
+            .steer = std.math.asin(wheel.steer),
+            .travel = wheel.travel,
+            .spin = wheel.spin,
+            .load = @max(0, fitted.spring.linear.rate * (wheel.travel - fitted.spring.linear.preload)),
+            .slip_angle = if (rolling) std.math.atan2(lateral, @abs(longitudinal)) else 0,
+            .slip_ratio = (wheel.spin * fitted.radius - longitudinal) / @max(@abs(longitudinal), 1),
+            .grounded = wheel.contact,
+            .surface = surfaceUnder(sim, contact, body.axes[1]),
         };
     }
 }
 
-fn viewDr1(st: dr1_car.State, track: ?*const Mesh) CarView {
-    var out: CarView = .{ .engine_rpm = rpm(st.engine.rate), .wheels = undefined };
-    for (&out.wheels, st.wheels, st.data) |*v, w, d| {
+fn viewDr1(state: dr1_car.State, track: ?*const Mesh) CarView {
+    var out: CarView = .{ .engine_rpm = rpm(state.engine.rate), .wheels = undefined };
+    for (&out.wheels, state.wheels, state.data) |*wheel_view, wheel, data| {
         const V4 = @Vector(4, f32);
-        const hub = @as(V4, w.rest_position) + @as(V4, d.spring_axis) * @as(V4, @splat(w.height)); // the drawn hub (wheel_transform)
-        v.* = .{
+        const hub = @as(V4, wheel.rest_position) + @as(V4, data.spring_axis) * @as(V4, @splat(wheel.height)); // the drawn hub (wheel_transform)
+        wheel_view.* = .{
             .centre = .{ hub[0], hub[1], hub[2] },
-            .radius = w.radius,
-            .steer = std.math.atan2(w.direction[1], w.direction[0]), // {z, x}
-            .travel = w.height,
-            .spin = w.rotation_rate,
-            .load = w.upward_force[0],
-            .slip_angle = w.tyre.slip.angle,
-            .slip_ratio = w.tyre.slip.ratio,
-            .grounded = w.contact,
-            .surface = if (w.contact_surface == dr1_ground.none) "----".* else track.?.materials[w.contact_surface].code(),
+            .radius = wheel.radius,
+            .steer = std.math.atan2(wheel.direction[1], wheel.direction[0]), // {z, x}
+            .travel = wheel.height,
+            .spin = wheel.rotation_rate,
+            .load = wheel.upward_force[0],
+            .slip_angle = wheel.tyre.slip.angle,
+            .slip_ratio = wheel.tyre.slip.ratio,
+            .grounded = wheel.contact,
+            .surface = if (wheel.contact_surface == dr1_ground.none) "----".* else track.?.materials[wheel.contact_surface].code(),
         };
     }
     return out;
 }
 
-fn viewFh(p: fh_car.Params, st: fh_car.State) CarView {
-    var out: CarView = .{ .engine_rpm = rpm(st.engine), .wheels = undefined };
-    for (&out.wheels, st.wheels, p.wheels) |*v, w, pw| {
-        const o = w.out;
-        v.* = .{
-            .centre = .{ pw.suspension.hub[0], w.travel.y, pw.suspension.hub[2] },
-            .radius = pw.suspension.radius,
-            .steer = if (pw.steered) st.steer.angle else 0,
-            .travel = w.travel.y - pw.suspension.hub[1],
-            .spin = w.spin,
-            .load = w.load,
-            .slip_angle = if (o) |x| x.slip_angle else 0,
-            .slip_ratio = if (o) |x| x.slip_ratio else 0,
-            .grounded = w.travel.contact,
-            .surface = if (w.material) |m| m.code() else "----".*,
+fn viewFh(params: fh_car.Params, state: fh_car.State) CarView {
+    var out: CarView = .{ .engine_rpm = rpm(state.engine), .wheels = undefined };
+    for (&out.wheels, state.wheels, params.wheels) |*wheel_view, wheel, fitted| {
+        const result = wheel.out;
+        wheel_view.* = .{
+            .centre = .{ fitted.suspension.hub[0], wheel.travel.y, fitted.suspension.hub[2] },
+            .radius = fitted.suspension.radius,
+            .steer = if (fitted.steered) state.steer.angle else 0,
+            .travel = wheel.travel.y - fitted.suspension.hub[1],
+            .spin = wheel.spin,
+            .load = wheel.load,
+            .slip_angle = if (result) |output| output.slip_angle else 0,
+            .slip_ratio = if (result) |output| output.slip_ratio else 0,
+            .grounded = wheel.travel.contact,
+            .surface = if (wheel.material) |material| material.code() else "----".*,
         };
     }
     return out;
 }
 
 // a ray along body up through the contact
-fn surfaceUnder(s: *Sim, at: V3, up: V3) [4]u8 {
-    const t = s.world.track orelse return s.world.plane_material.code();
-    const hit = t.raycast(at + up * splat(0.5), at - up * splat(0.5)) orelse return "----".*;
+fn surfaceUnder(sim: *Sim, point: V3, up: V3) [4]u8 {
+    const track = sim.world.track orelse return sim.world.plane_material.code();
+    const hit = track.raycast(point + up * splat(0.5), point - up * splat(0.5)) orelse return "----".*;
     return hit.material.code();
 }

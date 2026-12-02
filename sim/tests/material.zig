@@ -9,9 +9,9 @@ fn plain(origin: []const u8, code: [4]u8, grip: ?f32) Material {
 }
 
 test "a name holds its origin and code" {
-    const m = plain("abc", "GLD+".*, null);
-    try std.testing.expectEqualSlices(u8, "abc-GLD+", &m.name);
-    try std.testing.expectEqual("GLD+".*, m.code());
+    const sample = plain("abc", "GLD+".*, null);
+    try std.testing.expectEqualSlices(u8, "abc-GLD+", &sample.name);
+    try std.testing.expectEqual("GLD+".*, sample.code());
 }
 
 test "a level material borrows what it lacks from the car's list" {
@@ -24,9 +24,9 @@ test "a level material borrows what it lacks from the car's list" {
     try std.testing.expectEqual(.{ 1, material.How.table }, material.match(gld, &list).?);
     try std.testing.expectEqual(.{ 0, material.How.default }, material.match(bare("xyz", "XXXX".*), &list).?);
 
-    const out, const taken = material.borrow(gld, list[1]);
-    try std.testing.expectEqual(@as(f32, 0.02), out.depth);
-    try std.testing.expectEqual(@as(?f32, 1.3), out.grip);
-    try std.testing.expect(out.bumps == .by_time and taken.contains(.bumps) and taken.contains(.grip) and !taken.contains(.tyre_class));
+    const result, const taken = material.borrow(gld, list[1]);
+    try std.testing.expectEqual(@as(f32, 0.02), result.depth);
+    try std.testing.expectEqual(@as(?f32, 1.3), result.grip);
+    try std.testing.expect(result.bumps == .by_time and taken.contains(.bumps) and taken.contains(.grip) and !taken.contains(.tyre_class));
     try std.testing.expect(bare("xyz", "GLD+".*).isBare() and !gld.isBare());
 }

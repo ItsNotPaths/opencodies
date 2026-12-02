@@ -22,36 +22,36 @@ pub const Material = struct {
     roughness: ?f32 = null, // shakes the car's spin above 8 m/s
     curve_grip: ?CurveGrip = null, // for tyres with friction curves
 
-    pub fn code(m: Material) [4]u8 {
-        const dash = std.mem.indexOfScalar(u8, &m.name, '-').?;
-        return m.name[dash + 1 ..][0..4].*;
+    pub fn code(material: Material) [4]u8 {
+        const dash = std.mem.indexOfScalar(u8, &material.name, '-').?;
+        return material.name[dash + 1 ..][0..4].*;
     }
 
-    pub fn metal(m: Material) bool {
-        return std.mem.eql(u8, m.code()[0..3], "MET");
+    pub fn metal(material: Material) bool {
+        return std.mem.eql(u8, material.code()[0..3], "MET");
     }
 
     // the name before the dash: "d3", "dr1"
-    pub fn origin(m: *const Material) []const u8 {
-        return m.name[0..std.mem.indexOfScalar(u8, &m.name, '-').?];
+    pub fn origin(material: *const Material) []const u8 {
+        return material.name[0..std.mem.indexOfScalar(u8, &material.name, '-').?];
     }
 
-    pub fn isBare(m: Material) bool {
-        return std.meta.eql(m, bare(m.origin(), m.code()));
+    pub fn isBare(material: Material) bool {
+        return std.meta.eql(material, bare(material.origin(), material.code()));
     }
 };
 
 pub fn find(materials: []const Material, code: [4]u8) ?usize {
-    for (materials, 0..) |m, i| if (std.mem.eql(u8, &m.code(), &code)) return i;
+    for (materials, 0..) |material, index| if (std.mem.eql(u8, &material.code(), &code)) return index;
     return null;
 }
 
 pub fn named(origin: []const u8, code: [4]u8) Name {
-    var n: Name = @splat(0);
-    @memcpy(n[0..origin.len], origin);
-    n[origin.len] = '-';
-    @memcpy(n[origin.len + 1 ..][0..4], &code);
-    return n;
+    var result: Name = @splat(0);
+    @memcpy(result[0..origin.len], origin);
+    result[origin.len] = '-';
+    @memcpy(result[origin.len + 1 ..][0..4], &code);
+    return result;
 }
 
 // only the name known: no depth, bumps or slowdown, every optional effect absent
@@ -128,16 +128,16 @@ const table = [_][2][4]u8{
 };
 
 // m's match in list: its code, then its family (same 3 letters), then the table, then DEFA
-pub fn match(m: Material, list: []const Material) ?struct { usize, How } {
-    const code = m.code();
-    if (find(list, code)) |i| return .{ i, .exact };
-    for (suffixes) |c| {
-        if (find(list, code[0..3].* ++ [1]u8{c})) |i| return .{ i, .family };
+pub fn match(material: Material, list: []const Material) ?struct { usize, How } {
+    const code = material.code();
+    if (find(list, code)) |index| return .{ index, .exact };
+    for (suffixes) |suffix| {
+        if (find(list, code[0..3].* ++ [1]u8{suffix})) |index| return .{ index, .family };
     }
-    const class: [4]u8 = @bitCast(m.tyre_class orelse 0);
-    for (table) |t| {
-        if (!std.mem.eql(u8, &t[0], &code) and !std.mem.eql(u8, &t[0], &class)) continue;
-        if (find(list, t[1])) |i| return .{ i, .table };
+    const class: [4]u8 = @bitCast(material.tyre_class orelse 0);
+    for (table) |entry| {
+        if (!std.mem.eql(u8, &entry[0], &code) and !std.mem.eql(u8, &entry[0], &class)) continue;
+        if (find(list, entry[1])) |index| return .{ index, .table };
     }
     return .{ find(list, "DEFA".*) orelse return null, .default };
 }
@@ -145,12 +145,12 @@ pub fn match(m: Material, list: []const Material) ?struct { usize, How } {
 pub const Field = std.meta.FieldEnum(Material);
 
 // m with each field it holds as null, or in another bumps model, taken from the car's match
-pub fn borrow(m: Material, from: Material) struct { Material, std.EnumSet(Field) } {
-    var out = m;
+pub fn borrow(material: Material, from: Material) struct { Material, std.EnumSet(Field) } {
+    var out = material;
     var taken: std.EnumSet(Field) = .empty;
     const info = @typeInfo(Material).@"struct";
     inline for (info.field_names, info.field_types) |name, Type| {
-        const mine = @field(m, name);
+        const mine = @field(material, name);
         const theirs = @field(from, name);
         const take = switch (@typeInfo(Type)) {
             .optional => mine == null and theirs != null,

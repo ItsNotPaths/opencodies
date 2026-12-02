@@ -1,12 +1,12 @@
 const std = @import("std");
 
 // MSVC CRT sinf 0xd41afe, cosf 0xd419a7: a 64-step table of sin and cos plus a short polynomial, in f64
-pub fn sin(x: f32) f32 {
-    return tableTrig(x, 0);
+pub fn sin(angle: f32) f32 {
+    return tableTrig(angle, 0);
 }
 
-pub fn cos(x: f32) f32 {
-    return tableTrig(x, 16);
+pub fn cos(angle: f32) f32 {
+    return tableTrig(angle, 16);
 }
 
 const sixteenths = [17]f64{ // sin(k * 2pi/64), k = 0..16
@@ -17,61 +17,61 @@ const sixteenths = [17]f64{ // sin(k * 2pi/64), k = 0..16
     0x1.0000000000000p+0,
 };
 
-const sine_table: [64]f64 = blk: { // the table holds +0, never -0
-    var t: [64]f64 = undefined;
-    for (&t, 0..) |*v, i| {
-        const k = i % 16;
-        v.* = switch (i / 16) {
-            0 => sixteenths[k],
-            1 => sixteenths[16 - k],
-            2 => 0 - sixteenths[k],
-            else => 0 - sixteenths[16 - k],
+const sine_table: [64]f64 = sine_values: { // the table holds +0, never -0
+    var table: [64]f64 = undefined;
+    for (&table, 0..) |*entry, index| {
+        const step = index % 16;
+        entry.* = switch (index / 16) {
+            0 => sixteenths[step],
+            1 => sixteenths[16 - step],
+            2 => 0 - sixteenths[step],
+            else => 0 - sixteenths[16 - step],
         };
     }
-    break :blk t;
+    break :sine_values table;
 };
 
-fn tableTrig(x: f32, quarter: u32) f32 {
-    const hi = (@as(u32, @bitCast(x)) >> 16) & 0x7fff;
-    if (hi < 0x80) return if (quarter == 0) @floatCast(@as(f64, x) * 0x1.fffffff8p-1) else @floatCast(1 - @as(f64, x) * x);
-    if (hi > 0x45ff) return if (std.math.isFinite(x)) @floatCast(if (quarter == 0) @sin(@as(f64, x)) else @cos(@as(f64, x))) else x - x;
-    const steps = x * 0x1.45f306p3; // 64/2pi
-    const n = (steps + 0x1.8p23) - 0x1.8p23; // nearest, ties to even
-    const i = (@as(u32, @bitCast(@as(i32, @intFromFloat(n)))) +% quarter) & 63;
-    const head = @as(f64, x) - @as(f64, n) * 0x1.921fb54444000p-4; // 2pi/64 in two parts
-    const r = @as(f64, n) * 0x1.2e7b9676733afp-44 + head;
-    const r2 = head * head;
-    const r4 = r2 * r2;
-    const c = (r2 * -0.5 + 1) + r4 * 0x1.5555555555555p-5;
-    const s = (r2 * -0x1.5555555555555p-3 + 1) + r4 * 0x1.1111111111111p-7;
-    return @floatCast(sine_table[i] * c + (r * sine_table[(i + 16) & 63]) * s);
+fn tableTrig(angle: f32, quarter: u32) f32 {
+    const high_bits = (@as(u32, @bitCast(angle)) >> 16) & 0x7fff;
+    if (high_bits < 0x80) return if (quarter == 0) @floatCast(@as(f64, angle) * 0x1.fffffff8p-1) else @floatCast(1 - @as(f64, angle) * angle);
+    if (high_bits > 0x45ff) return if (std.math.isFinite(angle)) @floatCast(if (quarter == 0) @sin(@as(f64, angle)) else @cos(@as(f64, angle))) else angle - angle;
+    const steps = angle * 0x1.45f306p3; // 64/2pi
+    const step_count = (steps + 0x1.8p23) - 0x1.8p23; // nearest, ties to even
+    const table_index = (@as(u32, @bitCast(@as(i32, @intFromFloat(step_count)))) +% quarter) & 63;
+    const head = @as(f64, angle) - @as(f64, step_count) * 0x1.921fb54444000p-4; // 2pi/64 in two parts
+    const reduced = @as(f64, step_count) * 0x1.2e7b9676733afp-44 + head;
+    const reduced_squared = head * head;
+    const reduced_fourth = reduced_squared * reduced_squared;
+    const cosine_factor = (reduced_squared * -0.5 + 1) + reduced_fourth * 0x1.5555555555555p-5;
+    const sine_factor = (reduced_squared * -0x1.5555555555555p-3 + 1) + reduced_fourth * 0x1.1111111111111p-7;
+    return @floatCast(sine_table[table_index] * cosine_factor + (reduced * sine_table[(table_index + 16) & 63]) * sine_factor);
 }
 
 // MSVC CRT powf 0xd454e5: log2 from a 65-step table, exp2 from a 32-step table, in f64
-pub fn pow(x: f32, y: f32) f32 {
-    const bits: u32 = @bitCast(x);
-    const hi = bits >> 16;
-    if (hi < 0x80 or hi > 0x7f7f or !std.math.isFinite(y)) return std.math.pow(f32, x, y); // x zero, denormal, negative or huge: not ported
-    const k = ((hi & 0x7f) + 1) >> 1;
-    const m: f64 = @bitCast(@as(u64, bits & 0x7fffff) << 29 | 0x3ff0000000000000); // mantissa in [1, 2)
-    const exponent: f64 = @floatFromInt((@as(i32, @intCast(hi)) - 0x3f3f) >> 7);
-    const inv = log_table[k][0];
-    const inv_hi: f64 = @bitCast(@as(u64, @bitCast(inv)) >> 26 << 26);
-    const r = m * (inv - inv_hi) + (inv_hi * m - log_table[0][0]);
-    const r2 = r * r;
-    const r4 = r2 * r2;
-    const scaled_y = @as(f64, y) * 32;
-    const v = (((log_table[k][1] + r) + exponent) + -0x1.62e42fefa39efp-2 * r2) * scaled_y; // 32 log2(x^y)
-    const v_exponent = (@as(u64, @bitCast(v)) >> 52) & 0x7ff;
-    if (v_exponent < 0x3e6) return 1;
-    const nearest = (v + 0x1.8p52) - 0x1.8p52;
-    if (v_exponent > 0x41d or @abs(nearest) >= 0x2000) return if (v > 0) std.math.inf(f32) else 0;
-    const n: i32 = @intFromFloat(nearest);
-    const tail = (0x1.7a3341fac5e29p-5 * r + -0x1.55046a1437890p-4) * r4 + (0x1.47fd3ffac83b4p-3 * r) * r2;
-    const f = (v - nearest) + scaled_y * tail;
-    const e = exp_table[@intCast(n & 31)];
-    const poly = (0x1.62e42fefa39efp-6 + 0x1.ebfbdff82c58ep-13 * f) + (f * f) * (0x1.c6b08d704a0bfp-20 + 0x1.3b2ab6fba4e77p-27 * f);
-    return @floatCast(std.math.ldexp(e + (f * e) * poly, n >> 5)); // the game scales in one or two exact steps
+pub fn pow(base: f32, power: f32) f32 {
+    const bits: u32 = @bitCast(base);
+    const high_bits = bits >> 16;
+    if (high_bits < 0x80 or high_bits > 0x7f7f or !std.math.isFinite(power)) return std.math.pow(f32, base, power); // x zero, denormal, negative or huge: not ported
+    const table_index = ((high_bits & 0x7f) + 1) >> 1;
+    const mantissa: f64 = @bitCast(@as(u64, bits & 0x7fffff) << 29 | 0x3ff0000000000000); // mantissa in [1, 2)
+    const exponent: f64 = @floatFromInt((@as(i32, @intCast(high_bits)) - 0x3f3f) >> 7);
+    const inverse = log_table[table_index][0];
+    const inverse_high: f64 = @bitCast(@as(u64, @bitCast(inverse)) >> 26 << 26);
+    const reduced = mantissa * (inverse - inverse_high) + (inverse_high * mantissa - log_table[0][0]);
+    const reduced_squared = reduced * reduced;
+    const reduced_fourth = reduced_squared * reduced_squared;
+    const scaled_y = @as(f64, power) * 32;
+    const scaled_log = (((log_table[table_index][1] + reduced) + exponent) + -0x1.62e42fefa39efp-2 * reduced_squared) * scaled_y; // 32 log2(x^y)
+    const scaled_log_exponent = (@as(u64, @bitCast(scaled_log)) >> 52) & 0x7ff;
+    if (scaled_log_exponent < 0x3e6) return 1;
+    const nearest = (scaled_log + 0x1.8p52) - 0x1.8p52;
+    if (scaled_log_exponent > 0x41d or @abs(nearest) >= 0x2000) return if (scaled_log > 0) std.math.inf(f32) else 0;
+    const integer_part: i32 = @intFromFloat(nearest);
+    const tail = (0x1.7a3341fac5e29p-5 * reduced + -0x1.55046a1437890p-4) * reduced_fourth + (0x1.47fd3ffac83b4p-3 * reduced) * reduced_squared;
+    const fraction = (scaled_log - nearest) + scaled_y * tail;
+    const exp_entry = exp_table[@intCast(integer_part & 31)];
+    const poly = (0x1.62e42fefa39efp-6 + 0x1.ebfbdff82c58ep-13 * fraction) + (fraction * fraction) * (0x1.c6b08d704a0bfp-20 + 0x1.3b2ab6fba4e77p-27 * fraction);
+    return @floatCast(std.math.ldexp(exp_entry + (fraction * exp_entry) * poly, integer_part >> 5)); // the game scales in one or two exact steps
 }
 
 const log_table = [65][2]f64{ // 1/(c ln 2) and log2(c) for c = 1 + k/64, halved from k = 32
@@ -154,15 +154,15 @@ const exp_table = [32]f64{ // 2^(k/32)
 };
 
 // the inline SSE sincos of 0x4818b0 and 0x7ffea0, all f32: quadrant by round(2x/pi), then a polynomial
-pub fn sinCos(x: f32) [2]f32 {
-    const t = x * 0x1.45f306p-1; // 2/pi
-    const q: i32 = @intFromFloat(t + std.math.copysign(@as(f32, 0.5), t));
-    const qf: f32 = @floatFromInt(q);
-    const r = (x - qf * 0x1.921fb4p0) - qf * 0x1.4442d2p-24; // pi/2 in two parts
-    const r2 = r * r;
-    const c = ((-0x1.649326p-10 * r2 + 0x1.55406cp-5) * r2 + -0x1.ffffbep-2) * r2 + 1;
-    const s = ((-0x1.9918dcp-13 * r2 + 0x1.110684p-7) * r2 + -0x1.555542p-3) * (r * r2) + r;
-    const sin_ = if (q & 1 == 0) s else c;
-    const cos_ = if (q & 1 == 0) c else s;
-    return .{ if (q & 2 == 0) sin_ else -sin_, if ((q & 3) + 1 & 2 == 0) cos_ else -cos_ };
+pub fn sinCos(angle: f32) [2]f32 {
+    const quadrant_real = angle * 0x1.45f306p-1; // 2/pi
+    const quadrant: i32 = @intFromFloat(quadrant_real + std.math.copysign(@as(f32, 0.5), quadrant_real));
+    const quadrant_float: f32 = @floatFromInt(quadrant);
+    const reduced = (angle - quadrant_float * 0x1.921fb4p0) - quadrant_float * 0x1.4442d2p-24; // pi/2 in two parts
+    const reduced_squared = reduced * reduced;
+    const cosine_factor = ((-0x1.649326p-10 * reduced_squared + 0x1.55406cp-5) * reduced_squared + -0x1.ffffbep-2) * reduced_squared + 1;
+    const sine_factor = ((-0x1.9918dcp-13 * reduced_squared + 0x1.110684p-7) * reduced_squared + -0x1.555542p-3) * (reduced * reduced_squared) + reduced;
+    const sine_part = if (quadrant & 1 == 0) sine_factor else cosine_factor;
+    const cosine_part = if (quadrant & 1 == 0) cosine_factor else sine_factor;
+    return .{ if (quadrant & 2 == 0) sine_part else -sine_part, if ((quadrant & 3) + 1 & 2 == 0) cosine_part else -cosine_part };
 }
