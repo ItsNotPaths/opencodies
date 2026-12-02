@@ -37,3 +37,16 @@ Surface_Kind :: enum u8 {
 	Dirt,
 	Grass,
 }
+
+// What the ground under a tyre gives it, once the wheel has blended the two surfaces it touches.
+Ground :: struct {
+	static_friction:       f32, // hard ground
+	kinetic_friction:      f32,
+	soil_static_friction:  f32, // on the soil's top
+	soil_kinetic_friction: f32,
+	sink_factor:           f32, // m of sink per Pa of pressure; next to none on hard ground
+	soil_thickness:        f32, // m of soft soil over the hard ground
+	soil_density:          f32, // kg/m3
+	water:                 f32, // 0 dry to 1
+	rolling_resistance:    f32,
+}

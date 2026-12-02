@@ -265,3 +265,119 @@ hot_tyre_cools_and_air_follows :: proc(test: ^testing.T) {
 	testing.expect(test, state.air.pressure > before, "air inside did not warm from the rim")
 	testing.expect(test, abs(sim.pressure_stiffness(tyre, at_temperature(298)) - 0.9) < 0.3)
 }
+
+full_tyre :: proc() -> sim.Tyre {
+	tyre := warm_tyre()
+	tyre.carcass_width = 0.2
+	tyre.carcass_thickness = 0.005
+	tyre.tread_depth = 0.012
+	tyre.tread_coverage = 0.7
+	tyre.tread_elasticity = 3e6
+	tyre.vertical_stiffness = 250000
+	tyre.pressure_ratio = 0.75
+	tyre.full_deflection = 0.01
+	tyre.rolling_radius = 0.315
+	return tyre
+}
+
+running :: proc(kelvin: f32) -> sim.Tyre_State {
+	state := at_temperature(kelvin)
+	state.air = {mass = 0.004, temperature = 333.15, volume = 0.0015708}
+	state.air.pressure = 240000
+	return state
+}
+
+TARMAC_GROUND :: sim.Ground{static_friction = 1.5, kinetic_friction = 1.45, soil_static_friction = 0.5, soil_kinetic_friction = 0.45, sink_factor = 1e-12, soil_thickness = 0.01, rolling_resistance = 0.05}
+GRAVEL_GROUND :: sim.Ground{static_friction = 1.05, kinetic_friction = 1.01, soil_static_friction = 0.97, soil_kinetic_friction = 0.93, sink_factor = 2e-7, soil_thickness = 0.009, soil_density = 1300, rolling_resistance = 0.1}
+
+touching :: proc(hub_height: f32, velocity: [3]f32 = {}, spin: f32 = 0) -> sim.Tyre_Touch {
+	return {normal = {0, 1, 0}, axle = {1, 0, 0}, velocity = velocity, spin = spin, hub_height = hub_height}
+}
+
+// the patch carries more the more the tyre is pressed, kilonewtons at a centimetre or two, none off the ground
+@(test)
+patch_load_grows_with_compression :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	state := running(320)
+	last: f32 = 0
+	for hub in ([3]f32{0.302, 0.297, 0.292}) {
+		patch, pressed := sim.contact_patch(tyre, &state, TARMAC_GROUND, hub, 0)
+		testing.expect(test, pressed && patch.load > last && !patch.on_soil)
+		last = patch.load
+	}
+	testing.expect(test, last > 2000 && last < 20000, "load out of range")
+	_, pressed := sim.contact_patch(tyre, &state, TARMAC_GROUND, 0.32, 0)
+	testing.expect(test, !pressed)
+}
+
+// soft soil takes some of the compression: never more than its thickness, more on softer soil, all of it on thin soil
+@(test)
+soil_sinks_within_its_thickness :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	state := running(320)
+	patch, _ := sim.contact_patch(tyre, &state, GRAVEL_GROUND, 0.297, 0)
+	testing.expect(test, patch.on_soil && patch.sink > 0 && patch.sink <= GRAVEL_GROUND.soil_thickness + 1e-5)
+	softer := GRAVEL_GROUND
+	softer.sink_factor = 6e-7
+	softer.soil_thickness = 0.05
+	deeper, _ := sim.contact_patch(tyre, &state, softer, 0.297, 0)
+	testing.expect(test, deeper.sink > patch.sink)
+	thin := softer
+	thin.soil_thickness = 0.0005
+	bottomed, _ := sim.contact_patch(tyre, &state, thin, 0.297, 0)
+	testing.expect(test, abs(bottomed.sink - 0.0005) < 1e-6 && state.soil_bottomed)
+}
+
+slide_force :: proc(tyre: sim.Tyre, state: ^sim.Tyre_State, ground: sim.Ground) -> [3]f32 {
+	state.in_contact = true
+	state.held_forward = {0, 0, -1}
+	state.deflection = {0.1, 0}
+	output, _ := sim.update_tyre(tyre, state, ground, touching(0.297), 1.0 / 400)
+	return output.force
+}
+
+// a stopped tyre pushed past its grip slides at kinetic grip of the hard ground on hard ground, and cold rubber
+// scales that sliding grip too: the original only scaled static grip, twice
+@(test)
+sliding_grip_follows_ground_and_rubber :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	warm := running(383)
+	cold := running(283)
+	warm_force := slide_force(tyre, &warm, TARMAC_GROUND)
+	cold_force := slide_force(tyre, &cold, TARMAC_GROUND)
+	testing.expect(test, warm.sliding && cold.sliding)
+	testing.expect(test, abs(-warm_force.x / warm_force.z - 1.45) < 1e-3, "hard ground slid at soil grip")
+	grip_ratio := sim.rubber_grip(tyre, running(283), 0, 0) / sim.rubber_grip(tyre, running(383), 0, 0)
+	testing.expect(test, abs(cold_force.x / warm_force.x - grip_ratio) < 1e-3, "cold rubber did not lower sliding grip")
+}
+
+// a wheel off the ground lets its patch go and gives no force
+@(test)
+lifted_tyre_lets_go :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	state := running(320)
+	state.deflection = {0.01, 0.01}
+	state.in_contact = true
+	output, touched := sim.update_tyre(tyre, &state, TARMAC_GROUND, touching(0.4), 1.0 / 400)
+	testing.expect(test, !touched && output.force == {} && state.deflection == {} && !state.in_contact)
+}
+
+// sliding sideways through soil, the plough adds to the sideways push against the slide
+@(test)
+plough_pushes_back_in_soil :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	sideways_force :: proc(tyre: sim.Tyre, ground: sim.Ground) -> f32 {
+		state := running(330)
+		force: f32
+		for _ in 0 ..< 200 {
+			output, _ := sim.update_tyre(tyre, &state, ground, touching(0.297, {4, 0, -10}, 10 / 0.315), 1.0 / 400)
+			force = output.force.x
+		}
+		return force
+	}
+	no_soil := GRAVEL_GROUND
+	no_soil.soil_density = 0
+	with_plough := sideways_force(tyre, GRAVEL_GROUND)
+	without := sideways_force(tyre, no_soil)
+	testing.expect(test, with_plough < without && without < 0, "plough did not push back")
+}

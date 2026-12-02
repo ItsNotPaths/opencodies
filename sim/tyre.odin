@@ -3,7 +3,7 @@ package sim
 import "core:math"
 import "core:math/linalg"
 
-// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) slip curves, regimes, stick and slip, force, grip, heat, wear and pressure ported; the contact patch, the soil model and the update order still to port; ledger: ledger/tyre.txt
+// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) ported in full; not yet checked against the original; ledger: ledger/tyre.txt
 
 // the axis every load curve is sampled on, N
 TYRE_LOAD_AXIS :: [8]f32{0, 2000, 3000, 4000, 5000, 6000, 9000, 20000}
@@ -29,6 +29,16 @@ Tyre :: struct {
 	worn_wet_grip:         f32, // grip of a fully worn tread on a wet road, as a factor
 	tread_width:           f32, // m
 	carcass_radius:        f32, // m
+	carcass_width:         f32, // m
+	carcass_thickness:     f32, // m
+	tread_depth:           f32, // m, new
+	tread_coverage:        f32, // share of the patch that is tread, the rest groove
+	tread_elasticity:      f32, // Pa
+	vertical_stiffness:    f32, // N/m, the carcass's own, besides the air
+	pressure_ratio:        f32, // share of the air pressure the patch carries
+	full_deflection:       f32, // m of sideways patch deflection that counts as full, for the plough
+	// m, the same 0.315 for every tyre in the original, apart from the patch's own radius; the importer fills it
+	rolling_radius:        f32,
 	tread_rubber:          Thermal_Mass, // one of the eight tread zones
 	carcass:               Thermal_Mass,
 	rim:                   Thermal_Mass,
@@ -150,6 +160,7 @@ Tyre_Contact :: struct {
 	stiffness_factor: f32, // from the tyre pressure
 	sink:             f32, // m into soft ground
 	patch_length:       f32, // m
+	plough:             f32, // N, soil pushed aside by a tyre sliding sideways through it
 	radius:             f32, // m, rolling
 	hub_height:         f32, // m above the ground
 	rolling_resistance: f32, // of the surface
@@ -273,6 +284,8 @@ Tyre_State :: struct {
 	wear:                [8]f32, // 0 new to 1 bald, one per zone
 	air:                 Gas, // the air inside: its pressure sets the stiffness
 	cooling_turn:        u32, // which zone cools this step, in turn
+	soil_bottomed:       bool, // the soil under the tread is pressed down to the hard ground; kept as the next step's guess
+	floor_on_soil:       bool, // the groove floor between the tread blocks presses on the soil too
 }
 
 // What the tyre gives the wheel, in its contact frame.
@@ -305,7 +318,7 @@ tyre_forces :: proc(tyre: Tyre, state: ^Tyre_State, frame: Tyre_Frame, motion: T
 	trail: f32
 	if slipping > 0 {
 		slip := slip_forces(grip_at_load(tyre, contact, motion), contact, motion)
-		slip_target.x = limit_deflection(slip.force.x, frame.camber_cosine * lateral_stiffness, state.deflection.x)
+		slip_target.x = limit_deflection(contact.plough + slip.force.x, frame.camber_cosine * lateral_stiffness, state.deflection.x)
 		slip_target.y = limit_deflection(contact.radius * slip.force.y, torsional_stiffness, state.deflection.y)
 		slip_used = max(slip.slip_used.x, slip.slip_used.y)
 		trail = slip.trail
@@ -483,8 +496,9 @@ cool_tyre :: proc(tyre: Tyre, state: ^Tyre_State, speed, step: f32) {
 	to_outside := (state.rim_temperature - AIR_TEMPERATURE) * 20 * 0.54
 	add_heat(&state.carcass_temperature, tyre.carcass, to_carcass * step)
 	add_heat(&state.rim_temperature, tyre.rim, (-to_carcass - to_inside - to_outside) * step)
-	// the original gives the air inside the heat capacity of a kilogram of air, about thirty times what a tyre
-	// holds, so its pressure follows the rim slowly; kept until the tyre's air setup is read
+	// a fixed heat capacity of about a kilogram of air, as in the original. Its tyre holds 1.57 litres, about 4 g of
+	// air at running pressure: heated by its true capacity it would climb hundreds of kelvin a second, so this
+	// stands in for a tyre sized volume of air
 	heat_gas(&state.air, to_inside * step, 742.857, 287)
 
 	zone := state.cooling_turn & 7
@@ -501,4 +515,167 @@ cool_tyre :: proc(tyre: Tyre, state: ^Tyre_State, speed, step: f32) {
 @(private = "file")
 add_heat :: proc(temperature: ^f32, lump: Thermal_Mass, heat: f32) {
 	temperature^ += heat / (lump.mass * lump.specific_heat)
+}
+
+// What the wheel knows where the tyre meets the ground.
+Tyre_Touch :: struct {
+	normal:      [3]f32, // of the ground
+	axle:        [3]f32,
+	velocity:    [3]f32, // m/s, of the contact point
+	spin:        f32, // rad/s
+	hub_height:  f32, // m above the ground
+	wheel_angle: f32, // rad, kept within 20 pi either way
+}
+
+// One step of the tyre on the ground, in the original's order: contact patch and load, the motion, the plough,
+// grip from the ground and the rubber's temperature, then the forces, heat and wear. A tyre off the ground lets its
+// patch go and gives nothing.
+update_tyre :: proc(tyre: Tyre, state: ^Tyre_State, ground: Ground, touch: Tyre_Touch, step: f32) -> (output: Tyre_Output, touching: bool) {
+	frame, upright := contact_frame(touch.normal, touch.axle)
+	zone := int((touch.wheel_angle + 20 * math.PI) * (4 / math.PI)) & 7
+	patch, pressed := contact_patch(tyre, state, ground, touch.hub_height, zone)
+	if !upright || !pressed {
+		lift_tyre(state)
+		return
+	}
+	motion := tyre_motion(frame, touch.velocity, touch.axle, touch.spin)
+
+	// soil pushed aside: across the patch while the carcass stands straight, more into the load as it leans over
+	deflected := min(1, abs(state.deflection.x) / tyre.full_deflection)
+	plough := -motion.lateral * ground.soil_density * abs(motion.lateral) * patch.length * patch.sink
+	into_load := 1 - (1 - deflected) * frame.camber_cosine
+	load := patch.load + abs(plough) * into_load
+
+	// grip from the soil's top when barely sunk, the hard ground when sunk through; the rubber's temperature
+	// then scales both once
+	// the original left the share unclamped, past 1 or under 0 after a forced fourth solve
+	through: f32 = patch.on_soil ? clamp(patch.sink / ground.soil_thickness, 0, 1) : 1
+	grip := rubber_grip(tyre, state^, zone, ground.water)
+	contact := Tyre_Contact {
+		load               = load,
+		static_friction    = (ground.soil_static_friction * (1 - through) + ground.static_friction * through) * grip,
+		kinetic_friction   = (ground.soil_kinetic_friction * (1 - through) + ground.kinetic_friction * through) * grip,
+		stiffness_factor   = pressure_stiffness(tyre, state^),
+		sink               = patch.sink,
+		patch_length       = patch.length,
+		plough             = (1 - into_load) * plough,
+		radius             = tyre.rolling_radius,
+		hub_height         = touch.hub_height,
+		rolling_resistance = ground.rolling_resistance,
+		water              = ground.water,
+		pressure           = (abs(plough) * into_load + patch.tread_force) / patch.tread_area,
+		tread_area         = patch.tread_area,
+		zone               = zone,
+	}
+	output = tyre_forces(tyre, state, frame, motion, contact, step)
+	heat_and_wear(tyre, state, motion, contact, output, step)
+	return output, true
+}
+
+// The patch the tyre presses on the ground, and how the compression shares out between the carcass, the tread
+// rubber and the soil.
+Tyre_Patch :: struct {
+	load:        f32, // N, the carcass force
+	tread_force: f32, // N, through the tread rubber
+	sink:        f32, // m, the soil under the tread
+	floor_sink:  f32, // m, the soil under the groove floor
+	length:      f32, // m
+	tread_area:  f32, // m2
+	on_soil:     bool, // soft ground, where the soil cases apply
+}
+
+contact_patch :: proc(tyre: Tyre, state: ^Tyre_State, ground: Ground, hub_height: f32, zone: int) -> (patch: Tyre_Patch, pressed: bool) {
+	tread_left := (1 - state.wear[zone]) * tyre.tread_depth
+	outer := tyre.carcass_radius + tread_left
+	compression := outer - hub_height
+	if compression < 1e-4 do return
+	half := math.sqrt((2 * outer - compression) * compression)
+	area := 2 * half * tyre.carcass_width
+	patch.length = 2 * half
+	patch.tread_area = tyre.tread_coverage * area
+
+	// the carcass is an air spring whose force grows with the patch: a quadratic in its deflection, fitted to the
+	// patch's half length and slope at full compression. The first term of the linear part carries an extra
+	// factor of the compression, so it does not share units with the second (the fit asks for hub / half there).
+	// Kept as read: the cars' vertical stiffness was tuned against it, and the fit as meant is about a third
+	// stiffer.
+	carried := tyre.pressure_ratio * state.air.pressure * tyre.carcass_width * 2
+	bend := (compression * hub_height / half - half) / (compression * compression)
+	carcass := Carcass {
+		square = bend * carried,
+		linear = (compression * hub_height / half - 2 * bend * compression) * carried + tyre.vertical_stiffness,
+	}
+	rubber := tyre.tread_elasticity * patch.tread_area / (tyre.carcass_thickness + tread_left)
+
+	soft := ground.sink_factor > 1e-10 && ground.soil_thickness > 0 && area / ground.sink_factor < 5e6
+	if !soft {
+		deflection := smaller_root(carcass.square, carcass.linear + rubber, rubber * compression)
+		patch.load = carcass_force(carcass, deflection)
+		patch.tread_force = patch.load
+		state.soil_bottomed, state.floor_on_soil = true, false
+		return patch, true
+	}
+	patch.on_soil = true
+	sink_patch(&patch, state, carcass, rubber, ground, area, compression, compression - tread_left)
+	return patch, true
+}
+
+@(private = "file")
+Carcass :: struct {
+	square: f32, // N/m2, negative
+	linear: f32, // N/m
+}
+
+@(private = "file")
+carcass_force :: proc(carcass: Carcass, deflection: f32) -> f32 {
+	return (carcass.square * deflection + carcass.linear) * deflection
+}
+
+// the smaller root of square x^2 + linear x - constant = 0; square is negative. A case with no real root solves
+// to the turning point, where the original took the root of a negative number.
+@(private = "file")
+smaller_root :: proc(square, linear, constant: f32) -> f32 {
+	half := 0.5 * linear / square
+	return -half - math.sqrt(max(half * half + constant / square, 0))
+}
+
+// The four soil cases: the soil under the tread gives way or is pressed through to the hard ground, and the
+// groove floor is clear of the soil or presses on it too. The last step's case is tried first; a case whose
+// assumption fails hands over to the case its result points to, at most four solves a step, the fourth kept
+// whatever it gives, as in the original.
+@(private = "file")
+sink_patch :: proc(patch: ^Tyre_Patch, state: ^Tyre_State, carcass: Carcass, rubber: f32, ground: Ground, area, compression, floor_depth: f32) {
+	thickness := ground.soil_thickness
+	tread_soil := patch.tread_area / ground.sink_factor
+	floor_soil := (area - patch.tread_area) / ground.sink_factor
+	in_series := 1 / (1 / tread_soil + 1 / rubber)
+	bottomed, floor_down := state.soil_bottomed, state.floor_on_soil
+	for solve in 1 ..= 4 {
+		floor_linear := floor_down ? floor_soil : 0
+		floor_constant := floor_down ? floor_soil * floor_depth : 0
+		deflection: f32
+		holds: bool
+		next_bottomed, next_floor_down: bool
+		if bottomed {
+			deflection = smaller_root(carcass.square, carcass.linear + rubber + floor_linear, rubber * (compression - thickness) + floor_constant)
+			patch.tread_force = rubber * (compression - thickness - deflection)
+			patch.sink = thickness
+			next_bottomed = patch.tread_force > -1e-5
+		} else {
+			deflection = smaller_root(carcass.square, carcass.linear + in_series + floor_linear, in_series * compression + floor_constant)
+			patch.tread_force = in_series * (compression - deflection)
+			patch.sink = compression - deflection - patch.tread_force / rubber
+			next_bottomed = patch.sink - thickness > 1e-5
+		}
+		floor_gap := floor_depth - deflection
+		next_floor_down = floor_down ? floor_gap > -1e-5 : floor_gap > 1e-5
+		holds = next_bottomed == bottomed && next_floor_down == floor_down
+		if holds || solve == 4 {
+			patch.floor_sink = floor_down ? floor_gap : 0
+			patch.load = floor_down ? carcass_force(carcass, deflection) : patch.tread_force
+			state.soil_bottomed, state.floor_on_soil = bottomed, floor_down
+			return
+		}
+		bottomed, floor_down = next_bottomed, next_floor_down
+	}
 }
