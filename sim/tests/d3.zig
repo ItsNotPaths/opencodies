@@ -124,10 +124,20 @@ test "the hull pushes a sunk car out and stops its fall" {
     try expect(state.velocity[0] > 0 and state.velocity[0] < 2); // friction slows the slide
 }
 
+test "the world pushes a car sunk in the track out and stops its fall" {
+    var world: sim.World = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
+    defer world.track.?.deinit();
+    var state: d3.body.State = .{ .position = .{ 0, -0.05, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = .{ 2, -3, 0 }, .angular_velocity = @splat(0) };
+    world.collide(hatch, &state, 0.04);
+    try expect(state.position[1] > -0.05); // the position pass lifts it
+    try expect(state.velocity[1] > 0.5 and state.velocity[1] <= 1); // the depth term pushes at up to 1 m/s
+    try expect(state.velocity[0] > 0 and state.velocity[0] < 2); // friction slows the slide
+}
+
 test "a car that backs hard into a thin tall box keeps a finite state" {
     const materials = try d3.zon.parse([]d3.material.Material, allocator, files.allocator(), data.materials);
     var state: sim.Sim = .{};
-    state.world.track = try groundAndPost(materials, .{ 0, -3 });
+    state.world.track = try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6);
     defer state.world.track.?.deinit();
     for (0..300) |_| {
         sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt);
@@ -136,23 +146,79 @@ test "a car that backs hard into a thin tall box keeps a finite state" {
     }
 }
 
-// made-up tarmac with a 0.6 m square post, 15 m tall, at xz: 12 triangles like a level's tree trunk
-fn groundAndPost(materials: []const d3.material.Material, position: [2]f32) !d3.mesh.Mesh {
+test "a car coasting into a thin post stops at it, up to 40 m/s" {
+    const materials = try d3.zon.parse([]d3.material.Material, allocator, files.allocator(), data.materials);
+    const cases = [_]struct { width: f32, offset: f32, speeds: []const f32 }{
+        .{ .width = 0.6, .offset = 0, .speeds = &.{ 3, 8, 15, 25, 40 } },
+        .{ .width = 0.2, .offset = 0, .speeds = &.{ 3, 15, 25, 40 } },
+        .{ .width = 0.6, .offset = 0.4, .speeds = &.{ 15, 40 } },
+    };
+    for (cases) |case| for (case.speeds) |speed| {
+        const run = try coastInto(materials, &.{.{ 0, 0 }}, case.width, case.offset, speed);
+        errdefer std.debug.print("post {d} m, offset {d} m, {d} m/s: deepest {d} m, passed {}\n", .{ case.width, case.offset, speed, run.deepest, run.passed });
+        try expect(!run.passed);
+        try expect(run.deepest < 0.05); // the post's footprint in the hull's
+    };
+}
+
+test "a car coasts between two thin posts narrower apart than it and stops at them" {
+    const materials = try d3.zon.parse([]d3.material.Material, allocator, files.allocator(), data.materials);
+    for ([_]f32{ 3, 15, 40 }) |speed| {
+        const run = try coastInto(materials, &.{ .{ -0.75, 0 }, .{ 0.75, 0 } }, 0.3, 0, speed);
+        try expect(!run.passed);
+        try expect(run.deepest < 0.05);
+    }
+}
+
+const Coast = struct { deepest: f32, passed: bool };
+
+// the hatch settled at x = offset, z = -8, sent forward at speed with no input: how deep any post's footprint went into
+// the hull's (x ±0.7, z -1.85..1.95), m (< 0 apart), and whether the car's middle got past a post
+fn coastInto(materials: []const d3.material.Material, posts: []const [2]f32, width: f32, offset: f32, speed: f32) !Coast {
+    var state: sim.Sim = .{};
+    state.world.track = try groundAndPosts(materials, posts, width);
+    defer state.world.track.?.deinit();
+    state.game.d3.body.position = .{ offset, 0.39, -8 };
+    d3.force.rest(state.car, &state.game.d3);
+    for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
+    state.game.d3.body.velocity = state.game.d3.body.axes[2] * @as(V3, @splat(speed));
+    var result: Coast = .{ .deepest = -std.math.inf(f32), .passed = false };
+    for (0..150) |_| {
+        sim.sim_step(&state, &.{}, sim.d3_dt);
+        const body = state.game.d3.body;
+        for ([_]V3{ body.position, body.velocity, body.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
+        for (posts) |post| {
+            const local = d3.vec.toBody(body.axes, V3{ post[0], 0, post[1] } - body.position);
+            const across = 0.7 + width / 2 - @abs(local[0]);
+            const along = @min(local[2] + 1.85, 1.95 - local[2]) + width / 2;
+            result.deepest = @max(result.deepest, @min(across, along));
+            result.passed = result.passed or body.position[2] > post[1];
+        }
+    }
+    return result;
+}
+
+// made-up tarmac with square posts of a width, 15 m tall, at xz: 12 triangles each, like a level's tree trunk
+fn groundAndPosts(materials: []const d3.material.Material, positions: []const [2]f32, width: f32) !d3.mesh.Mesh {
     const road: u16 = @intCast(d3.material.find(materials, "TSD*".*).?);
     const post: u16 = @intCast(d3.material.find(materials, "DEFA".*).?);
-    const lower: V3 = .{ position[0] - 0.3, 0, position[1] - 0.3 };
-    const upper: V3 = .{ position[0] + 0.3, 15, position[1] + 0.3 };
-    var corners: [8]V3 = undefined;
-    for (&corners, 0..) |*corner, index| corner.* = @select(f32, @Vector(3, bool){ index & 1 != 0, index & 2 != 0, index & 4 != 0 }, upper, lower);
     const faces = [6][4]u8{ .{ 0, 1, 5, 4 }, .{ 2, 6, 7, 3 }, .{ 0, 4, 6, 2 }, .{ 1, 3, 7, 5 }, .{ 0, 2, 3, 1 }, .{ 4, 5, 7, 6 } }; // outward: -y, +y, -x, +x, -z, +z
-    var triangles: [14]d3.mesh.Triangle = undefined;
-    for (faces, 0..) |face, index| {
-        triangles[2 * index] = .fromCorners(.{ corners[face[0]], corners[face[1]], corners[face[2]] }, post);
-        triangles[2 * index + 1] = .fromCorners(.{ corners[face[0]], corners[face[2]], corners[face[3]] }, post);
+    var triangles: [4 * 12 + 2]d3.mesh.Triangle = undefined;
+    var count: usize = 0;
+    for (positions) |position| {
+        const lower: V3 = .{ position[0] - width / 2, 0, position[1] - width / 2 };
+        const upper: V3 = .{ position[0] + width / 2, 15, position[1] + width / 2 };
+        var corners: [8]V3 = undefined;
+        for (&corners, 0..) |*corner, index| corner.* = @select(f32, @Vector(3, bool){ index & 1 != 0, index & 2 != 0, index & 4 != 0 }, upper, lower);
+        for (faces) |face| {
+            triangles[count] = .fromCorners(.{ corners[face[0]], corners[face[1]], corners[face[2]] }, post);
+            triangles[count + 1] = .fromCorners(.{ corners[face[0]], corners[face[2]], corners[face[3]] }, post);
+            count += 2;
+        }
     }
-    triangles[12] = .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, road);
-    triangles[13] = .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, road);
-    return d3.mesh.Mesh.init(allocator, &triangles, materials);
+    triangles[count] = .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, road);
+    triangles[count + 1] = .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, road);
+    return d3.mesh.Mesh.init(allocator, triangles[0 .. count + 2], materials);
 }
 
 const fit: d3.longitudinal.Fit = .{ .idle_rate = 110, .efficiency = 0.9, .drag = 0.8, .rolling = 300, .friction_torque = 30, .friction_per_rate = 0.1, .brake_torque = 4900 };

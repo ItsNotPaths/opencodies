@@ -34,8 +34,8 @@ const project_iterations = 3;
 // friction times the patch's normal sum. Then the position pass. The hits of body pairs go in out, in pair order
 pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits]Hit) []Hit {
     if (pairs.len == 0) return out[0..0];
-    var rows: [contact.max_pairs]Row = undefined;
-    var patches: [contact.max_pairs]Patch = undefined;
+    var rows: [contact.max_contacts]Row = undefined;
+    var patches: [contact.max_contacts]Patch = undefined;
     var patch_count: usize = 0;
     for (pairs, rows[0..pairs.len], 0..) |pair, *row, pair_index| {
         const first = bodies[pair.first];
@@ -52,7 +52,9 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits
                 },
                 .static => {
                     row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass);
-                    row.high = first.hull.softness * depth;
+                    // capped by the depth the contact reaches in this step if nothing stops it, so an impact can stop
+                    const approach = @max(-dot(pair.contact.normal, body_model.pointVelocity(first.state.*, pair.contact.point)), 0);
+                    row.high = first.hull.softness * (depth + approach * dt);
                 },
             }
         }
@@ -200,7 +202,7 @@ fn inverseInertia(rigid: body_model.Body, state: body_model.State, vector: V3) V
 
 // depth past the position slop goes in one step, shared by the inverse masses; the poses move, the velocities do not
 fn project(bodies: []const Body, pairs: []const Pair) void {
-    var rows: [contact.max_pairs]Row = undefined;
+    var rows: [contact.max_contacts]Row = undefined;
     var deep = false;
     for (pairs, rows[0..pairs.len]) |pair, *row| {
         row.* = .at(pair, bodies, pair.contact.point, pair.contact.normal);

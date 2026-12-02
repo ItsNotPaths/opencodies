@@ -3,6 +3,7 @@ const std = @import("std");
 const body_model = @import("../shared/body.zig");
 const chassis = @import("../shared/chassis.zig");
 const gjk = @import("../shared/gjk.zig");
+const mesh = @import("../shared/mesh.zig");
 const vec = @import("../shared/vec.zig");
 
 const V3 = vec.V3;
@@ -23,10 +24,13 @@ pub const Pair = struct { first: u16, second: Side, contact: chassis.Contact }; 
 pub const max_bodies = 8; // a lobby
 pub const per_pair = 8; // contacts a body pair keeps
 pub const max_pairs = max_bodies * (max_bodies - 1) / 2 * per_pair; // every body pair fits
+pub const max_contacts = 256; // a solve's: every body pair's, or the track's on its bodies
 
 const max_corners = 1024; // all pieces of a hull
 const merge = 0.05; // m, a contact this close to a kept one of its pair merges into it, the deeper stays
 const max_ahead = 5.0; // m, the farthest a pair looks for contacts past the margins: 2 x 225 km/h in one step
+const max_faces = 4096;
+const face_normal_cos = 0.7; // a contact this close to the face normal takes it, as chassis
 
 // pairs a < b where the cores come closer than both margins plus the distance the pair can close in the next
 // step (speculative contacts): one contact per piece pair, a's pieces first, merged by point; a full pair swaps
@@ -68,6 +72,101 @@ pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
         }
     }
     return out[0..count];
+}
+
+// each body against the track triangles, as pairs: the cores closer than both margins plus what the body can
+// close toward a face in the next step. The deepest per piece and track chunk, as chassis
+pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
+    var count: usize = 0;
+    var chunks: [max_contacts]u16 = undefined;
+    var world: [max_corners]V3 = undefined;
+    var buffer: [max_faces]mesh.Triangle = undefined;
+    for (bodies, 0..) |body, body_index| {
+        const all = place(body, &world);
+        const range = body.hull.margin + chassis.track_margin;
+        const spin = spinSpeed(body, all);
+        const most_ahead = @min((vec.length(body.state.velocity) + spin) * dt, max_ahead);
+        const low, const high = bounds(all, range + most_ahead);
+        const faces = track.faces(low, high, &buffer);
+        var at: usize = 0;
+        for (body.hull.pieces, 0..) |piece, piece_index| {
+            const corners = all[at..][0..piece.len];
+            at += piece.len;
+            const piece_low, const piece_high = bounds(corners, range + most_ahead);
+            const first = count;
+            for (faces) |face| {
+                if (!face.overlaps(piece_low, piece_high)) continue;
+                const toward = @max(-dot(body.state.velocity, face.normal), 0) + spin; // m/s, closing on the face's plane
+                const reach = range + @min(toward * dt, max_ahead);
+                var candidate = faceContact(corners, all, face, body.state.axes, body.state.velocity, range, reach) orelse continue;
+                candidate.piece = @intCast(piece_index);
+                const pair: Pair = .{ .first = @intCast(body_index), .second = .static, .contact = candidate };
+                const same = for (out[first..count], chunks[first..count]) |*kept, kept_chunk| {
+                    if (kept_chunk == face.chunk) break kept;
+                } else null;
+                if (same) |kept| {
+                    if (candidate.depth > kept.contact.depth) kept.* = pair;
+                } else if (count < @min(out.len, chunks.len)) {
+                    out[count] = pair;
+                    chunks[count] = face.chunk;
+                    count += 1;
+                }
+            }
+        }
+    }
+    return out[0..count];
+}
+
+// a piece against one face, out to reach; never a push toward the back of the face. Cores apart: the closest
+// points (GJK), the face normal when the way out is near it. Cores that overlap: the way out of least overlap
+// over the face normal, the body axes and the face edges across them, so the depth is never below the margins
+fn faceContact(corners: []const V3, hull: []const V3, face: mesh.Triangle, axes: [3]V3, velocity: V3, range: f32, reach: f32) ?chassis.Contact {
+    const near = gjk.closest(&face.corners, corners);
+    if (near.distance >= reach) return null;
+    if (near.distance > 1e-4) {
+        const normal = (near.second - near.first) / splat(near.distance);
+        const facing = dot(normal, face.normal);
+        if (facing < 0) return null; // behind the face
+        if (facing > face_normal_cos) {
+            const along = dot(face.normal, near.second - near.first);
+            return .{ .point = near.first + face.normal * splat(chassis.track_margin), .normal = face.normal, .depth = range - along };
+        }
+        return .{ .point = near.first + normal * splat(chassis.track_margin), .normal = normal, .depth = range - near.distance };
+    }
+    var candidates: [13]V3 = undefined;
+    var count: usize = 0;
+    for (axes) |axis| {
+        candidates[count] = axis;
+        count += 1;
+        for (0..3) |index| {
+            const across = cross(face.corners[(index + 1) % 3] - face.corners[index], axis);
+            if (vec.length(across) < 1e-4) continue;
+            candidates[count] = vec.normalize(across);
+            count += 1;
+        }
+    }
+    const references = [3]V3{ face.normal, -velocity, center(hull) - center(&face.corners) };
+    var escape = face.normal;
+    var most = gap(hull, &face.corners, face.normal);
+    for (candidates[0..count]) |axis| {
+        const signed = signedBy(axis, references);
+        const separation = gap(hull, &face.corners, signed);
+        if (separation > most) {
+            most = separation;
+            escape = signed;
+        }
+    }
+    const depth = range - gap(corners, &face.corners, escape);
+    return .{ .point = contactPoint(corners, &face.corners, escape, chassis.track_margin), .normal = escape, .depth = depth };
+}
+
+// the axis signed by the first reference it is not square to: the face's front, against the motion, toward the body
+fn signedBy(axis: V3, references: [3]V3) V3 {
+    for (references) |reference| {
+        const along = dot(axis, reference);
+        if (@abs(along) > 1e-3) return if (along < 0) -axis else axis;
+    }
+    return axis;
 }
 
 fn close(kept: []Pair, point: V3) ?*Pair {
@@ -133,11 +232,15 @@ fn contact(corners_a: []const V3, corners_b: []const V3, hull_a: []const V3, hul
         const escape = way(hull_a, hull_b, axes);
         break :normal_and_depth .{ escape, range - gap(corners_a, corners_b, escape) };
     };
+    return .{ .point = contactPoint(corners_a, corners_b, normal, margin_b), .normal = normal, .depth = depth };
+}
+
+// on b's margin along normal, the middle of where the point sets overlap across it
+fn contactPoint(points_a: []const V3, points_b: []const V3, normal: V3, margin_b: f32) V3 {
     const across_1 = vec.normalize(cross(if (@abs(normal[1]) <= 0.707) V3{ 0, 1, 0 } else V3{ 1, 0, 0 }, normal));
     const across_2 = cross(across_1, normal);
-    const point = normal * splat(span(corners_b, normal)[1] + margin_b) + across_1 * splat(middle(corners_a, corners_b, across_1)) +
-        across_2 * splat(middle(corners_a, corners_b, across_2));
-    return .{ .point = point, .normal = normal, .depth = depth };
+    return normal * splat(span(points_b, normal)[1] + margin_b) + across_1 * splat(middle(points_a, points_b, across_1)) +
+        across_2 * splat(middle(points_a, points_b, across_2));
 }
 
 // the middle of the overlap of the two spans along direction

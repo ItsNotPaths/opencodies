@@ -8,6 +8,8 @@ const jpk = @import("shared/jpk.zig");
 const surface_xml = @import("shared/surface.zig");
 const zon = @import("zon.zig");
 const material_model = @import("material.zig");
+const contact = @import("world/contact.zig");
+const solver = @import("world/solver.zig");
 const Material = material_model.Material;
 const force = @import("d3/force.zig");
 const Car = @import("car.zig").Car;
@@ -62,8 +64,17 @@ pub const World = struct {
     }
 
     // the car's hull against the track, if both exist
-    // (hole world-statics :tags world :sev wrong-behavior) D3 on chassis.zig: no look-ahead; a thin post in the hull gives a negative depth
     pub fn collide(world: *World, car: Car, body: *body_model.State, dt: f32) void {
+        const track = if (world.track) |*track| track else return;
+        const hull = car.hull orelse return;
+        const bodies = [1]contact.Body{.{ .rigid = car.rigid(), .hull = hull, .state = body }};
+        var found: [contact.max_contacts]contact.Pair = undefined;
+        var hits: [solver.max_hits]solver.Hit = undefined; // body pairs only: none here
+        _ = solver.solve(&bodies, contact.collideTrack(&bodies, track, &found, dt), dt, &hits);
+    }
+
+    // FH's hull path, frozen as it was before the world (ws.md, workstream W)
+    pub fn collideChassis(world: *World, car: Car, body: *body_model.State, dt: f32) void {
         const track = if (world.track) |*track| track else return;
         if (car.hull) |hull| chassis.step(car.rigid(), hull, body, track, dt);
     }
@@ -504,7 +515,7 @@ pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
             const gear = if (gearbox.mode == .automatic) automaticRequest(inputs.gear, fh.state.box.gear) else manualRequest(inputs.gear, gearbox.top);
             const step: fh_car.Input = .{ .throttle = inputs.throttle, .brake = inputs.brake, .handbrake = if (inputs.handbrake) 1 else 0, .steer = inputs.steer, .gear = gear, .clutch = inputs.clutch };
             fh_car.step(fh.parameters, &fh.state, step, sim.world.surface(), dt);
-            sim.world.collide(sim.car, &fh.state.body, dt);
+            sim.world.collideChassis(sim.car, &fh.state.body, dt);
             fh_car.syncMomentum(fh.parameters, &fh.state);
         },
     }
