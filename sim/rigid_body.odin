@@ -94,6 +94,14 @@ apply_impulse :: proc(body: Body, state: ^Body_State, impulse, point: [3]f32) {
 
 // how much the point's speed along normal changes per unit impulse along normal
 inverse_mass_at :: proc(body: Body, state: Body_State, point, normal: [3]f32) -> f32 {
-	lever := linalg.cross(point - state.position, normal)
-	return body.inverse_mass + IMPULSE_TURN_SHARE * linalg.dot(lever, turn_response(body, state, lever))
+	return coupled_inverse_mass(body, state, point, normal, normal)
+}
+
+// how much the point's speed along direction changes per unit impulse along pushed
+coupled_inverse_mass :: proc(body: Body, state: Body_State, point, direction, pushed: [3]f32) -> f32 {
+	arm := point - state.position
+	turn := turn_response(body, state, linalg.cross(arm, pushed))
+	linear := body.inverse_mass * linalg.dot(direction, pushed)
+	angular := IMPULSE_TURN_SHARE * linalg.dot(linalg.cross(arm, direction), turn)
+	return linear + angular
 }
