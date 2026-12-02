@@ -9,3 +9,15 @@ demo/
 build/
 .venv/
 __pycache__/
+
+# reverse engineering workspace (docs/local.md)
+ghidra-proj/
+decomp/
+tools/
+ledger/
+docs/physics.md
+docs/physics_schema.txt
+docs/local.md
+ws.md
+.mcp.json
+.claude/
