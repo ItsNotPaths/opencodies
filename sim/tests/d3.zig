@@ -125,7 +125,7 @@ test "the hull pushes a sunk car out and stops its fall" {
 }
 
 test "the world pushes a car sunk in the track out and stops its fall" {
-    var world: sim.World = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
+    var world: d3.world.World = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
     defer world.track.?.deinit();
     var state: d3.body.State = .{ .position = .{ 0, -0.05, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = .{ 2, -3, 0 }, .angular_velocity = @splat(0) };
     world.collide(hatch, &state, 0.04);
