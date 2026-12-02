@@ -131,7 +131,7 @@ export fn force_draw_wheels(state: *force.State) void {
 }
 
 export fn chassis_step(state: *force.State, level: *Level, dt: f32) void {
-    level.collide(car, &state.body, dt);
+    if (car.hull) |hull| level.collide(car.rigid(), hull, &state.body, dt);
 }
 
 pub const Contact3 = extern struct { point: [3]f32, normal: [3]f32, depth: f32 };

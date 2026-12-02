@@ -9,5 +9,6 @@ pub const material = @import("material.zig");
 pub const zon = @import("zon.zig");
 pub const vec = @import("shared/vec.zig");
 pub const pack = @import("shared/pack.zig");
+pub const contact = @import("world/contact.zig");
 pub const force = @import("d3/force.zig");
 pub const Hit = @import("world/solver.zig").Hit;

@@ -50,6 +50,7 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits
                     const second = bodies[index];
                     row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass * second.rigid.mass / (first.rigid.mass + second.rigid.mass)); // the reduced mass
                 },
+                .moving => row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass), // takes no push: the first's mass
                 .static => {
                     row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass);
                     // capped by the depth the contact reaches in this step if nothing stops it, so an impact can stop
@@ -85,7 +86,7 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits
                 out[count] = .{ .first = pair.first, .second = second, .impulse = impulse, .speed = patch.speed };
                 count += 1;
             },
-            .static => {},
+            .moving, .static => {},
         }
     }
     return out[0..count];
@@ -102,6 +103,7 @@ fn motion(bodies: []const Body, side: Side, angular: V3) Motion {
             .angular_velocity = bodies[index].state.angular_velocity,
             .turn = inverseInertia(bodies[index].rigid, bodies[index].state.*, angular),
         },
+        .moving => |index| .{ .velocity = bodies[index].state.velocity, .angular_velocity = bodies[index].state.angular_velocity },
         .static => .{},
     };
 }
@@ -112,7 +114,7 @@ fn push(bodies: []const Body, side: Side, linear: V3, turn: V3, change: f32) voi
             bodies[index].state.velocity += linear * splat(change / bodies[index].rigid.mass);
             bodies[index].state.angular_velocity += turn * splat(change);
         },
-        .static => {},
+        .moving, .static => {},
     }
 }
 
@@ -131,7 +133,7 @@ const Row = struct {
 
     fn at(pair: Pair, bodies: []const Body, point: V3, direction: V3) Row {
         const angular_second = switch (pair.second) {
-            .body => |index| cross(direction, point - bodies[index].state.position),
+            .body, .moving => |index| cross(direction, point - bodies[index].state.position),
             .static => splat(0),
         };
         return .{ .first = pair.first, .second = pair.second, .linear = direction, .angular_first = cross(point - bodies[pair.first].state.position, direction), .angular_second = angular_second };
@@ -139,7 +141,7 @@ const Row = struct {
 
     fn twist(pair: Pair, normal: V3) Row {
         const angular_second = switch (pair.second) {
-            .body => -normal,
+            .body, .moving => -normal,
             .static => splat(0),
         };
         return .{ .first = pair.first, .second = pair.second, .linear = splat(0), .angular_first = normal, .angular_second = angular_second };
@@ -184,12 +186,12 @@ const Patch = struct {
         const pair = own[0];
         const first = bodies[pair.first];
         const second_velocity = switch (pair.second) {
-            .body => |index| body_model.pointVelocity(bodies[index].state.*, point),
+            .body, .moving => |index| body_model.pointVelocity(bodies[index].state.*, point),
             .static => splat(0),
         };
         patch.speed = dot(normal, second_velocity - body_model.pointVelocity(first.state.*, point));
         patch.friction = switch (pair.second) {
-            .body => pair_friction,
+            .body, .moving => pair_friction,
             .static => @sqrt(first.hull.friction * track_friction),
         };
         patch.rows = .{ .twist(pair, normal), .at(pair, bodies, point, slide), .at(pair, bodies, point, cross(slide, normal)) };

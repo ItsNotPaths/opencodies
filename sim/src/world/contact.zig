@@ -16,25 +16,24 @@ pub const Body = struct { rigid: body_model.Body, hull: chassis.Hull, state: *bo
 // what the first body of a contact meets
 pub const Side = union(enum) {
     body: u16,
+    moving: u16, // moves, takes no push: a solid body against a loose one
     static, // no motion, no mass: the track
 };
 
 pub const Pair = struct { first: u16, second: Side, contact: chassis.Contact }; // first < second; contact.normal: the way out for first; depth < 0: a gap
 
-pub const max_bodies = 8; // a lobby
+pub const max_bodies = 32; // in one solve: a world's slots and its loose bodies
 pub const per_pair = 8; // contacts a body pair keeps
-pub const max_pairs = max_bodies * (max_bodies - 1) / 2 * per_pair; // every body pair fits
-pub const max_contacts = 256; // a solve's: every body pair's, or the track's on its bodies
+pub const max_contacts = 256; // a solve's; when full, a collide keeps the ones it found first. 8 cars fit
 
-const max_corners = 1024; // all pieces of a hull
+pub const max_corners = 1024; // all pieces of a hull
 const merge = 0.05; // m, a contact this close to a kept one of its pair merges into it, the deeper stays
 const max_ahead = 5.0; // m, the farthest a pair looks for contacts past the margins: 2 x 225 km/h in one step
 const max_faces = 4096;
 const face_normal_cos = 0.7; // a contact this close to the face normal takes it, as chassis
 
 // pairs a < b where the cores come closer than both margins plus the distance the pair can close in the next
-// step (speculative contacts): one contact per piece pair, a's pieces first, merged by point; a full pair swaps
-// its shallowest for a deeper one
+// step (speculative contacts)
 pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var world_a: [max_corners]V3 = undefined;
@@ -42,36 +41,72 @@ pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
     for (bodies, 0..) |body_a, index_a| {
         const all_a = place(body_a, &world_a);
         for (bodies[index_a + 1 ..], index_a + 1..) |body_b, index_b| {
-            const all_b = place(body_b, &world_b);
-            const range = body_a.hull.margin + body_b.hull.margin;
-            const reach = range + @min(closing(body_a, all_a, body_b, all_b) * dt, max_ahead);
-            if (!overlaps(bounds(all_a, reach), bounds(all_b, 0))) continue;
-            const axes = body_a.state.axes ++ body_b.state.axes;
-            const first = count;
-            var at_a: usize = 0;
-            for (body_a.hull.pieces, 0..) |piece_a, piece_index| {
-                const corners_a = all_a[at_a..][0..piece_a.len];
-                at_a += piece_a.len;
-                var at_b: usize = 0;
-                for (body_b.hull.pieces) |piece_b| {
-                    const corners_b = all_b[at_b..][0..piece_b.len];
-                    at_b += piece_b.len;
-                    if (!overlaps(bounds(corners_a, reach), bounds(corners_b, 0))) continue;
-                    var candidate = contact(corners_a, corners_b, all_a, all_b, &axes, body_b.hull.margin, range, reach) orelse continue;
-                    candidate.piece = @intCast(piece_index);
-                    const pair: Pair = .{ .first = @intCast(index_a), .second = .{ .body = @intCast(index_b) }, .contact = candidate };
-                    const kept = out[first..count];
-                    if (close(kept, candidate.point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
-                        if (candidate.depth > old.contact.depth) old.* = pair;
-                    } else if (count < out.len) {
-                        out[count] = pair;
-                        count += 1;
-                    }
-                }
-            }
+            count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), .{ .body = @intCast(index_b) }, out, count, dt);
         }
     }
     return out[0..count];
+}
+
+// as collide, each of bodies[0..moving_from] against each of bodies[moving_from..], which take no push
+pub fn collideMoving(bodies: []const Body, moving_from: usize, out: []Pair, dt: f32) []Pair {
+    var count: usize = 0;
+    var world_a: [max_corners]V3 = undefined;
+    var world_b: [max_corners]V3 = undefined;
+    for (bodies[0..moving_from], 0..) |body_a, index_a| {
+        const all_a = place(body_a, &world_a);
+        for (bodies[moving_from..], moving_from..) |body_b, index_b| {
+            count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), .{ .moving = @intCast(index_b) }, out, count, dt);
+        }
+    }
+    return out[0..count];
+}
+
+// a's contacts with b after out[0..count], and the new count: one per piece pair, a's pieces first, merged by
+// point; a full pair swaps its shallowest for a deeper one
+// (hole body-stacking :tags world :sev wrong-behavior) one point per piece pair: a one-piece body on another balances on
+// it and tips off. A patch as the track's would change the car pairs' bits
+fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_b: []const V3, second: Side, out: []Pair, count: usize, dt: f32) usize {
+    const range = body_a.hull.margin + body_b.hull.margin;
+    const reach = range + @min(closing(body_a, all_a, body_b, all_b) * dt, max_ahead);
+    if (!overlaps(bounds(all_a, reach), bounds(all_b, 0))) return count;
+    const axes = body_a.state.axes ++ body_b.state.axes;
+    const first = count;
+    var next = count;
+    var at_a: usize = 0;
+    for (body_a.hull.pieces, 0..) |piece_a, piece_index| {
+        const corners_a = all_a[at_a..][0..piece_a.len];
+        at_a += piece_a.len;
+        var at_b: usize = 0;
+        for (body_b.hull.pieces) |piece_b| {
+            const corners_b = all_b[at_b..][0..piece_b.len];
+            at_b += piece_b.len;
+            if (!overlaps(bounds(corners_a, reach), bounds(corners_b, 0))) continue;
+            var candidate = contact(corners_a, corners_b, all_a, all_b, &axes, body_b.hull.margin, range, reach) orelse continue;
+            candidate.piece = @intCast(piece_index);
+            const pair: Pair = .{ .first = index_a, .second = second, .contact = candidate };
+            const kept = out[first..next];
+            if (close(kept, candidate.point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
+                if (candidate.depth > old.contact.depth) old.* = pair;
+            } else if (next < out.len) {
+                out[next] = pair;
+                next += 1;
+            }
+        }
+    }
+    return next;
+}
+
+// a hull from a file that the contacts can take: pieces with corners, max_corners in all, finite values, a positive
+// softness
+pub fn validHull(hull: chassis.Hull) bool {
+    var corners: usize = 0;
+    for (hull.pieces) |piece| {
+        if (piece.len == 0) return false;
+        corners += piece.len;
+        for (piece) |corner| for (@as([3]f32, corner)) |value| if (!std.math.isFinite(value)) return false;
+    }
+    const finite = std.math.isFinite(hull.margin) and std.math.isFinite(hull.friction) and std.math.isFinite(hull.softness);
+    return corners > 0 and corners <= max_corners and finite and hull.margin >= 0 and hull.friction >= 0 and hull.softness > 0;
 }
 
 // each body against the track triangles, as pairs: the cores closer than both margins plus what the body can

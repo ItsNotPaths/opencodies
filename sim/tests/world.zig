@@ -309,3 +309,191 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
     try expect(!exports.world_hits(world, &hits, 4, null));
     try expect(exports.world_hits(world, &hits, 4, &number) and number == 0);
 }
+
+// free bodies: a made-up box the size of a hay bale, 0.5 x 0.4 x 0.9 m with its margin
+const box_corners = [8][3]f32{
+    .{ -0.22, -0.17, -0.42 }, .{ -0.22, -0.17, 0.42 }, .{ -0.22, 0.17, -0.42 }, .{ -0.22, 0.17, 0.42 },
+    .{ 0.22, -0.17, -0.42 },  .{ 0.22, -0.17, 0.42 },  .{ 0.22, 0.17, -0.42 },  .{ 0.22, 0.17, 0.42 },
+};
+const box_pieces = [1]exports.Piece{.{ .corners = &box_corners, .corner_count = box_corners.len }};
+const box: exports.FreeBody = .{ .mass = 25, .inertia = .{ 2.0, 2.2, 0.85 }, .margin = 0.03, .friction = 0.6, .softness = 1000, .pieces = &box_pieces, .piece_count = 1 };
+const box_rest = 0.22; // m, its centre on the track: half its core, its margin, the track's
+
+fn boxAt(x: f32, y: f32, z: f32) sim.State {
+    return .{ .position = .{ x, y, z }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
+}
+
+fn expectRestsAt(state: sim.State, height: f32) !void {
+    try expect(@abs(state.position[1] - height) < 0.03);
+    try expect(@sqrt(@reduce(.Add, @as(@Vector(3, f32), state.velocity) * @as(@Vector(3, f32), state.velocity))) < 0.05);
+    try expect(state.axes[1][1] > 0.99);
+}
+
+test "a free body dropped on the track comes to rest on it, and a loose one slid into another pushes it" {
+    var world: World = .{};
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_body(&world, 2, &box, &boxAt(0, 1, 0)));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, 1, 0)));
+    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-6, box_rest, 0)));
+    var sliding = boxAt(-7.5, box_rest, 0);
+    sliding.velocity[0] = 6;
+    try expect(exports.world_add_loose_body(&world, 2, &box, &sliding));
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..100) |_| {
+        try expect(exports.world_step(&world, &none, max_slots, dt));
+        try expect(exports.world_step_loose(&world, dt));
+    }
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(&world, 2, &state));
+    try expectRestsAt(state, box_rest);
+    try expect(exports.world_get_loose_state(&world, 0, &state));
+    try expectRestsAt(state, box_rest);
+    try expect(exports.world_get_loose_state(&world, 1, &state));
+    try expect(state.position[0] > -5.9); // pushed
+    var slid: sim.State = undefined;
+    try expect(exports.world_get_loose_state(&world, 2, &slid));
+    try expect(slid.position[0] < state.position[0] - 0.4); // not through it
+}
+
+fn straight(_: usize) [max_slots]sim.Input {
+    var all: [max_slots]sim.Input = @splat(.{});
+    all[0] = .{ .throttle = 1, .gear = 1 };
+    return all;
+}
+
+// a hatch in slot 0 drives north into a box at z = 6 m; the other world has no box
+fn intoBox(with_box: *World, without: *World, add: *const fn (*World) bool) !void {
+    for ([2]*World{ with_box, without }) |world| {
+        try world.level.setTrack(try level());
+        try expect(exports.world_add_d3_car(world, 0, hatch_path, &poses[0]));
+    }
+    try expect(add(with_box));
+}
+
+fn looseBox(world: *World) bool {
+    return exports.world_add_loose_body(world, 0, &box, &boxAt(0, box_rest, 6));
+}
+
+fn solidBox(world: *World) bool {
+    return exports.world_add_body(world, 1, &box, &boxAt(0, box_rest, 6));
+}
+
+test "a loose body never changes a car's bits, and the car pushes it" {
+    var with_box: World = .{};
+    defer with_box.deinit();
+    var without: World = .{};
+    defer without.deinit();
+    try intoBox(&with_box, &without, looseBox);
+    for (0..100) |step| {
+        for ([2]*World{ &with_box, &without }) |world| {
+            world.step(&straight(step), dt);
+            world.stepLoose(dt);
+        }
+        try expect(std.mem.eql(u8, &stateBytes(&with_box, 0), &stateBytes(&without, 0)));
+    }
+    var state: sim.State = undefined;
+    try expect(exports.world_get_loose_state(&with_box, 0, &state));
+    try expect(state.position[2] > 7);
+}
+
+test "a solid body pushes back on the car, and the hit names its slot" {
+    var with_box: World = .{};
+    defer with_box.deinit();
+    var without: World = .{};
+    defer without.deinit();
+    try intoBox(&with_box, &without, solidBox);
+    var hit = false;
+    for (0..100) |step| {
+        for ([2]*World{ &with_box, &without }) |world| world.step(&straight(step), dt);
+        for (with_box.hits[0..with_box.hit_count]) |each| hit = hit or (each.first == 0 and each.second == 1);
+    }
+    try expect(hit);
+    try expect(!std.mem.eql(u8, &stateBytes(&with_box, 0), &stateBytes(&without, 0)));
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(&with_box, 1, &state));
+    try expect(state.position[2] > 7);
+}
+
+test "a restored world runs the same bits with a solid body; a loose one stays out of the snapshot" {
+    var world: World = .{};
+    defer world.deinit();
+    var unused: World = .{};
+    defer unused.deinit();
+    try intoBox(&world, &unused, solidBox);
+    try expectRestoredRunsSame(&world, straight, dt);
+
+    const size = world.snapshotSize();
+    try expect(looseBox(&world));
+    try expect(world.snapshotSize() == size);
+    var saved: [root.world.max_snapshot_size]u8 = undefined;
+    world.snapshot(saved[0..size]);
+    const hash = world.hash();
+    for (0..10) |_| world.stepLoose(dt);
+    try expect(world.hash() == hash);
+    var before: sim.State = undefined;
+    try expect(exports.world_get_loose_state(&world, 0, &before));
+    try expect(exports.world_restore(&world, &saved, size));
+    var after: sim.State = undefined;
+    try expect(exports.world_get_loose_state(&world, 0, &after));
+    try expect(std.meta.eql(before, after));
+}
+
+test "the C ABI refuses a free body it cannot step, and places it can't take" {
+    const world = exports.world_create() orelse return error.OutOfMemory;
+    defer exports.world_destroy(world);
+    var state: sim.State = undefined;
+    const pose = boxAt(0, 1, 0);
+    try expect(!exports.world_add_body(null, 0, &box, &pose));
+    try expect(!exports.world_add_body(world, 0, null, &pose));
+    try expect(!exports.world_add_body(world, 0, &box, null));
+    try expect(!exports.world_add_body(world, max_slots, &box, &pose));
+    try expect(!exports.world_add_loose_body(null, 0, &box, &pose));
+    try expect(!exports.world_add_loose_body(world, exports.world_loose_places(), &box, &pose));
+    try expect(!exports.world_remove_loose_body(null, 0));
+    try expect(!exports.world_remove_loose_body(world, 0)); // open
+    try expect(!exports.world_get_loose_state(world, 0, &state)); // open
+    try expect(!exports.world_step_loose(null, dt));
+    try expect(!exports.world_step_loose(world, 0));
+    try expect(!exports.world_step_loose(world, std.math.inf(f32)));
+
+    var bad_pose = pose;
+    bad_pose.position[0] = std.math.nan(f32);
+    try expect(!exports.world_add_body(world, 0, &box, &bad_pose));
+    const nan = std.math.nan(f32);
+    const empty_piece = [1]exports.Piece{.{ .corners = &box_corners, .corner_count = 0 }};
+    const null_piece = [1]exports.Piece{.{ .corners = null, .corner_count = 8 }};
+    const nan_corners = [1][3]f32{.{ nan, 0, 0 }};
+    const nan_piece = [1]exports.Piece{.{ .corners = &nan_corners, .corner_count = 1 }};
+    const many_corners: [root.contact.max_corners + 1][3]f32 = @splat(.{ 0, 0, 0 });
+    const many_piece = [1]exports.Piece{.{ .corners = &many_corners, .corner_count = many_corners.len }};
+    var bad = [_]exports.FreeBody{ box, box, box, box, box, box, box, box, box, box };
+    bad[0].pieces = null;
+    bad[1].piece_count = 0;
+    bad[2].pieces = &empty_piece;
+    bad[3].pieces = &null_piece;
+    bad[4].pieces = &nan_piece;
+    bad[5].pieces = &many_piece;
+    bad[6].mass = 0;
+    bad[7].inertia[1] = -1;
+    bad[8].softness = 0;
+    bad[9].margin = std.math.inf(f32);
+    for (&bad) |*body| {
+        try expect(!exports.world_add_body(world, 0, body, &pose));
+        try expect(!exports.world_add_loose_body(world, 0, body, &pose));
+    }
+    try expect(world.slots[0] == .open and world.loose[0] == null);
+
+    try expect(exports.world_add_body(world, 0, &box, &pose));
+    try expect(!exports.world_add_body(world, 0, &box, &pose)); // taken
+    try expect(!exports.world_add_d3_car(world, 0, hatch_path, &poses[0])); // taken
+    try expect(exports.world_add_loose_body(world, 0, &box, &pose));
+    try expect(!exports.world_add_loose_body(world, 0, &box, &pose)); // taken
+    var all: [max_slots]sim.Input = @splat(.{});
+    all[0].throttle = nan; // a body's input is not read
+    try expect(exports.world_step(world, &all, max_slots, dt));
+    try expect(exports.world_get_state(world, 0, &state));
+    try expect(exports.world_remove(world, 0));
+    try expect(exports.world_remove_loose_body(world, 0));
+    try expect(world.slots[0] == .open and world.loose[0] == null);
+}

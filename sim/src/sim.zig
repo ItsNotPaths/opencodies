@@ -184,7 +184,7 @@ pub const Dr1 = struct {
 pub fn stepD3(car: Car, state: *force.State, level: *Level, input: Input, dt: f32) void {
     force.step(car, state, input, level.surface(), dt);
     force.drawWheels(car, state);
-    level.collide(car, &state.body, dt);
+    if (car.hull) |hull| level.collide(car.rigid(), hull, &state.body, dt);
 }
 
 pub const allocator = std.heap.page_allocator;

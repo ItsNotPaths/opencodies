@@ -27,11 +27,10 @@ pub const Level = struct {
         return if (level.track) |*track| .{ .track = track } else .{ .planes = .{ .each = level.planes, .material = &level.plane_material } };
     }
 
-    // the car's hull against the track, if both exist
-    pub fn collide(level: *Level, car: Car, body: *body_model.State, dt: f32) void {
+    // a hull against the track, if there is one
+    pub fn collide(level: *Level, rigid: body_model.Body, hull: chassis.Hull, body: *body_model.State, dt: f32) void {
         const track = if (level.track) |*track| track else return;
-        const hull = car.hull orelse return;
-        const bodies = [1]contact.Body{.{ .rigid = car.rigid(), .hull = hull, .state = body }};
+        const bodies = [1]contact.Body{.{ .rigid = rigid, .hull = hull, .state = body }};
         var found: [contact.max_contacts]contact.Pair = undefined;
         var hits: [solver.max_hits]solver.Hit = undefined; // body pairs only: none here
         _ = solver.solve(&bodies, contact.collideTrack(&bodies, track, &found, dt), dt, &hits);

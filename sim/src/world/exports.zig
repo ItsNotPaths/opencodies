@@ -3,12 +3,16 @@ const std = @import("std");
 const sim_model = @import("../sim.zig");
 const zon = @import("../zon.zig");
 const Car = @import("../car.zig").Car;
+const chassis = @import("../shared/chassis.zig");
+const V3 = @import("../shared/vec.zig").V3;
+const contact = @import("contact.zig");
 const Material = @import("../material.zig").Material;
 const solver = @import("solver.zig");
 const world_model = @import("world.zig");
 
 const World = world_model.World;
 const max_slots = world_model.max_slots;
+const max_loose = world_model.max_loose;
 const allocator = sim_model.allocator;
 
 pub export fn world_create() ?*World {
@@ -25,6 +29,89 @@ pub export fn world_destroy(world: ?*World) void {
 
 pub export fn world_slots() u32 {
     return max_slots;
+}
+
+pub export fn world_loose_places() u32 {
+    return max_loose;
+}
+
+// a free body as C gives it: its hull in convex pieces, each its corners in the body frame (right, up, forward)
+pub const FreeBody = extern struct {
+    mass: f32, // kg
+    inertia: [3]f32, // body frame diagonal, kg m^2
+    margin: f32, // m the shape reaches past its corners
+    friction: f32,
+    softness: f32, // N s/m: the normal impulse per m of depth a track contact may give
+    pieces: ?[*]const Piece,
+    piece_count: u32,
+};
+
+pub const Piece = extern struct { corners: ?[*]const [3]f32, corner_count: u32 };
+
+// the body copied into its own memory, at the pose with its motion; null: a null pointer, past contact.max_corners in
+// all, or a value that would break a step
+fn placeFree(given: ?*const FreeBody, pose: ?*const sim_model.State) ?world_model.Free {
+    const body = given orelse return null;
+    const start = pose orelse return null;
+    if (!sim_model.validState(start.*)) return null;
+    var files: std.heap.ArenaAllocator = .init(allocator);
+    const free_body = copyBody(body.*, files.allocator()) catch {
+        files.deinit();
+        return null;
+    };
+    return .{ .body = free_body, .state = sim_model.fromAbi(start.*), .files = files };
+}
+
+fn copyBody(given: FreeBody, arena: std.mem.Allocator) !world_model.FreeBody {
+    if (given.piece_count == 0 or given.piece_count > contact.max_corners) return error.InvalidBody;
+    const given_pieces = (given.pieces orelse return error.InvalidBody)[0..given.piece_count];
+    var corner_total: usize = 0;
+    for (given_pieces) |piece| {
+        if (piece.corners == null) return error.InvalidBody;
+        corner_total += piece.corner_count;
+        if (corner_total > contact.max_corners) return error.InvalidBody;
+    }
+    const pieces = try arena.alloc(chassis.Piece, given_pieces.len);
+    for (pieces, given_pieces) |*piece, given_piece| {
+        const corners = try arena.alloc(V3, given_piece.corner_count);
+        for (corners, given_piece.corners.?[0..given_piece.corner_count]) |*corner, value| corner.* = value;
+        piece.* = corners;
+    }
+    const free_body: world_model.FreeBody = .{
+        .mass = given.mass,
+        .inertia = given.inertia,
+        .hull = .{ .pieces = pieces, .margin = given.margin, .friction = given.friction, .softness = given.softness },
+    };
+    const positive = given.mass > 0 and std.math.isFinite(given.mass) and for (given.inertia) |value| {
+        if (!(value > 0 and std.math.isFinite(value))) break false;
+    } else true;
+    if (!positive or !contact.validHull(free_body.hull)) return error.InvalidBody;
+    return free_body;
+}
+
+// a solid body at the pose, in an open slot: it pushes the cars and is in the snapshot
+pub export fn world_add_body(world: ?*World, slot: u32, body: ?*const FreeBody, pose: ?*const sim_model.State) bool {
+    const target = world orelse return false;
+    if (slot >= max_slots or target.slots[slot] != .open) return false;
+    target.addFree(slot, placeFree(body, pose) orelse return false);
+    return true;
+}
+
+// a loose body at the pose, in an open place: the solid ones push it, it never pushes them, it is not in
+// the snapshot, and world_step_loose steps it
+pub export fn world_add_loose_body(world: ?*World, index: u32, body: ?*const FreeBody, pose: ?*const sim_model.State) bool {
+    const target = world orelse return false;
+    if (index >= max_loose or target.loose[index] != null) return false;
+    target.addLoose(index, placeFree(body, pose) orelse return false);
+    return true;
+}
+
+// false: no loose body in the place
+pub export fn world_remove_loose_body(world: ?*World, index: u32) bool {
+    const target = world orelse return false;
+    if (index >= max_loose or target.loose[index] == null) return false;
+    target.removeLoose(index);
+    return true;
 }
 
 // a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); the DR1 cars fit to it
@@ -71,7 +158,7 @@ fn addDr1(world: *World, slot: u32, files: *std.heap.ArenaAllocator, car_path: [
     try world.addDr1(slot, car, materials, files.*, sim_model.rowsOf(pose));
 }
 
-// false: no car in the slot
+// false: an open slot
 pub export fn world_remove(world: ?*World, slot: u32) bool {
     const target = world orelse return false;
     if (slot >= max_slots or target.slots[slot] == .open) return false;
@@ -79,14 +166,25 @@ pub export fn world_remove(world: ?*World, slot: u32) bool {
     return true;
 }
 
-// inputs: one per slot, count world_slots(); an open slot's is not read. false: dt out of (0, sim max_dt], or a taken
-// slot's input not finite
+// inputs: one per slot, count world_slots(); only a car's is read. The loose bodies are not stepped: a rollback
+// steps again. false: dt out of (0, sim max_dt], or a car's input not finite
 pub export fn world_step(world: ?*World, inputs: ?[*]const sim_model.Input, count: u32, dt: f32) bool {
     const target = world orelse return false;
     const list = inputs orelse return false;
     if (count != max_slots or !sim_model.validDt(dt)) return false;
-    for (target.slots, list[0..max_slots]) |slot, input| if (slot != .open and !sim_model.validInput(input)) return false;
+    for (target.slots, list[0..max_slots]) |slot, input| switch (slot) {
+        .open, .free => {},
+        .d3, .dr1 => if (!sim_model.validInput(input)) return false,
+    };
     target.step(list[0..max_slots], dt);
+    return true;
+}
+
+// once a real step, after world_step, never in a rollback's steps: the loose bodies
+pub export fn world_step_loose(world: ?*World, dt: f32) bool {
+    const target = world orelse return false;
+    if (!sim_model.validDt(dt)) return false;
+    target.stepLoose(dt);
     return true;
 }
 
@@ -98,11 +196,21 @@ pub export fn world_get_state(world: ?*const World, slot: u32, out: ?*sim_model.
         .open => return false,
         .d3 => |d3| result.* = sim_model.toAbi(d3.state.body),
         .dr1 => |dr1| result.* = sim_model.toAbiDr1(dr1.game.state.body),
+        .free => |free| result.* = sim_model.toAbi(free.state),
     }
     return true;
 }
 
-// the car pairs the last step pushed apart, at most limit, and how many in count; first < second, slots
+pub export fn world_get_loose_state(world: ?*const World, index: u32, out: ?*sim_model.State) bool {
+    const target = world orelse return false;
+    const result = out orelse return false;
+    if (index >= max_loose) return false;
+    const free = target.loose[index] orelse return false;
+    result.* = sim_model.toAbi(free.state);
+    return true;
+}
+
+// the slot pairs the last step pushed apart, at most limit, and how many in count; first < second, slots
 pub export fn world_hits(world: ?*const World, out: ?[*]solver.Hit, limit: u32, count: ?*u32) bool {
     const target = world orelse return false;
     const list = out orelse return false;
