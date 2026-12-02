@@ -524,7 +524,12 @@ Tyre_Touch :: struct {
 	velocity:    [3]f32, // m/s, of the contact point
 	spin:        f32, // rad/s
 	hub_height:  f32, // m above the ground
-	wheel_angle: f32, // rad, kept within 20 pi either way
+	wheel_angle: f32, // rad, within one turn either way
+}
+
+// which of the eight tread zones touches the road, by the wheel's turn
+tread_zone :: proc(wheel_angle: f32) -> int {
+	return int((wheel_angle + 20 * math.PI) * (4 / math.PI)) & 7
 }
 
 // One step of the tyre on the ground, in the original's order: contact patch and load, the motion, the plough,
@@ -532,7 +537,7 @@ Tyre_Touch :: struct {
 // patch go and gives nothing.
 update_tyre :: proc(tyre: Tyre, state: ^Tyre_State, ground: Ground, touch: Tyre_Touch, step: f32) -> (output: Tyre_Output, touching: bool) {
 	frame, upright := contact_frame(touch.normal, touch.axle)
-	zone := int((touch.wheel_angle + 20 * math.PI) * (4 / math.PI)) & 7
+	zone := tread_zone(touch.wheel_angle)
 	patch, pressed := contact_patch(tyre, state, ground, touch.hub_height, zone)
 	if !upright || !pressed {
 		lift_tyre(state)
