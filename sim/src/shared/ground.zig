@@ -47,13 +47,13 @@ pub const Probe = struct { // wheel i in the predicted pose
 
 pub const Contact = struct { height: f32, normal: V3, material: ?*const Material };
 
-pub const Wheel = struct { x: f32, ray_top: f32, travel_min: f32 }; // body frame x, the travel window the ray spans
+pub const Wheel = struct { x: f32, ray_top: f32, travel_minimum: f32 }; // body frame x, the travel window the ray spans
 
 // 0x7f4740 for wheel i: a ray along body up through the wheel travel, then the contact height chain
 pub fn query(fitted: Wheel, gain: bumps.Gain, ground: Ground, wheel_index: usize, probe: Probe, time: f32, speed: f32) Contact {
     const up = probe.axes[1];
     const top = fitted.ray_top + 0.25;
-    const bottom = fitted.travel_min - 0.25;
+    const bottom = fitted.travel_minimum - 0.25;
     const side: f32 = if (fitted.x <= 0) 1 else -1;
     const lean = splat(side * clamp(probe.air * 1.4 - 0.2, 0, 1)); // a wheel long in the air feels outward
     const offset = probe.ray_offset;
@@ -65,17 +65,17 @@ pub fn query(fitted: Wheel, gain: bumps.Gain, ground: Ground, wheel_index: usize
     const facing = dot(hit.normal, probe.axis);
     if (!(facing > 0.25881904)) return miss; // steeper than 75 deg
     const material = hit.material;
-    const reached = hit.t * (bottom - top) + top - material.depth - probe.contact_offset; // out-of-round term: 0
+    const reached = hit.fraction * (bottom - top) + top - material.depth - probe.contact_offset; // out-of-round term: 0
     const by_time = material.bumps.by_time;
     const bumped = by_time.contact_share * bumps.height(gain, by_time, wheel_index, time, speed) + reached;
-    return .{ .height = slope(bumped, facing, clamp(probe.last, fitted.travel_min, fitted.ray_top)), .normal = hit.normal, .material = material };
+    return .{ .height = slope(bumped, facing, clamp(probe.last, fitted.travel_minimum, fitted.ray_top)), .normal = hit.normal, .material = material };
 }
 
 fn castPlane(plane: Plane, material: *const Material, from: V3, to: V3) ?Hit {
     const toward = dot(plane.normal, to - from);
     if (!(toward < 0)) return null;
     const fraction = (plane.offset - dot(plane.normal, from)) / toward;
-    return if (fraction >= 0 and fraction <= 1) .{ .t = fraction, .normal = plane.normal, .material = material } else null;
+    return if (fraction >= 0 and fraction <= 1) .{ .fraction = fraction, .normal = plane.normal, .material = material } else null;
 }
 
 // past 20 deg off the axis a rising contact climbs slower

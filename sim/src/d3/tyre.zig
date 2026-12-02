@@ -50,7 +50,7 @@ pub fn camberGrip(fitted: Wheel, axes: [3]V3, normal: V3, grounded: bool) f32 {
 // 0x7f56d0 W+0x78: the drawn wheel rises out of the ground where the tyre sinks past its depth
 pub fn visualLift(fitted: Wheel, travel: f32, ground: f32, bump: f32) f32 {
     const height = (bump + ground) - fitted.tyre_depth.?;
-    return if (height > travel) clamp(height, fitted.min_height, fitted.max_height) - travel else 0;
+    return if (height > travel) clamp(height, fitted.minimum_height, fitted.maximum_height) - travel else 0;
 }
 
 // 0x928b30: how far the lowest tyre edge under the visual camber sits below a round tyre (W+0x16c,
@@ -83,7 +83,7 @@ pub fn anchor(fitted: Wheel, wheel: *force.Wheel, state: body.State, dt: f32) vo
 
 // 0x7d5480: bottom of the wheel straight below the hub, travel along body y
 pub fn patchPoint(fitted: Wheel, travel: f32, state: body.State) V3 {
-    return patchArm(fitted, travel, state.axes) + state.pos;
+    return patchArm(fitted, travel, state.axes) + state.position;
 }
 
 pub fn patchArm(fitted: Wheel, travel: f32, axes: [3]V3) V3 {
@@ -104,20 +104,20 @@ pub fn substep(car: Car, wheel_steps: *[4]WheelStep, impulses: Impulses, handbra
 }
 
 fn impulse(car: Car, fitted: Wheel, wheel_step: *WheelStep, normal: f32, handbrake: bool, substep_length: f32) [2]f32 {
-    wheel_step.carcass[0] = clamp(wheel_step.carcass[0] - wheel_step.lat_speed * substep_length, -deflection_max, deflection_max);
-    wheel_step.carcass[1] = clamp(wheel_step.carcass[1] - wheel_step.lon_slip * substep_length, -deflection_max, deflection_max);
+    wheel_step.carcass[0] = clamp(wheel_step.carcass[0] - wheel_step.lateral_speed * substep_length, -deflection_max, deflection_max);
+    wheel_step.carcass[1] = clamp(wheel_step.carcass[1] - wheel_step.longitudinal_slip * substep_length, -deflection_max, deflection_max);
     const reference_speed = @max(@abs(fitted.radius * wheel_step.spin), 1);
     const rated = car_model.staticLoad(car) * substep_length;
     const load = gripWeight(car, normal / rated) * rated;
-    var slip_longitudinal = wheel_step.lon_slip / @abs(fitted.peak_slip_ratio.? * reference_speed);
-    var slip_lateral = wheel_step.lat_speed / (fitted.tan_peak_slip.? * wheel_step.softness * reference_speed);
+    var slip_longitudinal = wheel_step.longitudinal_slip / @abs(fitted.peak_slip_ratio.? * reference_speed);
+    var slip_lateral = wheel_step.lateral_speed / (fitted.tangent_peak_slip.? * wheel_step.softness * reference_speed);
     if (reference_speed < 10) { // carcass slip
         const fraction = clamp((10 - reference_speed) * 0.5, 0, 1);
-        slip_lateral += ((wheel_step.anchor_rate[0] * 0.5 + clamp(wheel_step.carcass[0] * -50 + wheel_step.lat_speed, -1, 1)) - slip_lateral) * fraction;
-        slip_longitudinal += (-(clamp(wheel_step.carcass[1] * 50 - wheel_step.lon_slip, -1, 1) - wheel_step.anchor_rate[1] * 0.5) - slip_longitudinal) * fraction;
+        slip_lateral += ((wheel_step.anchor_rate[0] * 0.5 + clamp(wheel_step.carcass[0] * -50 + wheel_step.lateral_speed, -1, 1)) - slip_lateral) * fraction;
+        slip_longitudinal += (-(clamp(wheel_step.carcass[1] * 50 - wheel_step.longitudinal_slip, -1, 1) - wheel_step.anchor_rate[1] * 0.5) - slip_longitudinal) * fraction;
     }
     const perpendicular = if (slip_lateral * slip_lateral <= 1) @sqrt(1 - slip_lateral * slip_lateral) else 0;
-    wheel_step.abs = slip_longitudinal > @max(perpendicular, car.abs_slip orelse std.math.inf(f32)) and wheel_step.spin > 0 and !handbrake;
+    wheel_step.anti_lock = slip_longitudinal > @max(perpendicular, car.anti_lock_slip orelse std.math.inf(f32)) and wheel_step.spin > 0 and !handbrake;
     wheel_step.spin_sum += wheel_step.spin;
     const magnitude_squared = slip_longitudinal * slip_longitudinal + slip_lateral * slip_lateral;
     if (magnitude_squared > 1) { // friction circle; skidding_grip_drop 0
@@ -125,7 +125,7 @@ fn impulse(car: Car, fitted: Wheel, wheel_step: *WheelStep, normal: f32, handbra
         slip_lateral *= scale;
         slip_longitudinal *= scale;
     }
-    return .{ -(slip_lateral * load * wheel_step.mu) - drag(wheel_step.drag, wheel_step.lat_speed) * load, -(slip_longitudinal * load * wheel_step.mu) };
+    return .{ -(slip_lateral * load * wheel_step.friction) - drag(wheel_step.drag, wheel_step.lateral_speed) * load, -(slip_longitudinal * load * wheel_step.friction) };
 }
 
 // lss: a sideways drag that saturates at lss_speed; NaN counts as full
@@ -145,15 +145,15 @@ pub fn gripWeight(car: Car, static_ratio: f32) f32 {
 
 fn apply(car: Car, wheel_steps: *[4]WheelStep, source_index: usize, suspension: f32, lateral: f32, longitudinal: f32, fraction: f32) void {
     const source = &wheel_steps[source_index];
-    source.tyre_lat.add(lateral, fraction);
-    source.tyre_lon.add(longitudinal, fraction);
+    source.tyre_lateral.add(lateral, fraction);
+    source.tyre_longitudinal.add(longitudinal, fraction);
     const from_axis, const from_lateral, const from_longitudinal = source.response;
     for (wheel_steps, 0..) |*wheel_step, wheel_index| {
         const along = from_longitudinal.axis[wheel_index] * longitudinal + from_lateral.axis[wheel_index] * lateral;
         wheel_step.axis_speed += along;
         wheel_step.travel_rate -= along;
-        wheel_step.lat_speed += from_axis.lat[wheel_index] * suspension + from_lateral.lat[wheel_index] * lateral + from_longitudinal.lat[wheel_index] * longitudinal;
-        wheel_step.lon_slip += from_axis.lon[wheel_index] * suspension + from_lateral.lon[wheel_index] * lateral + from_longitudinal.lon[wheel_index] * longitudinal;
+        wheel_step.lateral_speed += from_axis.lateral[wheel_index] * suspension + from_lateral.lateral[wheel_index] * lateral + from_longitudinal.lateral[wheel_index] * longitudinal;
+        wheel_step.longitudinal_slip += from_axis.longitudinal[wheel_index] * suspension + from_lateral.longitudinal[wheel_index] * lateral + from_longitudinal.longitudinal[wheel_index] * longitudinal;
     }
     const fitted = car.wheels[source_index];
     source.turn(-1 / fitted.inertia * (fitted.radius * longitudinal), fitted.radius);

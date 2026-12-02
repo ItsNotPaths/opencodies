@@ -23,18 +23,18 @@ pub const Wheel = struct {
     rebound_cap: f32,
     bump_stop: f32, // N/m past max_compress
     bump_stop_damping: f32,
-    max_stretch: f32, // m, travel limits
-    max_compress: f32,
-    tyre_max_compress: f32, // m the tyre gives before the travel moves
+    maximum_stretch: f32, // m, travel limits
+    maximum_compress: f32,
+    tyre_maximum_compress: f32, // m the tyre gives before the travel moves
     unsprung: f32, // kg
 };
 
 // the state of one wheel that the suspension reads and writes
 pub const Travel = struct {
     y: f32, // body frame height of the hub: larger is more compressed
-    vel: f32, // world velocity of the wheel along the body up axis
+    velocity: f32, // world velocity of the wheel along the body up axis
     tyre: f32 = 0, // tyre compression, m
-    dist_under: f32 = 0, // m past max_compress
+    distance_under: f32 = 0, // m past max_compress
     contact: bool = false,
     pseudo: bool = false, // within 2 cm above the ground: counts as contact, gives no wheel force
     normal: V3 = .{ 0, 1, 0 },
@@ -47,13 +47,13 @@ pub fn mount(wheel: Wheel, travel: Travel) V3 {
 }
 
 pub fn worldPoint(body: body_model.State, point: V3) V3 {
-    return vec.toWorld(body.axes, point) + body.pos;
+    return vec.toWorld(body.axes, point) + body.position;
 }
 
 // the hub's travel speed: the wheel's world speed along up minus the body's at the mount
 pub fn relativeVel(body: body_model.State, wheel: Wheel, travel: Travel) f32 {
     const point = worldPoint(body, mount(wheel, travel));
-    return travel.vel - dot(body_model.pointVelocity(body, point), body.axes[1]);
+    return travel.velocity - dot(body_model.pointVelocity(body, point), body.axes[1]);
 }
 
 fn damper(wheel: Wheel, velocity: f32) f32 {
@@ -68,14 +68,14 @@ pub const Normal = struct {
     load: f32, // N on the tyre
     force: V3, // on the body at the contact
     torque: V3,
-    acc: f32, // wheel acceleration along up
+    acceleration: f32, // wheel acceleration along up
 };
 
 pub fn normalForce(body: body_model.State, wheel: Wheel, travel: Travel) Normal {
     const up = body.axes[1];
     const spring = (travel.y - wheel.free_travel) * wheel.spring;
     const suspension = cap(wheel, damper(wheel, relativeVel(body, wheel, travel)));
-    var result: Normal = .{ .load = 0, .force = splat(0), .torque = splat(0), .acc = 0 };
+    var result: Normal = .{ .load = 0, .force = splat(0), .torque = splat(0), .acceleration = 0 };
     var along: f32 = 0;
     if (travel.contact) {
         const centre = worldPoint(body, mount(wheel, travel));
@@ -83,17 +83,17 @@ pub fn normalForce(body: body_model.State, wheel: Wheel, travel: Travel) Normal 
         const closing = -dot(body_model.pointVelocity(body, ride), travel.normal);
         var damping = damper(wheel, closing) + travel.sway_damping;
         var sum = spring + travel.sway_spring;
-        if (travel.dist_under > 1e-4) {
-            sum += wheel.bump_stop * travel.dist_under;
+        if (travel.distance_under > 1e-4) {
+            sum += wheel.bump_stop * travel.distance_under;
             damping += @max(closing, 0) * wheel.bump_stop_damping;
         }
         const contact_force = @max(cap(wheel, damping) + sum, 0);
         result.load = contact_force;
         result.force = travel.normal * splat(contact_force);
-        result.torque = cross(centre - up * splat(wheel.radius) - body.pos, result.force);
+        result.torque = cross(centre - up * splat(wheel.radius) - body.position, result.force);
         if (!travel.pseudo) along = dot(result.force, up);
     }
-    result.acc = (along - (suspension + travel.sway_spring + spring)) / wheel.unsprung - up[1] * g;
+    result.acceleration = (along - (suspension + travel.sway_spring + spring)) / wheel.unsprung - up[1] * g;
     return result;
 }
 
@@ -115,12 +115,12 @@ pub fn swayBar(body: body_model.State, bar: Bar, wheels: [2]Wheel, travels: *[2]
 
 // travel limits: the hub stops, and its speed into the stop goes
 pub fn clampTravel(body: body_model.State, wheel: Wheel, travel: *Travel) void {
-    if (travel.y < wheel.max_stretch + 1e-4) {
-        travel.y = @max(travel.y, wheel.max_stretch);
-        travel.vel -= @min(relativeVel(body, wheel, travel.*), 0);
-    } else if (travel.y > wheel.max_compress - 1e-4) {
-        travel.y = @min(travel.y, wheel.max_compress);
-        travel.vel -= @max(relativeVel(body, wheel, travel.*), 0);
+    if (travel.y < wheel.maximum_stretch + 1e-4) {
+        travel.y = @max(travel.y, wheel.maximum_stretch);
+        travel.velocity -= @min(relativeVel(body, wheel, travel.*), 0);
+    } else if (travel.y > wheel.maximum_compress - 1e-4) {
+        travel.y = @min(travel.y, wheel.maximum_compress);
+        travel.velocity -= @max(relativeVel(body, wheel, travel.*), 0);
     }
 }
 
@@ -129,7 +129,7 @@ pub const Ground = struct { height: f32, normal: V3 }; // height: body frame y
 
 // the tyre may not go into the ground: first the tyre compresses, then the travel moves, then the bump stop
 pub fn keepOnGround(body: body_model.State, wheel: Wheel, travel: *Travel, ground: ?Ground) void {
-    travel.dist_under = 0;
+    travel.distance_under = 0;
     travel.pseudo = false;
     const ground_below = ground orelse {
         travel.contact = false;
@@ -144,16 +144,16 @@ pub fn keepOnGround(body: body_model.State, wheel: Wheel, travel: *Travel, groun
     travel.pseudo = under < -0.005;
     travel.normal = ground_below.normal;
     if (under > 0) travel.tyre += under;
-    if (travel.tyre > wheel.tyre_max_compress) {
-        travel.y += travel.tyre - wheel.tyre_max_compress;
-        travel.tyre = wheel.tyre_max_compress;
-        if (travel.y > wheel.max_compress) {
-            travel.dist_under = travel.y - wheel.max_compress;
-            travel.y = wheel.max_compress;
+    if (travel.tyre > wheel.tyre_maximum_compress) {
+        travel.y += travel.tyre - wheel.tyre_maximum_compress;
+        travel.tyre = wheel.tyre_maximum_compress;
+        if (travel.y > wheel.maximum_compress) {
+            travel.distance_under = travel.y - wheel.maximum_compress;
+            travel.y = wheel.maximum_compress;
         }
         // the wheel may run into the ground at 0.5 m/s at most
         const into = dot(wheelVelocity(body, wheel, travel.*), ground_below.normal);
-        if (into < -0.5) travel.vel -= (into + 0.5) / @max(dot(ground_below.normal, body.axes[1]), 0.3);
+        if (into < -0.5) travel.velocity -= (into + 0.5) / @max(dot(ground_below.normal, body.axes[1]), 0.3);
     }
 }
 

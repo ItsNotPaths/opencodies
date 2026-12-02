@@ -8,8 +8,8 @@ pub const Engine = struct {
     torque: []const f32, // N m at full throttle, sample i at i * step rad/s
     step: f32,
     redline: f32, // rad/s
-    max_speed: f32,
-    max_power_speed: f32,
+    maximum_speed: f32,
+    maximum_power_speed: f32,
     braking: f32, // N m: the zero-throttle torque is this times a shape of the speed
     braking_low: f32, // times the fixed low-speed shape
 };
@@ -28,19 +28,19 @@ const braking_start = 83.77576; // rad/s, 800 rpm
 // engine braking, < 0: a fixed shape over the first 8 samples, then 0 at 800 rpm to -1 at peak power,
 // -1 to the redline, -1.63 more by max_speed
 pub fn zeroThrottle(engine: Engine, spin: f32) f32 {
-    const clamped_spin = std.math.clamp(spin, 0, engine.max_speed);
+    const clamped_spin = std.math.clamp(spin, 0, engine.maximum_speed);
     const position = std.math.clamp(clamped_spin / engine.step, 0, @as(f32, @floatFromInt(engine.torque.len - 1)));
     if (position < 8) {
         const sample_index: usize = @intFromFloat(position);
         const fraction = position - @floor(position);
         return ((low_shape[sample_index + 1] - low_shape[sample_index]) * fraction + low_shape[sample_index]) * engine.braking_low * engine.braking;
     }
-    const shape: f32 = if (clamped_spin < engine.max_power_speed and clamped_spin < engine.redline)
-        -(clamped_spin - braking_start) / (engine.max_power_speed - braking_start)
+    const shape: f32 = if (clamped_spin < engine.maximum_power_speed and clamped_spin < engine.redline)
+        -(clamped_spin - braking_start) / (engine.maximum_power_speed - braking_start)
     else if (clamped_spin < engine.redline)
         -1
-    else if (engine.redline < engine.max_speed)
-        (clamped_spin - engine.redline) / (engine.max_speed - engine.redline) * -1.63 - 1
+    else if (engine.redline < engine.maximum_speed)
+        (clamped_spin - engine.redline) / (engine.maximum_speed - engine.redline) * -1.63 - 1
     else
         -2.63;
     return shape * engine.braking;
@@ -66,8 +66,8 @@ pub fn brake(mass: f32, radius: f32, pressure: f32, spin: f32) f32 {
 
 pub const Diff = struct {
     ratio: f32, // shaft/wheel
-    accel_lock: f32, // N m of locking torque at full_lock_torque of drive
-    decel_lock: f32, // N m at zero or negative drive
+    acceleration_lock: f32, // N m of locking torque at full_lock_torque of drive
+    deceleration_lock: f32, // N m at zero or negative drive
     full_lock_torque: f32, // N m of drive
     full_lock_slip: f32, // rad/s of spin difference for the full locking torque
 };
@@ -76,7 +76,7 @@ pub const Diff = struct {
 pub fn lsd(diff: Diff, drive: f32, spin_diff: f32) f32 {
     const low = @min(0, diff.full_lock_torque);
     const high = @max(0, diff.full_lock_torque);
-    const lock_share = if (drive <= low) diff.decel_lock else if (drive < high) (drive - low) / (high - low) * (diff.accel_lock - diff.decel_lock) + diff.decel_lock else diff.accel_lock;
+    const lock_share = if (drive <= low) diff.deceleration_lock else if (drive < high) (drive - low) / (high - low) * (diff.acceleration_lock - diff.deceleration_lock) + diff.deceleration_lock else diff.acceleration_lock;
     return std.math.clamp(spin_diff / @abs(diff.full_lock_slip), -1, 1) * lock_share;
 }
 
@@ -95,7 +95,7 @@ pub const Drive = struct {
     engine_inertia: f32,
 };
 
-pub const Result = struct { spin_acc: [4]f32, engine_acc: f32 };
+pub const Result = struct { spin_acceleration: [4]f32, engine_acceleration: f32 };
 
 // wheels 0, 1 driven through diff, 2, 3 free; torque: brake and tyre torque on each wheel
 pub fn twoWheel(diff: Diff, line: Line, drive: Drive, torque: [4]f32, spin: [4]f32, inertia: [4]f32) Result {
@@ -109,8 +109,8 @@ pub fn twoWheel(diff: Diff, line: Line, drive: Drive, torque: [4]f32, spin: [4]f
     const acc_first = (torques[0] * inertia[1] * 4 + (torques[0] * drive_inertia - torques[1] * drive_inertia)) / determinant;
     const acc_second = (torques[1] * inertia[0] * 4 + (torques[1] * drive_inertia - torques[0] * drive_inertia)) / determinant;
     return .{
-        .spin_acc = .{ acc_first, acc_second, torque[2] / inertia[2], torque[3] / inertia[3] },
-        .engine_acc = if (drive.locked) (acc_first + acc_second) * final_ratio * 0.5 * drive.ratio else (drive.engine - drive.clutch) / drive.engine_inertia,
+        .spin_acceleration = .{ acc_first, acc_second, torque[2] / inertia[2], torque[3] / inertia[3] },
+        .engine_acceleration = if (drive.locked) (acc_first + acc_second) * final_ratio * 0.5 * drive.ratio else (drive.engine - drive.clutch) / drive.engine_inertia,
     };
 }
 
@@ -139,8 +139,8 @@ pub fn allWheel(front: Diff, rear: Diff, centre: Diff, final_drive: f32, line: L
     };
     solve4(&matrix, &torques);
     return .{
-        .spin_acc = torques,
-        .engine_acc = if (drive.locked) ((torques[2] + torques[3]) * rear_ratio * 0.5 + (torques[0] + torques[1]) * front_ratio * 0.5) * 0.5 * drive.ratio else (drive.engine - drive.clutch) / drive.engine_inertia,
+        .spin_acceleration = torques,
+        .engine_acceleration = if (drive.locked) ((torques[2] + torques[3]) * rear_ratio * 0.5 + (torques[0] + torques[1]) * front_ratio * 0.5) * 0.5 * drive.ratio else (drive.engine - drive.clutch) / drive.engine_inertia,
     };
 }
 

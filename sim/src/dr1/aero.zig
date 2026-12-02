@@ -56,7 +56,7 @@ pub fn airDensity(altitude: f32, sea_level_raw: u64) f32 {
 // 0xf53490
 pub fn update(aero: Aero, body: *body_model.RigidBody) void {
     const density = airDensity(aero.altitude, aero.sea_level_raw);
-    const velocity: V4 = body.vel;
+    const velocity: V4 = body.velocity;
     const side_row: V4 = body.rows[0];
     const up_row: V4 = body.rows[1];
     const forward_row: V4 = body.rows[2];

@@ -114,7 +114,7 @@ gear_downshift_skid@33 rear_rebound_cutoff@30 rear_rebound_zone_division@31
 """
 
 # the loader's default for a field the file's version does not have (0 if not listed)
-CTF_DEFAULTS = dict(abs_strength=1, air_density_multiple=1, ambient_temperature=25, auto_clutch_gear_delay=-1,
+CTF_DEFAULTS = dict(anti_lock_strength=1, air_density_multiple=1, ambient_temperature=25, auto_clutch_gear_delay=-1,
                     boost_duration=6, boost_multiplier=2, bumpy_amplification=1, camber_back_grip=1, camber_front_grip=1,
                     cs_history_time=0.3, cs_tighest_corner_radius=60, da_drift_angle=0.25, da_enable_speed=4,
                     da_full_speed=8, gear_all_downshift_multiple=0.75, grip_weight_1=0.7, grip_weight_2=0.2,
@@ -543,21 +543,21 @@ def car(install, name, abs_assist, simple):
         lo, hi = extents[corner]
         wheels.append(dict(
             rest_position=positions[i], spring_axis=axes[i], radius=c[axle + "_radius"],
-            inertia=c["wheel_inertia_" + axle], min_height=c["min_wheel_height_" + axle],
-            max_height=raise_to if raise_to > top else top, bump_stop_height=c["max_wheel_height_" + axle],
+            inertia=c["wheel_inertia_" + axle], minimum_height=c["min_wheel_height_" + axle],
+            maximum_height=raise_to if raise_to > top else top, bump_stop_height=c["max_wheel_height_" + axle],
             spring={"linear": dict(rate=c["suspension_strength_" + axle], preload=pre[i])},
             slow_bump=c["damping_" + axle], fast_bump=c[axle + "_fast_bump"], slow_rebound=c[axle + "_slow_rebound"],
             fast_rebound=c[axle + "_fast_rebound"], bump_zone=c[axle + "_damper_zone_division"],
             rebound_zone=c[axle + "_rebound_zone_division"], anti_roll=c["anti_roll_" + axle],
             tyre_spring=k, tyre_damping=damping, tyre_depth=c[axle + "_peak_tyre_depth"],
-            tan_peak_slip=tanf(peak_slip(c, axle)), peak_slip_ratio=tanf(c[axle + "_peak_slp_ratio"]),
+            tangent_peak_slip=tanf(peak_slip(c, axle)), peak_slip_ratio=tanf(c[axle + "_peak_slp_ratio"]),
             grip=c["grip_" + axle],
             tyre={"circle": dict(rolling=c[axle + "_rolling_resistance"],
                                  camber=c["camber_%s_%s" % ("back" if i < 2 else "front", "left" if side > 0 else "right")],
                                  camber_grip=c["camber_%s_grip" % ("back" if i < 2 else "front")])},
             visual_camber=dict(angle=c[axle + "_visual_camber"],
                                gain=[c[axle + "_visual_stch_cam"], c[axle + "_visual_sqsh_cam"]], rim=[lo, hi]),
-            max_brake_torque=brakes[axle], handbrake=i < 2, drive_proportion=split[0] if i < 2 else split[1]))
+            maximum_brake_torque=brakes[axle], handbrake=i < 2, drive_proportion=split[0] if i < 2 else split[1]))
     step, power = c["power"]
     peak_torque = max((div(p, mul(f(i), step)) for i, p in enumerate(power) if i > 0), default=f(0))
     gears = [c["gear_%s" % n] for n in ("1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th")]
@@ -572,22 +572,22 @@ def car(install, name, abs_assist, simple):
         "hull": hull(nd2, [f(0), shift[1], shift[2]]),
         "wheels": wheels,
         "drag": [c["air_resistance_x"], c["air_resistance_y"], c["air_resistance_z"]],
-        "aero": {"point": dict(downforce=c["downforce_central"], pressure_point=c["downforce_pressure_point"],
+        "aerodynamics": {"point": dict(downforce=c["downforce_central"], pressure_point=c["downforce_pressure_point"],
                                pressure_point_air=[c["downforce_pressure_point_in_air"],
                                                    f(c["downforce_pressure_point_in_air_upwards"] - 10)])},
-        "engine": dict(inertia=c["engine_inertia"], idle=c["idle_rate"], rev_limit=c["rev_limit"],
+        "engine": dict(inertia=c["engine_inertia"], idle=c["idle_rate"], revolution_limit=c["rev_limit"],
                        curve={"power": dict(step=step, table=power,
                                             divisor=add(f(1), mul(div(life, life), mul(f(c["engine_life_power_percent"]), f(0.01)))),
                                             friction=mul(c["engine_friction"], f(3000)))}),
         "gearbox": dict(ratios=ratios, top_gear=top_gear, clutch_torque=mul(c["clutch_max_torque"], peak_torque),
                         shift_delay=c["auto_clutch_gear_delay"]),
-        "diffs": {"rate": dict(**{a: dict(no_effect=c[a + "_diff_no_effect_rate"], full_effect=c[a + "_diff_full_effect_rate"],
-                                          max_torque=c[a + "_diff_max_torque"]) for a in ("rear", "front", "centre")},
+        "differentials": {"rate": dict(**{a: dict(no_effect=c[a + "_diff_no_effect_rate"], full_effect=c[a + "_diff_full_effect_rate"],
+                                          maximum_torque=c[a + "_diff_max_torque"]) for a in ("rear", "front", "centre")},
                                off_throttle=c["diff_off_throttle_multiplier"])},
         "clutch_order": [2, 3, 0, 1],  # 0x7ea700: four-wheel drive lists the fronts first
         "handbrake_strength": c["handbrake_strength_multiple"],
         "handbrake_grip_loss": c["handbrake_grip_loss"],
-        "abs_slip": abs_slip(abs_assist),
+        "anti_lock_slip": abs_slip(abs_assist),
         "bumps": dict(surface_factor=c["bumpy_surface_factor"], amplification=c["bumpy_amplification"]),
         "rebound_relief": c["edamp_g_sensor"],
         "tyre_grip_by_load": [c["grip_weight_1"], c["grip_weight_2"], c["grip_weight_3"]],

@@ -11,10 +11,10 @@ fn splat(value: f64) D3 {
     return @splat(value);
 }
 
-pub const Closest = struct { a: V3, b: V3, distance: f32 }; // a in the first set's hull, b in the second's
+pub const Closest = struct { first: V3, second: V3, distance: f32 }; // a in the first set's hull, b in the second's
 
-const Vertex = struct { w: D3, a: D3, b: D3 }; // w = a - b, a point of the Minkowski difference
-const Simplex = struct { v: [4]Vertex = undefined, len: usize = 0 };
+const Vertex = struct { difference: D3, first: D3, second: D3 }; // w = a - b, a point of the Minkowski difference
+const Simplex = struct { vertices: [4]Vertex = undefined, count: usize = 0 };
 const Nearest = struct { point: D3, weights: [4]f64, keep: Simplex };
 
 const max_iterations = 32;
@@ -22,34 +22,34 @@ const max_iterations = 32;
 // GJK: the closest points of the convex hulls of two point sets; distance 0 when they overlap
 pub fn closest(set_a: []const V3, set_b: []const V3) Closest {
     var simplex: Simplex = .{};
-    simplex.v[0] = support(set_a, set_b, @floatCast(set_b[0] - set_a[0]));
-    simplex.len = 1;
+    simplex.vertices[0] = support(set_a, set_b, @floatCast(set_b[0] - set_a[0]));
+    simplex.count = 1;
     var near = nearest(simplex);
     for (0..max_iterations) |_| {
         const direction = near.point;
         const closest_squared = dot(direction, direction);
-        if (closest_squared < 1e-12 or near.keep.len == 4) break; // the origin inside a tetrahedron: overlap
+        if (closest_squared < 1e-12 or near.keep.count == 4) break; // the origin inside a tetrahedron: overlap
         const support_point = support(set_a, set_b, -direction);
-        if (closest_squared - dot(direction, support_point.w) <= 1e-6 * closest_squared or known(near.keep, support_point.w)) break;
+        if (closest_squared - dot(direction, support_point.difference) <= 1e-6 * closest_squared or known(near.keep, support_point.difference)) break;
         simplex = near.keep;
-        simplex.v[simplex.len] = support_point;
-        simplex.len += 1;
+        simplex.vertices[simplex.count] = support_point;
+        simplex.count += 1;
         near = nearest(simplex);
     }
     var first_point = splat(0);
     var second_point = splat(0);
-    for (near.keep.v[0..near.keep.len], near.weights[0..near.keep.len]) |vertex, weight| {
-        first_point += vertex.a * splat(weight);
-        second_point += vertex.b * splat(weight);
+    for (near.keep.vertices[0..near.keep.count], near.weights[0..near.keep.count]) |vertex, weight| {
+        first_point += vertex.first * splat(weight);
+        second_point += vertex.second * splat(weight);
     }
-    const distance = if (near.keep.len == 4) 0 else @sqrt(dot(near.point, near.point));
-    return .{ .a = @floatCast(first_point), .b = @floatCast(second_point), .distance = @floatCast(distance) };
+    const distance = if (near.keep.count == 4) 0 else @sqrt(dot(near.point, near.point));
+    return .{ .first = @floatCast(first_point), .second = @floatCast(second_point), .distance = @floatCast(distance) };
 }
 
 fn support(set_a: []const V3, set_b: []const V3, direction: D3) Vertex {
     const first = farthest(set_a, direction);
     const second = farthest(set_b, -direction);
-    return .{ .w = first - second, .a = first, .b = second };
+    return .{ .difference = first - second, .first = first, .second = second };
 }
 
 fn farthest(set: []const V3, direction: D3) D3 {
@@ -62,22 +62,22 @@ fn farthest(set: []const V3, direction: D3) D3 {
 }
 
 fn known(simplex: Simplex, point: D3) bool {
-    for (simplex.v[0..simplex.len]) |vertex| if (@reduce(.And, vertex.w == point)) return true;
+    for (simplex.vertices[0..simplex.count]) |vertex| if (@reduce(.And, vertex.difference == point)) return true;
     return false;
 }
 
 // the point of the simplex nearest the origin: the best sub-simplex whose affine projection lies inside it
 fn nearest(simplex: Simplex) Nearest {
     var best: ?Nearest = null;
-    for (1..@as(usize, 1) << @intCast(simplex.len)) |mask| {
+    for (1..@as(usize, 1) << @intCast(simplex.count)) |mask| {
         var subset: Simplex = .{};
-        for (simplex.v[0..simplex.len], 0..) |vertex, index| if (mask >> @intCast(index) & 1 == 1) {
-            subset.v[subset.len] = vertex;
-            subset.len += 1;
+        for (simplex.vertices[0..simplex.count], 0..) |vertex, index| if (mask >> @intCast(index) & 1 == 1) {
+            subset.vertices[subset.count] = vertex;
+            subset.count += 1;
         };
         const weights = project(subset) orelse continue;
         var point = splat(0);
-        for (subset.v[0..subset.len], weights[0..subset.len]) |vertex, weight| point += vertex.w * splat(weight);
+        for (subset.vertices[0..subset.count], weights[0..subset.count]) |vertex, weight| point += vertex.difference * splat(weight);
         if (best == null or dot(point, point) < dot(best.?.point, best.?.point))
             best = .{ .point = point, .weights = weights, .keep = subset };
     }
@@ -87,11 +87,11 @@ fn nearest(simplex: Simplex) Nearest {
 // barycentric weights of the origin's projection on the affine hull, null outside the simplex or degenerate
 fn project(simplex: Simplex) ?[4]f64 {
     var weights: [4]f64 = .{ 1, 0, 0, 0 };
-    if (simplex.len == 1) return weights;
-    const first_point = simplex.v[0].w;
+    if (simplex.count == 1) return weights;
+    const first_point = simplex.vertices[0].difference;
     var edges: [3]D3 = undefined;
-    for (edges[0 .. simplex.len - 1], simplex.v[1..simplex.len]) |*edge, vertex| edge.* = vertex.w - first_point;
-    const edge_count = simplex.len - 1;
+    for (edges[0 .. simplex.count - 1], simplex.vertices[1..simplex.count]) |*edge, vertex| edge.* = vertex.difference - first_point;
+    const edge_count = simplex.count - 1;
     var gram: [3][3]f64 = undefined;
     var right_side: [3]f64 = undefined;
     for (0..edge_count) |row_index| {
@@ -104,7 +104,7 @@ fn project(simplex: Simplex) ?[4]f64 {
         weights[row_index] = value;
         weights[0] -= value;
     }
-    for (weights[0..simplex.len]) |weight| if (weight <= 0) return null;
+    for (weights[0..simplex.count]) |weight| if (weight <= 0) return null;
     return weights;
 }
 

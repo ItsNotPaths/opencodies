@@ -13,12 +13,12 @@ const V4 = body_model.V4;
 pub const Assists = extern struct {
     brake: f32, // car+0x6dd8 m_brake
     handbrake: f32, // car+0x6670 m_controls[10] [likely]
-    abs_control: f32, // car+0x50 m_abs_control: 0 off .. 1 on
-    abs_level: [2]f32, // setup+0x634 m_abs_level_on, +0x638 _off
-    abs_strength: [2]f32, // setup+0x63c m_abs_strength_on, +0x640 _off
+    anti_lock_control: f32, // car+0x50 m_abs_control: 0 off .. 1 on
+    anti_lock_level: [2]f32, // setup+0x634 m_abs_level_on, +0x638 _off
+    anti_lock_strength: [2]f32, // setup+0x63c m_abs_strength_on, +0x640 _off
 
     fn blend(assists: Assists, on_off: [2]f32) f32 {
-        return (on_off[0] - on_off[1]) * assists.abs_control + on_off[1];
+        return (on_off[0] - on_off[1]) * assists.anti_lock_control + on_off[1];
     }
 };
 
@@ -36,7 +36,7 @@ pub fn updateAbs(abs: *Abs, assists: Assists, rotating_forwards: bool, speed_pro
     if (assists.handbrake > 0 and handbrake_wheel) return;
     const over = if (speed_proportional) forward_force > abs_cap else over: {
         const excess = if (tyre.has_record) tyre.peakSlipRatio(load_multiple) - 1 else -0.9;
-        break :over tyre.slip.ratio > assists.blend(assists.abs_level) * excess + 1;
+        break :over tyre.slip.ratio > assists.blend(assists.anti_lock_level) * excess + 1;
     };
     if (!over) return;
     abs.active = true;
@@ -45,15 +45,15 @@ pub fn updateAbs(abs: *Abs, assists: Assists, rotating_forwards: bool, speed_pro
 
 // SurfaceSimulation (W+0x3b4 current): how a loose surface takes the tyre
 pub const Surface = extern struct {
-    coeff_high: f32, // drag coefficient past the peak slip ratio
-    coeff_mid: f32,
-    coeff_low: f32, // braking past the peak
-    coeff_long: f32,
-    max_depth: f32, // m the tyre sinks
-    max_force_per_normal: f32,
+    coefficient_high: f32, // drag coefficient past the peak slip ratio
+    coefficient_mid: f32,
+    coefficient_low: f32, // braking past the peak
+    coefficient_longitudinal: f32,
+    maximum_depth: f32, // m the tyre sinks
+    maximum_force_per_normal: f32,
     resists_torque_factor: f32,
     density: f32,
-    depth_vs_weight: f32,
+    depth_by_weight: f32,
     velocity_limit: f32,
     tyre_code: u32,
 };
@@ -74,14 +74,14 @@ pub const SurfaceForce = extern struct { forward: f32 = 0, side: f32 = 0 };
 pub fn gravel(simulation: Surface, sinking: Sinking, tyre: Tyre, ground_impulse: f32) SurfaceForce {
     const forward_speed = math.maxss(simulation.velocity_limit, sinking.forward_velocity);
     const radius = sinking.radius;
-    const depth: f32 = if (sinking.on_ground) simulation.max_depth else 0;
+    const depth: f32 = if (sinking.on_ground) simulation.maximum_depth else 0;
     const height = radius - depth;
     const chord = @sqrt(radius * radius - height * height); // half chord at the surface
     const segment = radius * (math.asin(chord / radius) * radius) - chord * height;
     const coeff = coefficient(simulation, tyre);
     const side = @abs(sinking.side_velocity) * (simulation.density * 0.5 * sinking.side_velocity) * coeff * segment;
-    const forward = simulation.coeff_long * (0.5 * simulation.density * forward_speed * @abs(forward_speed)) * (depth * sinking.width);
-    const limit = ground_impulse * simulation.max_force_per_normal;
+    const forward = simulation.coefficient_longitudinal * (0.5 * simulation.density * forward_speed * @abs(forward_speed)) * (depth * sinking.width);
+    const limit = ground_impulse * simulation.maximum_force_per_normal;
     return .{ .forward = clampTo(forward, limit), .side = clampTo(side, limit) };
 }
 
@@ -91,13 +91,13 @@ fn coefficient(simulation: Surface, tyre: Tyre) f32 {
     const peak: f32 = if (tyre.has_record) (longitudinal.peak_x4 - longitudinal.peak_x1) + longitudinal.peak_x1 else 0.1;
     var slip = tyre.slip.ratio;
     if (slip > 1) {
-        if (!tyre.has_record) return (simulation.coeff_high - simulation.coeff_mid) * 1 + simulation.coeff_mid;
+        if (!tyre.has_record) return (simulation.coefficient_high - simulation.coefficient_mid) * 1 + simulation.coefficient_mid;
         slip = 1;
     } else {
         slip = if (slip > -1) slip else -1;
-        if (!(slip > 0)) return (simulation.coeff_low - simulation.coeff_mid) * unit((slip + peak) / (peak - 1)) + simulation.coeff_mid;
+        if (!(slip > 0)) return (simulation.coefficient_low - simulation.coefficient_mid) * unit((slip + peak) / (peak - 1)) + simulation.coefficient_mid;
     }
-    return (simulation.coeff_high - simulation.coeff_mid) * unit((slip - peak) / (1 - peak)) + simulation.coeff_mid;
+    return (simulation.coefficient_high - simulation.coefficient_mid) * unit((slip - peak) / (1 - peak)) + simulation.coefficient_mid;
 }
 
 fn unit(value: f32) f32 {
@@ -110,8 +110,8 @@ fn clampTo(value: f32, limit: f32) f32 {
 
 // SuspensionSystemWheelData (T+0x10 + 0x1c0 i): the fields the tyre impulses read and write
 pub const WheelData = extern struct {
-    pos: [4]f32, // +0x0 m_wheelWorldPos: the hub
-    rest_pos: [4]f32, // +0x10 m_wheelWorldRestPos
+    position: [4]f32, // +0x0 m_wheelWorldPos: the hub
+    rest_position: [4]f32, // +0x10 m_wheelWorldRestPos
     spring_axis_world: [4]f32, // +0x20
     ground_normal: [4]f32, // +0x30 m_surfaceNormalCapped
     spring_axis: [4]f32, // +0x40 body frame
@@ -130,7 +130,7 @@ pub const WheelData = extern struct {
     base_tyre_damping: f32, // +0x88
     tyre_spring: f32, // +0x8c activeTyreSpringConstant
     tyre_damping: f32, // +0x90 activeTyreSpringDamping
-    max_depth: f32, // +0x94 activeMaximumDepth: deepest the tyre may sink
+    active_maximum_depth: f32, // +0x94 activeMaximumDepth: deepest the tyre may sink
     in_air_factor: f32, // +0x9c m_wheelInAirFactor: 0 on the ground .. 1 in the air
     force_response: [12]f32, // +0xd0: axis, side, forward speed change at wheels 0..3 per unit axis impulse here
     side_response: [12]f32, // +0x100 sideForceResponse: the same per unit side impulse
@@ -148,14 +148,14 @@ pub const WheelData = extern struct {
     side_axis: [4]f32, // +0xb0 m_wheelWorldSideAxis
     forward_axis: [4]f32, // +0xc0 m_wheelWorldForwardAxis
     on_ground: bool, // +0xa0
-    tan_peak_slip: f32, // +0x17c
+    tangent_peak_slip: f32, // +0x17c
     peak_slip_ratio: f32, // +0x180
     side_velocity: f32, // +0x184
     forward_velocity: f32, // +0x188
-    abs: Abs, // +0x190
-    atc_activated: bool, // +0x192 m_atcActivatedThisUpdate
-    atc_active: bool, // +0x193 m_atcCurrentlyActive
-    esp_active: bool, // +0x194 m_espCurrentlyActive
+    anti_lock: Abs, // +0x190
+    traction_control_activated: bool, // +0x192 m_atcActivatedThisUpdate
+    traction_control_active: bool, // +0x193 m_atcCurrentlyActive
+    stability_control_active: bool, // +0x194 m_espCurrentlyActive
     rotation_rate: f32, // +0x198 m_rotationRate
     force_request: [2]f32, // +0x19c m_forceRequestedFactorX, Z: summed request x dt
     height_before_noise: f32, // +0x54: heightIfOnGround without the bumps, clamped to the travel
@@ -185,8 +185,8 @@ pub const Wheel = extern struct {
     direction: [2]f32, // +0x20 m_directionZ, m_directionX: the wheel's heading in the body
     height_velocity: f32, // +0x4c
     peak_height_velocity: f32, // +0x50
-    min_height: f32, // +0x94
-    max_height: f32, // +0x98
+    minimum_height: f32, // +0x94
+    maximum_height: f32, // +0x98
     bump_stop_height: f32, // +0x9c
     spring_top_height: f32, // +0xa4
     slow_bump: f32, // +0xa8 N s/m
@@ -197,10 +197,10 @@ pub const Wheel = extern struct {
     rebound_zone: f32, // +0xc0
     anti_roll: f32, // +0xc4 m_antirollStrength
     inertia: f32, // +0x16c
-    max_brake_torque: f32, // +0x178
+    maximum_brake_torque: f32, // +0x178
     drive_proportion: f32, // +0x17c m_driveProportion
     applied_brake_torque: f32, // +0x3ac
-    esp_brake_torque: f32, // +0x3b0 m_appliedBrakeTorqueESP
+    stability_control_brake_torque: f32, // +0x3b0 m_appliedBrakeTorqueESP
     grip_coefficient: f32, // +0x164 m_gripCoEfficient
     has_material: bool, // +0x100 m_contactMaterial not null
     metal: bool, // its tag is MET*
@@ -212,7 +212,7 @@ pub const Wheel = extern struct {
     patch_offset_clamp_rate: [2]f32, // +0x78
     height: f32, // +0x80
     display_height_offset: f32, // +0x90
-    grip_for_ai: [2]f32, // +0xc8 longitudinal, lateral
+    grip_for_computer_driver: [2]f32, // +0xc8 longitudinal, lateral
     contact: bool, // +0xf0 m_contactSurface not null
     ground_effect: f32, // contact surface +0x34
     surface_normal: [4]f32, // +0x130
@@ -235,8 +235,8 @@ pub const Wheel = extern struct {
     contacted: [3]u16, // +0x108 m_contactMaterialArray: beside the wheel, under it, the other side
     contacted_count: u32, // +0x120
     outermost_contacted: u32, // +0x124: 2 left, 0 right
-    max_radius: f32, // +0x14c m_maxRadius
-    critical_cos: f32, // +0x154 m_criticalCosAlfa: past it the tyre's side touches
+    maximum_radius: f32, // +0x14c m_maxRadius
+    critical_cosine: f32, // +0x154 m_criticalCosAlfa: past it the tyre's side touches
     radius_modifier: f32, // +0x1b8
     patch_point: [4]f32, // +0x60 m_patchPoint: where the low-speed carcass holds the ground, world
     temperature: [3]f32, // +0x198 tread: inner, middle, outer (by the camber side)
@@ -257,7 +257,7 @@ pub const Wheel = extern struct {
     smoothed_amount: f32, // +0xe4 m_smoothedSkidding
     visual_skid: f32, // +0xe8
     rotation_angle: [3]f32, // +0x180 now, +0x184 interpolated, +0x188 previous
-    cos_up: f32, // +0x18c m_cosAngleSurfaceNormalAtWheelAndCarUp
+    cosine_up: f32, // +0x18c m_cosAngleSurfaceNormalAtWheelAndCarUp
     damper_bump_multiple: f32, // +0xb8 m_edamperBumpMultiple
 };
 
@@ -273,19 +273,19 @@ pub const Car = extern struct {
 
 // SuspensionSystem fields
 pub const System = extern struct {
-    ai_com_offset: f32, // T+0x0
+    computer_driver_centre_of_mass_offset: f32, // T+0x0
     wheel_count: u32, // T+0x720 m_numberOfWheels
     ground_velocity_table: [4][4]f32, // T+0x7d0: ground axis speed change at wheel j per unit impulse at wheel i
-    abs_timer: f32, // T+0x810 m_timeToNextAbsUpdate
-    abs_period: f32, // T+0x814
-    min_speed_for_normal_model: f32, // T+0x834: below it the low-speed tyre model
+    anti_lock_timer: f32, // T+0x810 m_timeToNextAbsUpdate
+    anti_lock_period: f32, // T+0x814
+    minimum_speed_for_normal_model: f32, // T+0x834: below it the low-speed tyre model
     braking_torque: [4]f32, // T+0x820 m_appliedBrakingTorque
     external_acceleration: [4]f32, // T+0x7a0
     external_angular_acceleration: [4]f32, // T+0x7b0
     car_acceleration: [4]f32, // T+0x7c0: external acceleration along each spring axis
     expectation_valid: bool, // T+0x710 m_expectation_is_valid: last frame left an expected end frame
     gear_ratio: f32, // T+0x818
-    atc_filter: f32, // T+0x81c: traction control's engine torque scale, 1 off
+    traction_control_filter: f32, // T+0x81c: traction control's engine torque scale, 1 off
     throttle_filter: f32, // T+0x84c m_stabilityThrottleFilter
     brake_filter: f32, // T+0x850 m_stabilityBrakeFilter
     engine_torque: f32, // T+0x854
@@ -297,8 +297,8 @@ pub const System = extern struct {
 // CarBodyState: the body at the frame start (car+0xe80) and as expected at its end (car+0xf60)
 pub const Frame = extern struct {
     rows: [4][4]f32,
-    vel: [4]f32, // +0xc0
-    angvel: [4]f32, // +0xd0
+    velocity: [4]f32, // +0xc0
+    angular_velocity: [4]f32, // +0xd0
 };
 
 pub const Impulses = extern struct {
@@ -311,12 +311,12 @@ pub const Impulses = extern struct {
 // impulse this substep, in and out (the loose-surface lift is added)
 pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]Wheel, dt: f32, ground_impulse: *[4]f32, grip: [4]f32) Impulses {
     const quarter = 9.81 * car.mass * 0.5 * 0.5; // carHalfWeight, a quarter of the weight
-    const timer = system.abs_timer;
-    system.abs_timer = if (0 >= timer) system.abs_period else timer - dt;
+    const timer = system.anti_lock_timer;
+    system.anti_lock_timer = if (0 >= timer) system.anti_lock_period else timer - dt;
     const update_abs = 0 >= timer;
-    const low_speed = system.min_speed_for_normal_model > car.speed;
+    const low_speed = system.minimum_speed_for_normal_model > car.speed;
     const crawling = 1 > car.speed;
-    for (data) |*wheel_data| wheel_data.esp_active = false;
+    for (data) |*wheel_data| wheel_data.stability_control_active = false;
     const expected = quarter * dt;
     var result: Impulses = undefined;
 
@@ -325,7 +325,7 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
         const rotation_rate = if (!(@abs(wheel_data.rotation_rate) < 1e-6)) wheel_data.rotation_rate else 0;
         const roll = rotation_rate * wheel.radius;
         const abs_roll = @abs(roll);
-        const forward = body_model.dot4(body_model.pointVelocity(car.body, wheel_data.pos), wheel_data.forward_axis);
+        const forward = body_model.dot4(body_model.pointVelocity(car.body, wheel_data.position), wheel_data.forward_axis);
         const upright = !(car.up[1] < 0.7);
 
         var request_lateral: f32 = 0; // lateral and longitudinal force request
@@ -339,7 +339,7 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
             tyre.wheel_forward = forward;
             tyre.patch_side = wheel_data.side_velocity;
             if (upright) {
-                request_lateral = wheel_data.side_velocity / (roll_floor * wheel_data.tan_peak_slip);
+                request_lateral = wheel_data.side_velocity / (roll_floor * wheel_data.tangent_peak_slip);
                 request_longitudinal = wheel_data.forward_velocity / peak_scale;
             }
             wheel.peak_load_multiple = if (1 < wheel.peak_load_multiple) wheel.peak_load_multiple else 1;
@@ -378,17 +378,17 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
 
         const lateral_squared = request_lateral * request_lateral;
         const across = @sqrt(nonNegative(1 - lateral_squared));
-        const strength = car.assists.blend(car.assists.abs_strength);
+        const strength = car.assists.blend(car.assists.anti_lock_strength);
         const atc_cap = math.maxss(strength, across);
         const abs_cap = math.maxss(across, strength);
         const rotating_forwards = !(rotation_rate < 0);
         var abs_held = false;
         if (update_abs) {
-            updateAbs(&wheel_data.abs, car.assists, rotating_forwards, low_speed, request_longitudinal, abs_cap, tyre.*, wheel.load_multiple, wheel.handbrake, system.braking_torque[wheel_index]);
-            abs_held = wheel_data.abs.active;
+            updateAbs(&wheel_data.anti_lock, car.assists, rotating_forwards, low_speed, request_longitudinal, abs_cap, tyre.*, wheel.load_multiple, wheel.handbrake, system.braking_torque[wheel_index]);
+            abs_held = wheel_data.anti_lock.active;
         }
-        wheel_data.atc_active = (abs_held or rotating_forwards) and -atc_cap > request_longitudinal;
-        if (wheel_data.atc_active) wheel_data.atc_activated = true;
+        wheel_data.traction_control_active = (abs_held or rotating_forwards) and -atc_cap > request_longitudinal;
+        if (wheel_data.traction_control_active) wheel_data.traction_control_activated = true;
         wheel_data.force_request[0] = dt * request_lateral + wheel_data.force_request[0];
         wheel_data.force_request[1] = dt * request_longitudinal + wheel_data.force_request[1];
         if (low_speed) {
@@ -413,8 +413,8 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
             ground_impulse[wheel_index] = vertical / quarter + ground_impulse[wheel_index];
         }
         const grip_impulse = expected * grip[wheel_index];
-        result.lateral[wheel_index] = -request_lateral * (wheel.grip_for_ai[1] * grip_impulse) - lateral;
-        result.longitudinal[wheel_index] = wheel.grip_for_ai[0] * grip_impulse * -request_longitudinal - longitudinal;
+        result.lateral[wheel_index] = -request_lateral * (wheel.grip_for_computer_driver[1] * grip_impulse) - lateral;
+        result.longitudinal[wheel_index] = wheel.grip_for_computer_driver[0] * grip_impulse * -request_longitudinal - longitudinal;
         const ground_factor: f32 = if (!wheel.contact or 0 > wheel.ground_effect) -0.0 else -wheel.ground_effect;
         result.ground_effect[wheel_index] = ground_factor * longitudinal;
     }
@@ -492,7 +492,7 @@ pub fn groundImpulses(system: System, mass: f32, data: *[4]WheelData, wheels: [4
         const start = wheel_data.height;
         const ground = wheel_data.height_if_on_ground - wheel_data.car_velocity * dt + wheel_data.ground_velocity * dt;
         wheel_data.height_if_on_ground = ground;
-        wheel_data.height = if (start > wheel.bump_stop_height) wheel.bump_stop_height else math.maxss(start, wheel.min_height);
+        wheel_data.height = if (start > wheel.bump_stop_height) wheel.bump_stop_height else math.maxss(start, wheel.minimum_height);
         if (0 > (wheel_data.height - start) * wheel_data.wheel_velocity) stopWheel(system, data, wheel, wheel_index);
         const depth = ground - wheel_data.height;
         if (depth < 0 or std.math.isNan(depth)) continue;
@@ -503,8 +503,8 @@ pub fn groundImpulses(system: System, mass: f32, data: *[4]WheelData, wheels: [4
         result[wheel_index] = spring + result[wheel_index];
         const per_impulse = hubResponse(wheel);
         wheel_data.wheel_velocity = spring * per_impulse + wheel_data.wheel_velocity;
-        if (depth > wheel_data.max_depth) {
-            wheel_data.height = wheel_data.height_if_on_ground - wheel_data.max_depth;
+        if (depth > wheel_data.active_maximum_depth) {
+            wheel_data.height = wheel_data.height_if_on_ground - wheel_data.active_maximum_depth;
             if (closing > 0) {
                 const so_far = result[wheel_index];
                 var need = closing / (system.ground_velocity_table[wheel_index][wheel_index] + per_impulse);
@@ -542,13 +542,13 @@ fn stopWheel(system: System, data: *[4]WheelData, wheel: Wheel, wheel_index: usi
 
 // the spring and bump stop setup of one axle (setup+0x2f0.., front first in Springs.axles)
 pub const Axle = extern struct {
-    max_spring_length: f32,
-    max_spring_load: f32,
+    maximum_spring_length: f32,
+    maximum_spring_load: f32,
     mid_spring_length: f32, // the spring is two straight lines, through the mid and the max point
     mid_spring_load: f32,
     damper_length: f32,
-    bump_stop_max_compression: f32,
-    bump_stop_max_rate: f32,
+    bump_stop_maximum_compression: f32,
+    bump_stop_maximum_rate: f32,
     bump_stop_mid_compression: f32,
     bump_stop_mid_rate: f32,
 };
@@ -571,13 +571,13 @@ pub fn loadImpulses(system: System, springs: Springs, data: [4]WheelData, wheels
         const wheel = wheels[wheel_index];
         const damage = springs.damage[wheel_index];
         const axle = if (wheel_index <= 1) springs.axles[1] else springs.axles[0];
-        const power = math.log(axle.bump_stop_max_rate / axle.bump_stop_mid_rate) / math.log(axle.bump_stop_max_compression / axle.bump_stop_mid_compression);
-        const scale = axle.bump_stop_max_rate / math.pow(axle.bump_stop_max_compression, power);
+        const power = math.log(axle.bump_stop_maximum_rate / axle.bump_stop_mid_rate) / math.log(axle.bump_stop_maximum_compression / axle.bump_stop_mid_compression);
+        const scale = axle.bump_stop_maximum_rate / math.pow(axle.bump_stop_maximum_compression, power);
         const from_top = math.maxss(0, wheel.spring_top_height - wheel_data.height);
         const to_bump_stop = math.minss(wheel.bump_stop_height - wheel_data.height, from_top);
-        const compressed = math.minss(axle.max_spring_length, axle.damper_length) - from_top;
+        const compressed = math.minss(axle.maximum_spring_length, axle.damper_length) - from_top;
         const spring = damage.spring * springLoad(axle, springs.load_scale, compressed);
-        const stop = if (axle.bump_stop_max_compression > to_bump_stop) scale * math.pow(axle.bump_stop_max_compression - to_bump_stop, power) else 0;
+        const stop = if (axle.bump_stop_maximum_compression > to_bump_stop) scale * math.pow(axle.bump_stop_maximum_compression - to_bump_stop, power) else 0;
         const bump = if (!(wheel_data.wheel_velocity <= 0)) stop else 0;
         const anti_roll = (wheel_data.height - (if (wheel_index <= 1) rear_mean else front_mean)) * wheel.anti_roll * damage.anti_roll;
         result[wheel_index] = (((damping(wheel_data, wheel, damage.damper) + spring) + anti_roll) + bump) * dt;
@@ -587,10 +587,10 @@ pub fn loadImpulses(system: System, springs: Springs, data: [4]WheelData, wheels
 // CarType::calculate{Front,Rear}SpringLoadForCompression: bilinear through the mid and the max point
 fn springLoad(axle: Axle, load_scale: f32, compressed: f32) f32 {
     const mid = axle.mid_spring_load * load_scale;
-    const maximum = axle.max_spring_load * load_scale;
+    const maximum = axle.maximum_spring_load * load_scale;
     if (0 > compressed) return 0;
     if (axle.mid_spring_length > compressed) return compressed * mid / axle.mid_spring_length;
-    if (axle.max_spring_length > compressed) return (maximum - mid) * ((compressed - axle.mid_spring_length) / (axle.max_spring_length - axle.mid_spring_length)) + mid;
+    if (axle.maximum_spring_length > compressed) return (maximum - mid) * ((compressed - axle.mid_spring_length) / (axle.maximum_spring_length - axle.mid_spring_length)) + mid;
     return maximum;
 }
 
@@ -613,9 +613,9 @@ pub fn wheelPosition(system: System, body: body_model.RigidBody, wheel_data: *Wh
     wheel_data.spring_axis_world = axis;
     wheel_data.side_axis = body_model.transform(body.rows, .{ wheel.direction[0], 0, -wheel.direction[1], 0 });
     wheel_data.forward_axis = body_model.transform(body.rows, .{ wheel.direction[1], 0, wheel.direction[0], 0 });
-    const rest = body_model.transform(body.rows, .{ wheel.rest_position[0], (wheel.rest_position[1] - wheel.radius) - system.ai_com_offset, wheel.rest_position[2], 1 });
-    wheel_data.rest_pos = rest;
-    wheel_data.pos = rest + @as(V4, @splat(wheel_data.height)) * axis;
+    const rest = body_model.transform(body.rows, .{ wheel.rest_position[0], (wheel.rest_position[1] - wheel.radius) - system.computer_driver_centre_of_mass_offset, wheel.rest_position[2], 1 });
+    wheel_data.rest_position = rest;
+    wheel_data.position = rest + @as(V4, @splat(wheel_data.height)) * axis;
 }
 
 // 0xf4fab0 SuspensionSystem::createForceResponseTables: the speed change at every hub per unit impulse
@@ -625,7 +625,7 @@ pub fn forceResponseTables(system: *System, body: body_model.RigidBody, data: *[
     const at: V4 = body.rows[3];
     var base: [4]V4 = undefined;
     for (data[0..count], wheels[0..count], base[0..count]) |*wheel_data, wheel, *velocity| {
-        velocity.* = body_model.cross(body.angvel, @as(V4, wheel_data.pos) - at) + @as(V4, body.vel);
+        velocity.* = body_model.cross(body.angular_velocity, @as(V4, wheel_data.position) - at) + @as(V4, body.velocity);
         wheel_data.car_velocity = body_model.dot4(wheel_data.spring_axis_world, velocity.*);
         wheel_data.side_velocity = body_model.dot4(wheel_data.side_axis, velocity.*);
         wheel_data.forward_velocity = body_model.dot4(wheel_data.forward_axis, velocity.*) - wheel.radius * wheel_data.rotation_rate;
@@ -640,15 +640,15 @@ pub fn forceResponseTables(system: *System, body: body_model.RigidBody, data: *[
                 else => source.forward_axis,
             };
             const impulse = direction * @as(V4, @splat(epsilon));
-            const angular_velocity = body_model.angularChange(body, impulse, @as(V4, source.pos) - at) + @as(V4, body.angvel);
-            const velocity = @as(V4, @splat(body.inverse_mass)) * impulse + @as(V4, body.vel);
+            const angular_velocity = body_model.angularChange(body, impulse, @as(V4, source.position) - at) + @as(V4, body.angular_velocity);
+            const velocity = @as(V4, @splat(body.inverse_mass)) * impulse + @as(V4, body.velocity);
             const row = switch (axis_index) {
                 0 => &source.force_response,
                 1 => &source.side_response,
                 else => &source.forward_response,
             };
             for (data[0..count], wheels[0..count], base[0..count], 0..) |other, wheel, base_velocity, target_index| {
-                const point_velocity = body_model.cross(angular_velocity, @as(V4, other.pos) - at) + velocity;
+                const point_velocity = body_model.cross(angular_velocity, @as(V4, other.position) - at) + velocity;
                 row[target_index] = (body_model.dot4(other.spring_axis_world, point_velocity) - other.car_velocity) / epsilon;
                 row[4 + target_index] = (body_model.dot4(other.side_axis, point_velocity) - other.side_velocity) / epsilon;
                 row[8 + target_index] = ((body_model.dot4(other.forward_axis, point_velocity) - wheel.radius * other.rotation_rate) - other.forward_velocity) / epsilon;
@@ -680,7 +680,7 @@ pub fn copyStateBack(system: System, body: *body_model.RigidBody, data: *[4]Whee
         const row_right: V4 = body.rows[0];
         const row_up: V4 = body.rows[1];
         const row_forward: V4 = body.rows[2];
-        const at: V4 = wheel_data.pos;
+        const at: V4 = wheel_data.position;
         const centre_height = -(centre[2] * wheel.height + centre[1]);
         const force_forward = body_model.dot4(force, row_forward);
         const force_side = body_model.dot4(force, row_right);
@@ -697,7 +697,7 @@ pub fn copyStateBack(system: System, body: *body_model.RigidBody, data: *[4]Whee
         wheel.peak_height_velocity = wheel_data.wheel_peak_velocity;
         wheel.rotation_rate = wheel_data.rotation_rate;
         const sunk = wheel_data.height_if_on_ground - wheel_data.maximum_depth;
-        const shown = if (!(sunk > wheel_data.height)) wheel_data.height else if (sunk > wheel.max_height) wheel.max_height else math.maxss(sunk, wheel.min_height);
+        const shown = if (!(sunk > wheel_data.height)) wheel_data.height else if (sunk > wheel.maximum_height) wheel.maximum_height else math.maxss(sunk, wheel.minimum_height);
         wheel.display_height_offset = shown - wheel_data.height;
         const road = wheel_data.road_impulse_on_tyre * inverse;
         wheel.upward_force[0] = impulse * inverse + wheel.upward_force[0];
@@ -715,13 +715,13 @@ pub fn copyStateBack(system: System, body: *body_model.RigidBody, data: *[4]Whee
     }
     body_model.integrate(body, dt);
     const acceleration = @as(V4, system.external_acceleration) * @as(V4, @splat(dt));
-    body.vel = acceleration + @as(V4, body.vel);
-    body.angvel = @as(V4, system.external_angular_acceleration) * @as(V4, @splat(dt)) + @as(V4, body.angvel);
+    body.velocity = acceleration + @as(V4, body.velocity);
+    body.angular_velocity = @as(V4, system.external_angular_acceleration) * @as(V4, @splat(dt)) + @as(V4, body.angular_velocity);
     body.rows[3] = @as(V4, @splat(0.5 * dt)) * acceleration + @as(V4, body.rows[3]);
 }
 
 fn hubVelocity(body: body_model.RigidBody, at: V4) V4 {
-    return body_model.cross(body.angvel, at - @as(V4, body.rows[3])) + @as(V4, body.vel);
+    return body_model.cross(body.angular_velocity, at - @as(V4, body.rows[3])) + @as(V4, body.velocity);
 }
 
 // 0xf5a7e0 SuspensionSystem::subSetupForFrame: the external accelerations since the frame start, which the body
@@ -730,15 +730,15 @@ fn hubVelocity(body: body_model.RigidBody, at: V4) V4 {
 pub fn subSetup(system: *System, body: *body_model.RigidBody, start: Frame, data: *[4]WheelData, wheels: *[4]Wheel, dt: f32, ground: anytype) void {
     const count = @min(system.wheel_count, 4);
     for (data[0..count], wheels[0..count]) |*wheel_data, wheel| wheelPosition(system.*, body.*, wheel_data, wheel);
-    for (data[0..count]) |*wheel_data| wheel_data.car_velocity = body_model.dot4(hubVelocity(body.*, wheel_data.pos), wheel_data.spring_axis_world);
+    for (data[0..count]) |*wheel_data| wheel_data.car_velocity = body_model.dot4(hubVelocity(body.*, wheel_data.position), wheel_data.spring_axis_world);
     const inverse = 1 / dt;
-    const velocity_change = @as(V4, body.vel) - @as(V4, start.vel);
-    const angular_change = @as(V4, body.angvel) - @as(V4, start.angvel);
-    body.vel = start.vel;
-    body.angvel = start.angvel;
+    const velocity_change = @as(V4, body.velocity) - @as(V4, start.velocity);
+    const angular_change = @as(V4, body.angular_velocity) - @as(V4, start.angular_velocity);
+    body.velocity = start.velocity;
+    body.angular_velocity = start.angular_velocity;
     system.external_acceleration = velocity_change * @as(V4, @splat(inverse));
     system.external_angular_acceleration = @as(V4, @splat(inverse)) * angular_change;
-    for (data[0..count], 0..) |wheel_data, wheel_index| system.car_acceleration[wheel_index] = (wheel_data.car_velocity - body_model.dot4(hubVelocity(body.*, wheel_data.pos), wheel_data.spring_axis_world)) * inverse;
+    for (data[0..count], 0..) |wheel_data, wheel_index| system.car_acceleration[wheel_index] = (wheel_data.car_velocity - body_model.dot4(hubVelocity(body.*, wheel_data.position), wheel_data.spring_axis_world)) * inverse;
 
     const saved = body.*;
     body_model.integrate(body, dt);
@@ -765,22 +765,22 @@ pub fn setupForFrame(system: *System, body: *body_model.RigidBody, start: Frame,
     for (data[0..count], wheels[0..count], tyre_burst[0..count], system.braking_torque[0..count]) |*wheel_data, *wheel, burst, torque| {
         wheel_data.tyre_spring = wheel_data.base_tyre_spring;
         wheel_data.tyre_damping = wheel_data.base_tyre_damping;
-        wheel_data.max_depth = wheel_data.maximum_depth;
+        wheel_data.active_maximum_depth = wheel_data.maximum_depth;
         if (wheel.punctured) {
             wheel_data.tyre_spring = wheel_data.base_tyre_spring * 0.02;
             wheel_data.tyre_damping = wheel_data.base_tyre_damping * 0.1;
         }
-        if (burst) wheel_data.max_depth = 0;
+        if (burst) wheel_data.active_maximum_depth = 0;
         wheel_data.in_air_factor = unit(if (wheel.contact) wheel_data.in_air_factor - dt else (dt + dt) + wheel_data.in_air_factor);
         wheel_data.force_request = .{ 0, 0 };
-        wheel_data.atc_activated = wheel_data.atc_active;
-        wheel_data.abs.activated = torque != 0 and wheel_data.abs.active;
+        wheel_data.traction_control_activated = wheel_data.traction_control_active;
+        wheel_data.anti_lock.activated = torque != 0 and wheel_data.anti_lock.active;
         wheel_data.perceived_inertia = wheel.inertia;
         wheel.peak_load_multiple = 0;
     }
     if (system.expectation_valid) {
-        const actual = body_model.Body{ .angvel = start.angvel, .vel = start.vel, .com = body.rows[3] };
-        const expected = body_model.Body{ .angvel = end.angvel, .vel = end.vel, .com = end.rows[3] };
+        const actual = body_model.Body{ .angular_velocity = start.angular_velocity, .velocity = start.velocity, .centre_of_mass = body.rows[3] };
+        const expected = body_model.Body{ .angular_velocity = end.angular_velocity, .velocity = end.velocity, .centre_of_mass = end.rows[3] };
         for (data[0..count], wheels[0..count]) |*wheel_data, *wheel| {
             const actual_axis = body_model.transform(body.rows, wheel_data.spring_axis);
             const expected_axis = body_model.transform(end.rows, wheel_data.spring_axis);
@@ -816,7 +816,7 @@ pub fn setupForFrame(system: *System, body: *body_model.RigidBody, start: Frame,
 
 // the car fields traction control reads
 pub const Traction = extern struct {
-    auto_gearbox: bool, // car+0x70bc DriveTrain.m_autoGearboxEnabled: the standard clutch rates, else the sequential ones
+    automatic_gearbox: bool, // car+0x70bc DriveTrain.m_autoGearboxEnabled: the standard clutch rates, else the sequential ones
     upshift_cut: [2]f32, // ClutchRates.m_timeOffThrottleGearUp: setup+0x248, +0x264
     upshift_ramp: [2]f32, // m_timeOnThrottleATCTime: +0x24c, +0x268
     since_upshift: f32, // car+0x5a4 m_timeSinceLastGearUp
@@ -891,7 +891,7 @@ pub fn subUpdate(system: *System, car: Car, springs: Springs, traction: Traction
     }
     if (drivetrain.has_wobbled) {
         drivetrain.has_wobbled = false;
-        side.since_rev_cut = 0;
+        side.since_revolution_cut = 0;
     }
 
     for (0..count) |wheel_index| {
@@ -917,11 +917,11 @@ fn toSide(system: System, data: [4]WheelData, wheels: [4]Wheel, car: Car, side: 
         side.rolling_torque[wheel_index] = wheel_data.torque[1];
         side.rotation_rate[wheel_index] = wheel_data.rotation_rate;
         side.forward_velocity[wheel_index] = wheel_data.forward_velocity;
-        side.abs_active[wheel_index] = wheel_data.abs.active;
-        side.pos[wheel_index] = wheel_data.pos;
+        side.anti_lock_active[wheel_index] = wheel_data.anti_lock.active;
+        side.position[wheel_index] = wheel_data.position;
         side.forward_axis[wheel_index] = wheel_data.forward_axis;
         side.radius[wheel_index] = wheel.radius;
-        side.max_brake_torque[wheel_index] = wheel.max_brake_torque;
+        side.maximum_brake_torque[wheel_index] = wheel.maximum_brake_torque;
     }
     side.braking_torque = system.braking_torque;
     side.gear_ratio = system.gear_ratio;
@@ -949,7 +949,7 @@ fn approach(comptime count: usize, current: *[count]f32, target: *const [count]f
 // the engine torque after traction control: cut while the clutch bites after an upshift, and as the driven
 // wheels pass their peak slip
 fn tractionLimit(system: *System, car: Car, traction: Traction, wheels: [4]Wheel, dt: f32, engine_torque: f32) f32 {
-    const clutch_set: usize = if (traction.auto_gearbox) 0 else 1;
+    const clutch_set: usize = if (traction.automatic_gearbox) 0 else 1;
     const ramp = traction.upshift_ramp[clutch_set];
     const cut = traction.upshift_cut[clutch_set];
     var shift: f32 = 0;
@@ -961,7 +961,7 @@ fn tractionLimit(system: *System, car: Car, traction: Traction, wheels: [4]Wheel
     const strength = math.maxss((traction.strength[0] - traction.strength[1]) * traction.control + traction.strength[1], unit(1 - traction.manual_clutch) * shift);
     const ratio = system.gear_ratio;
     if (!(engine_torque > 0) or ratio == 0) {
-        system.atc_filter = 1;
+        system.traction_control_filter = 1;
         return engine_torque * system.throttle_filter;
     }
     const quarter = 0.25 * car.mass * 9.81;
@@ -987,10 +987,10 @@ fn tractionLimit(system: *System, car: Car, traction: Traction, wheels: [4]Wheel
     const clutch = -0.95 * traction.final_clutch + 0.95;
     const threshold = (unit(1 - clutch) - 1) * speed + 1;
     const step = dt * 50;
-    var level = unit(if (max_slip > threshold) system.atc_filter - step else step + system.atc_filter);
+    var level = unit(if (max_slip > threshold) system.traction_control_filter - step else step + system.traction_control_filter);
     const torque_ratio = (clutch * (@abs(peak_torque) - engine_torque) + engine_torque) / engine_torque;
     level = math.minss(level, torque_ratio + speed * (1 - torque_ratio));
-    system.atc_filter = level;
+    system.traction_control_filter = level;
     return math.minss(system.throttle_filter, strength * (level - 1) + 1) * engine_torque;
 }
 
@@ -1002,7 +1002,7 @@ pub const Controls = extern struct {
     clutch: f32, // car+0x667c m_controls[FINAL_CLUTCH]
     handbrake_strength: f32, // setup+0x46c m_handbrake_strength_multiple
     stability: f32, // car+0x6dc4 m_stabilityControl
-    esp_strength: [2]f32, // car+0x6d0c m_esp_strength_on, off
+    stability_control_strength: [2]f32, // car+0x6d0c m_esp_strength_on, off
     brake_scale: [4]f32, // damage, car+0x11f24 + 0x20 i
     altitude: f32, // car+0x1074, the mid frame height
     sea_level_raw: u64,
@@ -1013,7 +1013,7 @@ pub const Gearbox = extern struct {
     ratios: [11]f32, // +0x34
     previous: i32, // +0x8c
     gear: i32, // +0x90
-    auto_clutch: bool, // +0x95
+    automatic_clutch: bool, // +0x95
     seamless: bool, // +0x99 m_seamlessShift: the ratio blends between gears
     since_change: f32, // +0xa0
     shift_time: [2]f32, // +0xc4 auto gearbox, +0xc8 manual
@@ -1057,33 +1057,33 @@ pub fn update(system: *System, vehicle: Vehicle, data: *[4]WheelData, wheels: *[
     for (wheels, controls.brake_scale, &system.braking_torque) |wheel, scale, *braking| {
         var pedal = unit(controls.brake);
         if (wheel.handbrake) pedal = math.maxss(pedal, handbrake_strength * handbrake);
-        braking.* = pedal * wheel.max_brake_torque * scale;
+        braking.* = pedal * wheel.maximum_brake_torque * scale;
     }
 
     const engine = vehicle.engine;
-    const previous_rate = math.minss(engine.rate, 1.1 * engine.rev_limit);
+    const previous_rate = math.minss(engine.rate, 1.1 * engine.revolution_limit);
     const density = aero.airDensity(controls.altitude, controls.sea_level_raw);
     const torque = engine_model.update(engine, vehicle.motion, dt, if (system.gear_ratio == 0) 1 else controls.clutch, density);
     system.engine_torque = torque;
     const closed = engine_model.power(engine.*, vehicle.motion, 0, controls.clutch) / math.maxss(20, @abs(engine.rate));
-    shiftGear(system, vehicle.gearbox, vehicle.traction.auto_gearbox, dt);
+    shiftGear(system, vehicle.gearbox, vehicle.traction.automatic_gearbox, dt);
 
-    for (wheels) |*wheel| wheel.esp_brake_torque = 0;
+    for (wheels) |*wheel| wheel.stability_control_brake_torque = 0;
     system.throttle_filter = 1;
-    const esp = (controls.esp_strength[0] - controls.esp_strength[1]) * controls.stability + controls.esp_strength[1];
+    const esp = (controls.stability_control_strength[0] - controls.stability_control_strength[1]) * controls.stability + controls.stability_control_strength[1];
     if (esp > 0 and 0.01 > controls.handbrake) {
-        const torque_closed = (engine.starter.max_torque - closed) * engine.starter.weight + closed;
+        const torque_closed = (engine.starter.maximum_torque - closed) * engine.starter.weight + closed;
         stabilityAssist(system, vehicle, data.*, wheels, torque, torque_closed, substep, esp);
     }
 
     vehicle.side.engine_rate_sum = engine.rate; // car+0x6ff4 is both
-    vehicle.side.since_rev_cut = engine.since_rev_cut; // and engine+0x184
+    vehicle.side.since_revolution_cut = engine.since_revolution_cut; // and engine+0x184
     for (0..steps) |_| subUpdate(system, vehicle.car, vehicle.springs, vehicle.traction, data, wheels, vehicle.drivetrain, vehicle.side, substep, grip, torque);
-    engine.since_rev_cut = vehicle.side.since_rev_cut;
+    engine.since_revolution_cut = vehicle.side.since_revolution_cut;
     engine.rate = vehicle.side.engine_rate_sum / step_count;
     vehicle.side.engine_rate_sum = engine.rate;
-    const inertia_torque = (math.minss(engine.rate, 1.1 * engine.rev_limit) - previous_rate) * engine.inertia / dt;
-    engine.load = if (controls.clutch == 1) 0 else unit(@abs(torque - inertia_torque) / engine.max_torque);
+    const inertia_torque = (math.minss(engine.rate, 1.1 * engine.revolution_limit) - previous_rate) * engine.inertia / dt;
+    engine.load = if (controls.clutch == 1) 0 else unit(@abs(torque - inertia_torque) / engine.maximum_torque);
     engine.applied_torque = inertia_torque;
     engine.current_torque = torque;
 
@@ -1114,7 +1114,7 @@ fn shiftGear(system: *System, gearbox: Gearbox, auto_gearbox: bool, dt: f32) voi
         return;
     }
     var delay = system.gear_delay;
-    if (0 >= delay) delay = if (!gearbox.auto_clutch) 0 else if (auto_gearbox) gearbox.clutch_delay[0] else gearbox.clutch_delay[1];
+    if (0 >= delay) delay = if (!gearbox.automatic_clutch) 0 else if (auto_gearbox) gearbox.clutch_delay[0] else gearbox.clutch_delay[1];
     delay = delay - dt;
     system.gear_delay = delay;
     if (0 >= delay or gearbox.seamless and shift_time >= gearbox.since_change) system.gear_ratio = ratio;
@@ -1161,7 +1161,7 @@ const Run = struct {
 // would give; the best one's brake and throttle cut, scaled by how far front and rear slip apart
 fn stabilityAssist(system: *System, vehicle: Vehicle, data: [4]WheelData, wheels: *[4]Wheel, torque: f32, torque_closed: f32, substep: f32, esp: f32) void {
     var hub: [4]f32 = undefined;
-    for (data, &hub) |wheel_data, *entry| entry.* = body_model.dot4(body_model.pointVelocity(vehicle.car.body, wheel_data.pos), wheel_data.forward_axis);
+    for (data, &hub) |wheel_data, *entry| entry.* = body_model.dot4(body_model.pointVelocity(vehicle.car.body, wheel_data.position), wheel_data.forward_axis);
     const saved = system.braking_torque;
     const steer = vehicle.controls.steering;
     const front_left_angle = wheels[2].tyre.slip.angle;
@@ -1179,13 +1179,13 @@ fn stabilityAssist(system: *System, vehicle: Vehicle, data: [4]WheelData, wheels
     for (0..16) |run_index| {
         const run = Run.of(run_index);
         system.braking_torque = if (run.brakes_off) .{ 0, 0, 0, 0 } else saved;
-        system.braking_torque[run.wheel] = math.maxss(system.braking_torque[run.wheel], wheels[run.wheel].max_brake_torque);
+        system.braking_torque[run.wheel] = math.maxss(system.braking_torque[run.wheel], wheels[run.wheel].maximum_brake_torque);
         vehicle.side.braking_torque = system.braking_torque;
         const keep = drivetrain.*;
         drivetrain_model.integrate(drivetrain, vehicle.side, if (run.closed_throttle) torque_closed else torque, substep);
         var score: f32 = 0;
         for (data, wheels.*, hub, 0..) |wheel_data, wheel, hub_speed, wheel_index| {
-            const roll = drivetrain.wheels[(wheel_index + 2) % 4].state.angvel * wheel.radius; // drivetrain order FL FR RL RR
+            const roll = drivetrain.wheels[(wheel_index + 2) % 4].state.angular_velocity * wheel.radius; // drivetrain order FL FR RL RR
             const slip = hub_speed - roll;
             const lateral = wheel_data.side_velocity;
             const speed_squared = lateral * lateral + slip * slip;
@@ -1216,12 +1216,12 @@ fn stabilityAssist(system: *System, vehicle: Vehicle, data: [4]WheelData, wheels
     system.brake_filter = brake;
     for (&system.braking_torque, saved, wheels) |*braking_entry, entry, *wheel| {
         braking_entry.* = brake * entry;
-        wheel.esp_brake_torque = 0;
+        wheel.stability_control_brake_torque = 0;
     }
     system.throttle_filter = if (pick.closed_throttle) unit(1 - (assist + assist)) else 1;
     const current = system.braking_torque[pick.wheel];
-    const next = assist * (wheels[pick.wheel].max_brake_torque - current) + current;
-    wheels[pick.wheel].esp_brake_torque = next - current;
+    const next = assist * (wheels[pick.wheel].maximum_brake_torque - current) + current;
+    wheels[pick.wheel].stability_control_brake_torque = next - current;
     system.braking_torque[pick.wheel] = next;
 }
 

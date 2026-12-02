@@ -16,7 +16,7 @@ fn splat(value: f32) V4 {
 pub const Solver = extern struct {
     forward: [4][4]f32,
     right: [4][4]f32,
-    rel_pos: [4][4]f32, // the hub from the body position, world axes
+    relative_position: [4][4]f32, // the hub from the body position, world axes
 };
 
 // 0xee39b0 Car::updatePreCalculateValues: the first wheels.len entries
@@ -25,7 +25,7 @@ pub fn precalculate(solver: *Solver, wheels: []const Wheel, rows: [4][4]f32) voi
     const forward_row: V4 = rows[2];
     for (wheels, 0..) |wheel, wheel_index| {
         const rest = wheel.rest_position;
-        solver.rel_pos[wheel_index] = body.transform(rows, .{ rest[0], (rest[1] + wheel.height) - wheel.radius, rest[2], 0 });
+        solver.relative_position[wheel_index] = body.transform(rows, .{ rest[0], (rest[1] + wheel.height) - wheel.radius, rest[2], 0 });
         const direction_z, const direction_x = wheel.direction;
         solver.forward[wheel_index] = splat(direction_x) * right_row + splat(direction_z) * forward_row;
         solver.right[wheel_index] = forward_row * splat(-direction_x) + right_row * splat(direction_z);
@@ -38,7 +38,7 @@ pub fn patchPoints(wheel: *Wheel, solver: Solver, wheel_index: usize, position: 
     const forward: V4 = solver.forward[wheel_index];
     const right: V4 = solver.right[wheel_index];
     wheel.patch_point = ((splat(wheel.rotation_rate) * forward) * splat(wheel.radius)) * splat(dt) + @as(V4, wheel.patch_point);
-    const centre = @as(V4, solver.rel_pos[wheel_index]) + position;
+    const centre = @as(V4, solver.relative_position[wheel_index]) + position;
     const offset = @as(V4, wheel.patch_point) - centre;
     var along = dot4(forward, offset);
     var across = dot4(right, offset);
@@ -101,7 +101,7 @@ pub const Wear = extern struct {
     wheel_spin: f32, // m_rateBlatentWheelSpin
     wheel_spin_speed: f32, // the tread past the car speed by this spins
     grip_loss: f32,
-    min_wear: f32, // m_minimumWearToFeelEffect
+    minimum_wear: f32, // m_minimumWearToFeelEffect
     full_wear: f32,
 };
 
@@ -157,7 +157,7 @@ const best_temperature: f32 = 383.15; // .data 0x32ec474, a tweak
 // in Car::updateSuspensionAndIntegration: the external grip multiple (Tw+0x98) left by wear, and by temperature,
 // dirt and a burst tyre when the settings say so
 pub fn externalGrip(wheel: Wheel, wear: Wear, settings: u32, burst: bool) f32 {
-    const wear_ratio = (wheel.wear - wear.min_wear) / (wear.full_wear - wear.min_wear);
+    const wear_ratio = (wheel.wear - wear.minimum_wear) / (wear.full_wear - wear.minimum_wear);
     const felt = if (wear_ratio > 1) 1 else math.maxss(wear_ratio, 0);
     var grip = 1 - wheel.wear * wear.grip_loss * felt;
     if (settings & settings_temperature != 0) {

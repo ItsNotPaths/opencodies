@@ -16,10 +16,10 @@ pub const Graph = extern struct {
 
 // RuntimeLoadGraph: the curve at one load, F(x) = (x b + a x^p) / (c x^p + 1) past the peak
 pub const LoadGraph = extern struct {
-    a: f32,
-    b: f32,
-    c: f32,
-    p: f32,
+    numerator_power: f32,
+    numerator_linear: f32,
+    denominator_power: f32,
+    exponent: f32,
     peak_x: f32,
     peak_y: f32,
     preshape: f32,
@@ -32,7 +32,7 @@ pub const GraphSet = extern struct {
     lateral: Graph,
     aligning: Graph,
     camber: f32, // camber thrust coefficient
-    grip_vs_weight: f32, // load exponent
+    grip_by_weight: f32, // load exponent
 };
 
 // SSurfaceData: a compound's graphs on one surface (RuntimeTyre+0x28, 0x7c each)
@@ -41,17 +41,17 @@ pub const SubTyre = extern struct {
     lateral: Graph,
     longitudinal: Graph,
     aligning: Graph,
-    grip_vs_weight: f32,
+    grip_by_weight: f32,
     camber: f32,
     rolling_resistance: f32,
 
     fn set(sub_tyre: SubTyre) GraphSet {
-        return .{ .longitudinal = sub_tyre.longitudinal, .lateral = sub_tyre.lateral, .aligning = sub_tyre.aligning, .camber = sub_tyre.camber, .grip_vs_weight = sub_tyre.grip_vs_weight };
+        return .{ .longitudinal = sub_tyre.longitudinal, .lateral = sub_tyre.lateral, .aligning = sub_tyre.aligning, .camber = sub_tyre.camber, .grip_by_weight = sub_tyre.grip_by_weight };
     }
 };
 
 const default_graph: Graph = .{ .peak_x1 = 0.2, .peak_x4 = 0.2, .peak_y1 = 0, .peak_y4 = 0, .end_y1 = 0, .shape_1 = 2, .shape_4 = 2, .preshape_1 = 0, .preshape_4 = 0 };
-const default_set: GraphSet = .{ .longitudinal = default_graph, .lateral = default_graph, .aligning = default_graph, .camber = 0, .grip_vs_weight = 0.7 };
+const default_set: GraphSet = .{ .longitudinal = default_graph, .lateral = default_graph, .aligning = default_graph, .camber = 0, .grip_by_weight = 0.7 };
 
 // 0xf58be0 Tyre::setActiveSurface: the compound's graphs for the surface become the target, blended toward at
 // |target - current| per unit rate; from no surface they apply at once. Surface 0 resets all three sets, an
@@ -100,7 +100,7 @@ const pi: f32 = 0x1.921fb6p1;
 // 0xf56f90 Tyre::createLoadGraph: the curve at the load ratio, peak and sliding level scaled by load_ratio^exponent
 pub fn loadGraph(graph: Graph, exponent: f32, load_ratio: f32) LoadGraph {
     if (!(@as(f64, load_ratio) > 0.0001) or !(graph.peak_y1 > 0)) {
-        return .{ .a = 0, .b = 0, .c = 0, .p = 1, .peak_x = graph.peak_x1, .peak_y = 0, .preshape = 0, .gradient = 0 };
+        return .{ .numerator_power = 0, .numerator_linear = 0, .denominator_power = 0, .exponent = 1, .peak_x = graph.peak_x1, .peak_y = 0, .preshape = 0, .gradient = 0 };
     }
     const fraction = blend(load_ratio);
     const shape = (graph.shape_4 - graph.shape_1) * fraction + graph.shape_1;
@@ -119,10 +119,10 @@ pub fn loadGraph(graph: Graph, exponent: f32, load_ratio: f32) LoadGraph {
     const power_numerator = ((-peak_y * peak_power) * (sliding - rise_coefficient) - -sliding * rest) * determinant;
     const power_denominator = determinant * (rest - (sliding - rise_coefficient) * peak_power);
     return .{
-        .a = power_numerator,
-        .b = rise_coefficient,
-        .c = power_denominator,
-        .p = shape,
+        .numerator_power = power_numerator,
+        .numerator_linear = rise_coefficient,
+        .denominator_power = power_denominator,
+        .exponent = shape,
         .peak_x = peak_x,
         .peak_y = peak_y,
         .preshape = preshape,
@@ -147,8 +147,8 @@ pub fn sample(graph: LoadGraph, slip: f32) f32 {
         const linear = scaled_slip * slope;
         return if (quadratic > 0) linear - quadratic * quadratic * (slope - graph.peak_y) else linear;
     }
-    const slip_power = math.pow(slip, graph.p);
-    return (slip * graph.b + graph.a * slip_power) / (slip_power * graph.c + 1);
+    const slip_power = math.pow(slip, graph.exponent);
+    return (slip * graph.numerator_linear + graph.numerator_power * slip_power) / (slip_power * graph.denominator_power + 1);
 }
 
 // one tyre (W+0x1c0) as the force code sees it
@@ -276,7 +276,7 @@ pub fn ellipse(set: GraphSet, surface: u32, slip: Slip, load_ratio: f32, camber:
     const angle = @abs(slip.angle);
     const clamped_load = clampLoad(load_ratio);
     const angle_scaled = angle / half_pi;
-    const exponent = set.grip_vs_weight;
+    const exponent = set.grip_by_weight;
     const along = squaredCos(math.atan2(angle_scaled, ratio)); // 1 for pure longitudinal slip
     const mixed = mix(set.lateral, 1 - along, set.longitudinal, along);
     if (!(@as(f64, clamped_load) > 0.0001) or !(mixed.peak_y1 > 0)) return .{};
@@ -305,8 +305,8 @@ pub fn similarity(set: GraphSet, surface: u32, slip: Slip, legacy: bool, load_ra
     const ratio = @abs(slip.ratio);
     const angle = @abs(slip.angle);
     const clamped_load = clampLoad(load_ratio);
-    const longitudinal_curve = loadGraph(set.longitudinal, set.grip_vs_weight, clamped_load);
-    const lateral_curve = loadGraph(set.lateral, set.grip_vs_weight, clamped_load);
+    const longitudinal_curve = loadGraph(set.longitudinal, set.grip_by_weight, clamped_load);
+    const lateral_curve = loadGraph(set.lateral, set.grip_by_weight, clamped_load);
     if (surface == 0 or !(load_ratio > 0.01) or !(longitudinal_curve.peak_y > 0.01) or !(lateral_curve.peak_y > 0.01)) return .{};
     const pure_longitudinal = sample(longitudinal_curve, if (slip.braking) ratio / (ratio + 1) else ratio);
     const pure_lateral = sample(lateral_curve, angle / half_pi);
@@ -349,7 +349,7 @@ fn finish(set: GraphSet, slip: Slip, force_longitudinal: f32, force_lateral: f32
         result.slip_angle_used = slip.angle * @abs(result.lateral) / pure_lateral;
         result.mixed_lateral_scale = @abs(result.lateral) / pure_lateral;
     }
-    result.camber = math.pow(clamped_load, set.grip_vs_weight) * (camber * set.camber);
+    result.camber = math.pow(clamped_load, set.grip_by_weight) * (camber * set.camber);
     result.lateral = result.camber + result.lateral;
     if (0 > slip.angle * result.lateral) result.lateral = 0; // camber thrust never turns the force against the slip
     return result;

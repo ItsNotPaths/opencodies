@@ -20,7 +20,7 @@ pub fn apply(car: Car, state: *force.State, surfaces: [4]Slowdown, arms: [4]V3, 
     for (rates, arms, &state.wheels, car.wheels) |rate, arm, *wheel, fitted| {
         const rate_value = rate * 0x1.9999ap-5 + shared; // 0xefe76c, not quite 0.05
         if (!(rate_value > 0)) continue;
-        const patch_velocity = vec.cross(state.body.angvel, arm) + state.body.vel;
+        const patch_velocity = vec.cross(state.body.angular_velocity, arm) + state.body.velocity;
         const impulse = vec.normalize(patch_velocity) * splat(-(car.mass * rate_value * dt));
         if (wheel.mean_spin > 0) wheel.mean_spin = @max(wheel.mean_spin - rate_value * dt / fitted.radius, 0);
         body.applyImpulse(&state.body, car.rigid(), impulse, arm);

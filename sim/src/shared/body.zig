@@ -12,31 +12,31 @@ pub const Body = struct {
 };
 
 pub const State = struct {
-    pos: V3,
+    position: V3,
     axes: [3]V3, // body axes in world (D3 matrix rows): right, up, forward
-    vel: V3,
-    angvel: V3, // world frame
+    velocity: V3,
+    angular_velocity: V3, // world frame
 };
 
 // 0x7e9e00 and caller
 pub fn applyImpulse(state: *State, body: Body, impulse: V3, arm: V3) void {
-    state.vel += splat(1 / body.mass) * impulse;
-    state.angvel += toWorld(state.axes, toBody(state.axes, cross(arm, impulse)) / body.inertia);
+    state.velocity += splat(1 / body.mass) * impulse;
+    state.angular_velocity += toWorld(state.axes, toBody(state.axes, cross(arm, impulse)) / body.inertia);
 }
 
 // 0x7d76b0
 pub fn advance(state: State, substep: f32) State {
     var out = state;
-    out.pos += splat(substep) * state.vel;
-    const spin_squared = dot(state.angvel, state.angvel);
+    out.position += splat(substep) * state.velocity;
+    const spin_squared = dot(state.angular_velocity, state.angular_velocity);
     if (spin_squared > 1e-34) {
         const rate = @sqrt(spin_squared);
-        const turn = vec.rotation(state.angvel * splat(1 / rate), rate * substep);
+        const turn = vec.rotation(state.angular_velocity * splat(1 / rate), rate * substep);
         for (&out.axes) |*axis| axis.* = toWorld(turn, axis.*);
     }
     return out;
 }
 
 pub fn pointVelocity(state: State, point: V3) V3 {
-    return state.vel + cross(state.angvel, point - state.pos);
+    return state.velocity + cross(state.angular_velocity, point - state.position);
 }

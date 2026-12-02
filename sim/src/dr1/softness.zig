@@ -6,7 +6,7 @@ const big = std.math.floatMax(f32); // gPhysicsInfinity: no limit
 
 // DamageFems::m_points (DamageFems+0x2580, 64 bytes each): a lattice point and the box it may move in.
 // max[3] is its strength; 0: the point does not count
-pub const Point = extern struct { pos: [4]f32, velocity: [4]f32, min: [4]f32, max: [4]f32 };
+pub const Point = extern struct { position: [4]f32, velocity: [4]f32, minimum: [4]f32, maximum: [4]f32 };
 
 // 0xf132b0 DamageFemsGetDamageScaleAtVelocity: the table (Hull.impact_softness) at the speed in mph, linear between
 // its 10 mph steps; the game's table has 16 entries and holds its last value from 150 mph
@@ -38,9 +38,9 @@ pub fn absorbed(mass: f32, points: []const Point, cube: f32, position: [4]f32, d
     var kept: f32 = 0;
     var kept_strength: f32 = 0;
     for (points, 0..) |point, point_index| {
-        const strength = point.max[3];
+        const strength = point.maximum[3];
         if (strength == 0) continue;
-        const offset = [3]f32{ point.pos[0] - position[0], point.pos[1] - position[1], point.pos[2] - position[2] };
+        const offset = [3]f32{ point.position[0] - position[0], point.position[1] - position[1], point.position[2] - position[2] };
         const distance_squared = offset[1] * offset[1] + (offset[0] * offset[0] + offset[2] * offset[2]);
         if (nearest > distance_squared) {
             nearest = distance_squared;
@@ -49,8 +49,8 @@ pub fn absorbed(mass: f32, points: []const Point, cube: f32, position: [4]f32, d
         if (!(range > distance_squared)) continue;
         var out: f32 = 0; // how much of the push leaves the point's box
         for (0..3) |axis| {
-            const reach_point = point.pos[axis] + reach * direction[axis];
-            const leaves = if (direction[axis] > 0) reach_point - point.max[axis] >= 0 else 0 > reach_point - point.min[axis];
+            const reach_point = point.position[axis] + reach * direction[axis];
+            const leaves = if (direction[axis] > 0) reach_point - point.maximum[axis] >= 0 else 0 > reach_point - point.minimum[axis];
             if (leaves) out += @abs(direction[axis]);
         }
         const weight = range - distance_squared;
@@ -62,7 +62,7 @@ pub fn absorbed(mass: f32, points: []const Point, cube: f32, position: [4]f32, d
         const kept_fraction: f32 = if (keep > 1) 1 else if (keep > 0) keep else 0;
         kept_strength += kept_weight * (strength * kept_fraction);
     }
-    const strength = if (near > 0) near_strength / near else if (nearest_point) |nearest_index| points[nearest_index].max[3] else return .{ .all = big, .directional = null };
+    const strength = if (near > 0) near_strength / near else if (nearest_point) |nearest_index| points[nearest_index].maximum[3] else return .{ .all = big, .directional = null };
     if (!(strength > 0)) return .{ .all = big, .directional = null };
     const all = 15 * mass / strength;
     if (kept > 0) {

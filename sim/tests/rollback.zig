@@ -58,7 +58,7 @@ fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) Seen
         rollback.fork.sim_collide_cars(cars.ptr, @intCast(cars.len), dt);
         var hit: [1]rollback.Hit = undefined;
         seen.hits += rollback.fork.sim_hits(&hit, 1);
-        seen.reach = @max(seen.reach, cars[0].game.d3.body.pos[2]);
+        seen.reach = @max(seen.reach, cars[0].game.d3.body.position[2]);
         if (trace) |recording| for (cars, 0..) |car, car_index| sim.sim_snapshot(car, &recording[step_index][car_index]);
     }
     return seen;
@@ -106,10 +106,10 @@ test "two cars restored together run the same bits through a hit" {
     defer first_car.world.deinit();
     var second_car = try hatchOnLevel();
     defer second_car.world.deinit();
-    second_car.game.d3.body.pos[2] = 22; // a runs into it after the snapshot and pushes it into the wall
+    second_car.game.d3.body.position[2] = 22; // a runs into it after the snapshot and pushes it into the wall
     var fresh: [2]sim.Sim = .{ try hatchOnLevel(), try hatchOnLevel() };
     defer for (&fresh) |*fresh_car| fresh_car.world.deinit();
-    fresh[1].game.d3.body.pos[2] = 22;
+    fresh[1].game.d3.body.position[2] = 22;
     const seen = try replays(&.{ &first_car, &second_car }, &.{ &fresh[0], &fresh[1] });
     try expect(seen.hits > 0);
 }
@@ -137,7 +137,7 @@ test "1 ulp in any position or velocity component changes the hash" {
     _ = drive(&.{&car}, 0, before, null);
     const base = sim.sim_hash(&car);
     const body = &car.game.d3.body;
-    for ([_]*rollback.vec.V3{ &body.pos, &body.vel, &body.angvel }) |vector| inline for (0..3) |lane| {
+    for ([_]*rollback.vec.V3{ &body.position, &body.velocity, &body.angular_velocity }) |vector| inline for (0..3) |lane| {
         const was = vector[lane];
         vector[lane] = @bitCast(@as(u32, @bitCast(was)) + 1);
         try expect(sim.sim_hash(&car) != base);

@@ -30,8 +30,8 @@ pub const Body = extern struct { mass: f32, inertia: [3]f32 };
 pub const Impulse = extern struct { full: [3]f32, weighted: [3]f32 };
 pub const Contact = extern struct { point: [3]f32, suspension: Impulse, lateral: Impulse, longitudinal: Impulse, across: Impulse };
 pub const Forces = extern struct {
-    accel: [3]f32,
-    ang_accel: [3]f32,
+    acceleration: [3]f32,
+    angular_acceleration: [3]f32,
     tyre_inertia: [3]f32,
     contacts: [*]const Contact,
     contact_count: u32,
@@ -55,7 +55,7 @@ export fn body_step(body: *const Body, state: *State, abi_forces: *const Forces,
             .across = impulseFromAbi(contact.across),
         };
     }
-    const forces: integrate.Forces = .{ .accel = abi_forces.accel, .ang_accel = abi_forces.ang_accel, .tyre_inertia = abi_forces.tyre_inertia, .contacts = contacts[0..count] };
+    const forces: integrate.Forces = .{ .acceleration = abi_forces.acceleration, .angular_acceleration = abi_forces.angular_acceleration, .tyre_inertia = abi_forces.tyre_inertia, .contacts = contacts[0..count] };
     state.* = sim.toAbi(integrate.step(.{ .mass = body.mass, .inertia = body.inertia }, sim.fromAbi(state.*), forces, dt));
 }
 

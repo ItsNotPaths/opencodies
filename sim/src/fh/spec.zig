@@ -16,16 +16,16 @@ const rpm = std.math.pi / 30.0;
 
 pub const Error = error{ NotThisModel, MissingField };
 
-pub fn params(car: Car) Error!fh.Params {
+pub fn parameters(car: Car) Error!fh.Params {
     const curve = switch (car.engine.curve) {
         .sampled => |sampled| sampled,
         else => return Error.NotThisModel,
     };
-    const diffs = switch (car.diffs) {
+    const diffs = switch (car.differentials) {
         .limited_slip => |limited| limited,
         else => return Error.NotThisModel,
     };
-    const axles = switch (car.aero) {
+    const axles = switch (car.aerodynamics) {
         .axles => |aero_axles| aero_axles,
         else => return Error.NotThisModel,
     };
@@ -38,7 +38,7 @@ pub fn params(car: Car) Error!fh.Params {
         const caps = car_wheel.damper_caps orelse .{ std.math.inf(f32), std.math.inf(f32) };
         const stop = car_wheel.bump_stop orelse car_model.BumpStop{ .rate = 0, .damping = 0 };
         const brake_unit = car.mass * (gravity / 4.0) * car_wheel.radius; // N m at brake pressure 1
-        const brake = car_wheel.max_brake_torque / brake_unit;
+        const brake = car_wheel.maximum_brake_torque / brake_unit;
         wheel.* = .{
             .suspension = .{
                 .hub = car_wheel.rest_position,
@@ -51,9 +51,9 @@ pub fn params(car: Car) Error!fh.Params {
                 .rebound_cap = caps[1],
                 .bump_stop = stop.rate,
                 .bump_stop_damping = stop.damping,
-                .max_stretch = car_wheel.min_height,
-                .max_compress = car_wheel.max_height,
-                .tyre_max_compress = car_wheel.tyre_depth orelse return Error.MissingField,
+                .maximum_stretch = car_wheel.minimum_height,
+                .maximum_compress = car_wheel.maximum_height,
+                .tyre_maximum_compress = car_wheel.tyre_depth orelse return Error.MissingField,
                 .unsprung = car_wheel.unsprung_mass orelse return Error.MissingField,
             },
             .lateral = tyre.table(tyre_table.lateral),
@@ -87,10 +87,10 @@ pub fn params(car: Car) Error!fh.Params {
         .shift_time = (car.gearbox.shift_time orelse return Error.MissingField)[0],
         .clutch_in = clutch[0],
         .clutch_out = clutch[1],
-        .mode = if (car.gearbox.auto_gearbox orelse false) .automatic else .manual,
+        .mode = if (car.gearbox.automatic_gearbox orelse false) .automatic else .manual,
         .stall = curve.stall,
         .idle = car.engine.idle,
-        .start = launch.optimum_rpm * rpm,
+        .start = launch.optimum_revolutions * rpm,
         .redline = redline,
     };
     for (&box.gears, car.gearbox.ratios) |*gear, ratio| gear.* = if (ratio == 0) 0 else 1 / (ratio * diffs.final_drive);
@@ -110,20 +110,20 @@ pub fn params(car: Car) Error!fh.Params {
             .torque = curve.table,
             .step = curve.step,
             .redline = redline,
-            .max_speed = max_speed,
-            .max_power_speed = max_power_speed,
+            .maximum_speed = max_speed,
+            .maximum_power_speed = max_power_speed,
             .braking = curve.braking,
             .braking_low = curve.low_speed_braking,
         },
-        .rev_limit = car.engine.rev_limit,
+        .revolution_limit = car.engine.revolution_limit,
         .gearbox = box,
         .clutch_torque = car.gearbox.clutch_torque,
         .line = .{ .gearbox_inertia = line.gearbox_inertia, .shaft_inertia = line.shaft_inertia, .efficiency = line.torque_scale },
         .layout = if (front > 0 and rear > 0) .all else if (front > 0) .front else .rear,
-        .diffs = .{ diffs.rear, diffs.front, diffs.centre },
+        .differentials = .{ diffs.rear, diffs.front, diffs.centre },
         .final_drive = diffs.final_drive,
-        .aero = axles,
-        .steering = .{ .max = car.steer_lock orelse return Error.MissingField, .lock = undefined, .rates = car.speed_steering },
+        .aerodynamics = axles,
+        .steering = .{ .maximum = car.steer_lock orelse return Error.MissingField, .lock = undefined, .rates = car.speed_steering },
     };
     step_params.steering.lock = lockCurve(step_params, axles);
     return step_params;
@@ -136,7 +136,7 @@ fn bar(wheel: car_model.Wheel) suspension.Bar {
 // the lock that holds max_gees of the peak lateral acceleration: atan(wheelbase a / v^2), as on a bicycle
 fn lockCurve(step_params: fh.Params, axles: car_model.Axles) [steering.samples]f32 {
     var lock_curve: [steering.samples]f32 = undefined;
-    const rates = step_params.steering.rates orelse return @splat(step_params.steering.max);
+    const rates = step_params.steering.rates orelse return @splat(step_params.steering.maximum);
     const rear_z = (step_params.wheels[0].suspension.hub[2] + step_params.wheels[1].suspension.hub[2]) * 0.5;
     const front_z = (step_params.wheels[2].suspension.hub[2] + step_params.wheels[3].suspension.hub[2]) * 0.5;
     const front_share = -rear_z / (front_z - rear_z);
@@ -154,7 +154,7 @@ fn lockCurve(step_params: fh.Params, axles: car_model.Axles) [steering.samples]f
             force += peakAt(wheel.lateral, axle_load[axle] / 2) * axle_load[axle] * wheel.lateral_grip * free;
         }
         const lateral_acceleration = force / step_params.mass;
-        entry.* = std.math.clamp(std.math.atan(rates.max_gees * wheelbase * lateral_acceleration / (speed * speed)), @min(rates.min_lock, step_params.steering.max), step_params.steering.max);
+        entry.* = std.math.clamp(std.math.atan(rates.maximum_gees * wheelbase * lateral_acceleration / (speed * speed)), @min(rates.minimum_lock, step_params.steering.maximum), step_params.steering.maximum);
     }
     return lock_curve;
 }

@@ -32,25 +32,25 @@ pub const Car = struct {
     wheels: [4]Wheel, // RL RR FL FR
 
     drag: ?V3 = null, // side, vertical, forward
-    aero: Aero,
+    aerodynamics: Aero,
     engine: Engine,
     fuel: ?Fuel = null,
     gearbox: Gearbox,
-    diffs: Diffs,
+    differentials: Diffs,
     clutch_order: ?[4]usize = null, // the clutch sums the wheel spins in this order
     driveline: ?Driveline = null,
     launch: ?Launch = null,
 
     handbrake_strength: f32, // times the rear brake torque
     handbrake_grip_loss: ?f32 = null, // share of the tyre grip lost on the handbrake
-    auto_handbrake: ?bool = null,
-    abs_slip: ?f32 = null, // the brakes release past this slip
-    abs_period: ?f32 = null, // s between brake releases
+    automatic_handbrake: ?bool = null,
+    anti_lock_slip: ?f32 = null, // the brakes release past this slip
+    anti_lock_period: ?f32 = null, // s between brake releases
     aids: ?Aids = null,
     stability: ?f32 = null, // 0..1, blends the stability assist strength
     drift_friction_control: ?bool = null, // the engine friction eases in a drift
     donut_damping: ?bool = null, // damps a spin on the spot
-    auto_recover: ?bool = null, // puts a stuck car back on the road; not ported
+    automatic_recover: ?bool = null, // puts a stuck car back on the road; not ported
 
     bumps: ?bumps.Gain = null,
     substep_jitter: ?[]const f32 = null, // the substeps' lengths over their mean, in turn; null: even
@@ -76,7 +76,7 @@ pub const Car = struct {
     track: f32, // m, Ackermann
     wheelbase: f32,
     steer_lock: ?f32 = null, // rad
-    pad_min_lock: ?f32 = null,
+    pad_minimum_lock: ?f32 = null,
     full_lock_speed: ?f32 = null, // m/s; the lock falls as 1 / speed above it
     lock_by_graph: ?bool = null, // the pad lock follows pad_lock, not full_lock_speed
     counter_steer: ?bool = null, // the pad target follows the drift angle
@@ -102,12 +102,12 @@ pub const Wheel = struct {
     rest_position: V3, // hub, body frame
     spring_axis: V3, // body frame
     radius: f32,
-    max_radius: ?f32 = null, // the ground query reaches this far
+    maximum_radius: ?f32 = null, // the ground query reaches this far
     width: ?f32 = null,
-    side_cos: ?f32 = null, // past this cos of the ground angle the tyre's side touches
+    side_cosine: ?f32 = null, // past this cos of the ground angle the tyre's side touches
     inertia: f32, // kg m^2
-    min_height: f32, // m of travel along the axis
-    max_height: f32,
+    minimum_height: f32, // m of travel along the axis
+    maximum_height: f32,
     bump_stop_height: f32,
     spring: Spring,
     slow_bump: f32, // N s/m
@@ -127,12 +127,12 @@ pub const Wheel = struct {
     tyre_spring: ?f32 = null, // N/m, carcass
     tyre_damping: ?f32 = null, // N s/m
     tyre_depth: ?f32 = null, // m the tyre may sink
-    tan_peak_slip: ?f32 = null,
+    tangent_peak_slip: ?f32 = null,
     peak_slip_ratio: ?f32 = null,
     grip: ?f32 = null, // friction coefficient
     tyre: Tyre,
     visual_camber: ?VisualCamber = null,
-    max_brake_torque: f32, // N m
+    maximum_brake_torque: f32, // N m
     handbrake: bool,
     drive_proportion: f32,
 };
@@ -167,8 +167,8 @@ pub const Driveline = struct {
 
 // the lock falls with speed to hold a lateral acceleration; the wheels turn at limited rates
 pub const SpeedSteering = struct {
-    max_gees: f32, // times the tyres' peak lateral acceleration
-    min_lock: f32, // rad
+    maximum_gees: f32, // times the tyres' peak lateral acceleration
+    minimum_lock: f32, // rad
     turn_rate: f32, // rad/s away from centre
     return_rate: f32, // rad/s toward centre
     find_peak_rate: f32, // rad/s past the lock at full input, until the front tyres reach their peak slip
@@ -220,7 +220,7 @@ pub const Axles = struct {
     vertical_drag: f32,
     side_drag: [2]f32, // rear, front
     downforce: [2]f32, // rear, front; fades out as the velocity turns past zero_downforce_cos
-    zero_downforce_cos: f32,
+    zero_downforce_cosine: f32,
     wings: [2]?Wing, // rear, front
 };
 
@@ -228,14 +228,14 @@ pub const Wing = struct {
     drag: f32, // N/(m/s)^2
     side_drag: f32,
     downforce: f32,
-    zero_downforce_cos: f32,
+    zero_downforce_cosine: f32,
     torque_share: f32, // share of the downforce that pitches the body; the rest acts at the centre of mass
 };
 
 pub const Engine = struct {
     inertia: f32, // kg m^2
     idle: f32, // rad/s
-    rev_limit: f32,
+    revolution_limit: f32,
     curve: Curve,
     starter: ?Starter = null,
     turbo: ?Turbo = null,
@@ -255,8 +255,8 @@ pub const Curve = union(enum) {
         friction_drive: f32,
         restrictor: f32,
         capacity: f32, // engine capacity
-        max_power: f32, // W, rolling back in first
-        max_torque: f32,
+        maximum_power: f32, // W, rolling back in first
+        maximum_torque: f32,
         power_scale: f32,
         difficulty: f32,
         drivetrain_friction_scale: f32,
@@ -284,12 +284,12 @@ pub const Turbo = struct {
     outlet_pressure_cap: f32,
     inertia: f32,
     inlet_rate: f32,
-    sqr_factor: f32,
+    square_factor: f32,
     outlet_input_rate: f32,
-    rpm_for_boost: f32,
-    spool_rpm_for_boost: f32,
-    spool_rpm_max: f32,
-    max_boost: f32, // the peak is the rev limit
+    revolutions_for_boost: f32,
+    spool_revolutions_for_boost: f32,
+    spool_revolutions_maximum: f32,
+    maximum_boost: f32, // the peak is the rev limit
 };
 
 // full at reset; burned: the engine burns it, so its weight falls
@@ -305,9 +305,9 @@ pub const Gearbox = struct {
     clutch_rates: ?[2]ClutchRates = null, // standard, manual sequential
     clutch_points: ?[4]f32 = null,
     reverse: ?Reverse = null, // when the box goes between reverse and first
-    auto_gearbox: ?bool = null,
-    auto_clutch: ?bool = null,
-    auto_reverse: ?bool = null,
+    automatic_gearbox: ?bool = null,
+    automatic_clutch: ?bool = null,
+    automatic_reverse: ?bool = null,
     manual_override: ?bool = null,
     manual_upshift: ?bool = null,
     dual_clutch: ?bool = null,
@@ -320,7 +320,7 @@ pub const Diffs = union(enum) {
     limited_slip: struct { final_drive: f32, rear: Lsd, front: Lsd, centre: Lsd }, // ratio: shaft/wheel; the ratios include final_drive
 };
 
-pub const RateDiff = struct { no_effect: f32, full_effect: f32, max_torque: f32 }; // rad/s, rad/s, %
+pub const RateDiff = struct { no_effect: f32, full_effect: f32, maximum_torque: f32 }; // rad/s, rad/s, %
 
 pub const TreeDiff = struct {
     kind: DiffKind,
@@ -333,6 +333,6 @@ pub const TreeDiff = struct {
     clutch_bias: f32,
 };
 
-pub const Launch = struct { enabled: bool, optimum_rpm: f32 };
+pub const Launch = struct { enabled: bool, optimum_revolutions: f32 };
 
 pub const Wiper = struct { visual_offset: f32, hold_time: f32, sweep_time: f32, only_when_moving: bool };

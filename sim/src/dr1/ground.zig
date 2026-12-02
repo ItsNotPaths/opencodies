@@ -33,7 +33,7 @@ pub const Material = extern struct {
 // SurfaceSlowDownParameters
 pub const Slowdown = extern struct {
     factor: f32, // m/s^2 at full slowdown
-    min_speed: f32, // none below it
+    minimum_speed: f32, // none below it
     full_speed: f32, // full from it
 };
 
@@ -62,18 +62,18 @@ pub const Ground = extern struct {
     }
 };
 
-pub const Triangle = extern struct { v: [3][4]f32, material: u16 };
+pub const Triangle = extern struct { vertices: [3][4]f32, material: u16 };
 
-pub const Hit = extern struct { t: f32, normal: [4]f32, material: u16 };
+pub const Hit = extern struct { fraction: f32, normal: [4]f32, material: u16 };
 
 const capacity = 100; // TriangleCache
 
 pub const Cache = struct {
-    buf: [capacity]Triangle = undefined,
-    len: usize = 0,
+    buffer: [capacity]Triangle = undefined,
+    count: usize = 0,
 
     pub fn items(cache: *const Cache) []const Triangle {
-        return cache.buf[0..cache.len];
+        return cache.buffer[0..cache.count];
     }
 };
 
@@ -104,10 +104,10 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
         var offset: V4 = ground.car.render_offsets[wheel_index];
         offset[3] = 0;
         var base = (splat(0) * @as(V4, body.rows[3]) + splat(offset[1]) * up) + (splat(offset[0]) * right + splat(offset[2]) * forward);
-        base = base + @as(V4, entry.rest_pos) + splat(system.ai_com_offset) * up;
+        base = base + @as(V4, entry.rest_position) + splat(system.computer_driver_centre_of_mass_offset) * up;
         base[3] = 1;
-        const top = (0 + wheel.max_height) + wheel.max_radius;
-        const bottom = wheel.min_height - 0.1;
+        const top = (0 + wheel.maximum_height) + wheel.maximum_radius;
+        const bottom = wheel.minimum_height - 0.1;
         const air = entry.in_air_factor * 1.4 - 0.2;
         const splay = if (air > 1) 1 else math.maxss(air, 0);
         const lean = right * splat(splay) * splat(math.sign(wheel.rest_position[0])); // a wheel long in the air feels outward
@@ -117,9 +117,9 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
 
     for (data[0..count], wheels[0..count], 0..) |*entry, *wheel, wheel_index| {
         if (ground.car.detached[wheel_index]) continue;
-        const top = (0 + wheel.max_height) + wheel.max_radius;
-        const span = (wheel.min_height - 0.1) - top;
-        const pad = wheel.max_radius * 1.01;
+        const top = (0 + wheel.maximum_height) + wheel.maximum_radius;
+        const span = (wheel.minimum_height - 0.1) - top;
+        const pad = wheel.maximum_radius * 1.01;
         const pads: V4 = .{ pad, pad, pad, 0 };
         var cache: Cache = .{};
         if (system.ground_geometries == 0) gather(ground.track, minps(start[wheel_index], end[wheel_index]) - pads, pads + maxps(start[wheel_index], end[wheel_index]), &cache);
@@ -128,10 +128,10 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
         const normal: V4 = hit.normal;
         const facing = dot4(axis, normal);
         if (cos75 >= facing) continue; // steeper than 75 deg; small entities are not queried
-        entry.height_if_on_ground = span * hit.t + top;
+        entry.height_if_on_ground = span * hit.fraction + top;
 
-        if (cache.len != 0) {
-            const center = (splat(hit.t) * (end[wheel_index] - start[wheel_index]) + start[wheel_index]) + axis * splat(wheel.radius);
+        if (cache.count != 0) {
+            const center = (splat(hit.fraction) * (end[wheel_index] - start[wheel_index]) + start[wheel_index]) + axis * splat(wheel.radius);
             const ellipsoid_result = ellipsoid(cache.items(), ground.materials, wheel.*, center, entry.side_axis, axis);
             push[wheel_index] = ellipsoid_result.push;
             wheel.contacted_count = 0;
@@ -163,7 +163,7 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
         height = height + bump;
         entry.height_if_on_ground = height;
         const was = travel(wheel.*, old[wheel_index]);
-        if (height >= wheel.min_height and old[wheel_index] >= wheel.min_height and @abs(dot4(push[wheel_index], entry.side_axis)) / wheel.width >= 0.25) {
+        if (height >= wheel.minimum_height and old[wheel_index] >= wheel.minimum_height and @abs(dot4(push[wheel_index], entry.side_axis)) / wheel.width >= 0.25) {
             // pushed sideways: the contact rises no faster than the wheel moves into the side
             const velocity = velocityAt(body, start[wheel_index] - @as(V4, body.rows[3]));
             if ((height - was) / dt > @abs(dot4(entry.side_axis, velocity)) * 0.5) {
@@ -181,7 +181,7 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
 
 // clamped to the wheel travel, NaN gives the bottom
 fn travel(wheel: Wheel, height: f32) f32 {
-    return if (height > wheel.max_height) wheel.max_height else math.maxss(height, wheel.min_height);
+    return if (height > wheel.maximum_height) wheel.maximum_height else math.maxss(height, wheel.minimum_height);
 }
 
 // the normal bent toward the axis while it is more than 80 deg off
@@ -220,9 +220,9 @@ pub fn gather(track: *const mesh.Mesh, low: V4, high: V4, cache: *Cache) void {
     for (track.faces(low_xyz - margin, high_xyz + margin, &near)) |face| {
         const corners: [3][4]f32 = .{ point(face.corners[0]), point(face.corners[1]), point(face.corners[2]) };
         if (!boxOverlaps(center, half, .{ corners[0], corners[1], corners[2] })) continue;
-        if (cache.len == capacity) return;
-        cache.buf[cache.len] = .{ .v = corners, .material = face.material };
-        cache.len += 1;
+        if (cache.count == capacity) return;
+        cache.buffer[cache.count] = .{ .vertices = corners, .material = face.material };
+        cache.count += 1;
     }
 }
 
@@ -292,17 +292,17 @@ pub fn rayCast(triangles: []const Triangle, start: V4, end: V4) ?Hit {
     var best: f32 = 1e38;
     var best_index: ?usize = null;
     for (triangles, 0..) |triangle, index| {
-        const fraction = hitFraction(start, ray, .{ triangle.v[0], triangle.v[1], triangle.v[2] }) orelse continue;
+        const fraction = hitFraction(start, ray, .{ triangle.vertices[0], triangle.vertices[1], triangle.vertices[2] }) orelse continue;
         if (best > fraction) {
             best = fraction;
             best_index = index;
         }
     }
     const triangle = triangles[best_index orelse return null];
-    const corner: V4 = triangle.v[0];
-    const unscaled_normal = body_model.cross(@as(V4, triangle.v[1]) - corner, @as(V4, triangle.v[2]) - corner);
+    const corner: V4 = triangle.vertices[0];
+    const unscaled_normal = body_model.cross(@as(V4, triangle.vertices[1]) - corner, @as(V4, triangle.vertices[2]) - corner);
     const squares = unscaled_normal * unscaled_normal;
-    return .{ .t = best, .normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[2]) + (squares[1] + squares[3])), .material = triangle.material };
+    return .{ .fraction = best, .normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[2]) + (squares[1] + squares[3])), .material = triangle.material };
 }
 
 pub const Push = extern struct { depth: f32 = 0, push: [4]f32 = .{ 0, 0, 0, 0 }, normal: [4]f32 = .{ 0, 0, 0, 0 }, material: u16 = none };
@@ -314,7 +314,7 @@ pub fn ellipsoid(triangles: []const Triangle, materials: [*]const Material, whee
     var result: Push = .{};
     for (triangles) |triangle| {
         if (!materials[triangle.material].ellipsoid) continue;
-        const corners = [3]V4{ triangle.v[0], triangle.v[1], triangle.v[2] };
+        const corners = [3]V4{ triangle.vertices[0], triangle.vertices[1], triangle.vertices[2] };
         const unscaled_normal = body_model.cross(corners[1] - corners[0], corners[2] - corners[0]);
         const squares = unscaled_normal * unscaled_normal;
         const unit_normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[2]) + (squares[1] + squares[3]));
@@ -339,10 +339,10 @@ pub fn ellipsoid(triangles: []const Triangle, materials: [*]const Material, whee
         const difference = center - closest;
         const difference_squares = difference * difference;
         const distance = @sqrt((difference_squares[0] + difference_squares[2]) + (difference_squares[1] + difference_squares[3]));
-        if (0.0001 > distance or distance > wheel.max_radius) continue;
+        if (0.0001 > distance or distance > wheel.maximum_radius) continue;
         var direction = difference / splat(distance);
         const cosine = @abs(dot4(side, direction));
-        const reach = if (cosine > wheel.critical_cos) wheel.width / cosine else wheel.radius / @sqrt(1 - cosine * cosine);
+        const reach = if (cosine > wheel.critical_cosine) wheel.width / cosine else wheel.radius / @sqrt(1 - cosine * cosine);
         const depth = reach - distance;
         if (0 > depth) continue;
         var along = dot4(direction, axis) * depth;
@@ -358,7 +358,7 @@ pub fn ellipsoid(triangles: []const Triangle, materials: [*]const Material, whee
 
 // 0xf7a880 RigidBody::calculateVelocityAtRelativePosition
 pub fn velocityAt(body: body_model.RigidBody, offset: V4) V4 {
-    return body_model.cross(body.angvel, offset) + @as(V4, body.vel);
+    return body_model.cross(body.angular_velocity, offset) + @as(V4, body.velocity);
 }
 
 // 0xf34430 SuspensionSystem::getBumpOffsetForSurface: value noise on a 256 x 256 lattice over x, z in wavelengths,

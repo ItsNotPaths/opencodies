@@ -32,7 +32,7 @@ pub const WheelView = extern struct {
     surface: [4]u8, // material under the hub, "----" off the mesh
 };
 
-pub const CarView = extern struct { engine_rpm: f32, wheels: [4]WheelView };
+pub const CarView = extern struct { engine_revolutions: f32, wheels: [4]WheelView };
 
 // a plain triangle list as a level, materials by code from a list of Material (sim/data/materials); no sea level (0)
 export fn sim_load_mesh(sim: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4]u8, count: u32, materials_path: [*:0]const u8) bool {
@@ -71,14 +71,14 @@ export fn view_car(sim: *Sim, out: *CarView) void {
     switch (sim.game) {
         .d3 => |*d3| viewD3(sim, d3.*, out),
         .dr1 => |*dr1| out.* = viewDr1(dr1.state, if (sim.world.track) |*track| track else null),
-        .fh => |*fh| out.* = viewFh(fh.params, fh.state),
+        .fh => |*fh| out.* = viewFh(fh.parameters, fh.state),
     }
 }
 
 // an FH car's top gear; -1 for the others
 export fn view_top_gear(sim: *const Sim) i32 {
     return switch (sim.game) {
-        .fh => |*fh| @intCast(fh.params.gearbox.top),
+        .fh => |*fh| @intCast(fh.parameters.gearbox.top),
         else => -1,
     };
 }
@@ -98,12 +98,12 @@ fn rpm(rate: f32) f32 {
 
 fn viewD3(sim: *Sim, state: force.State, out: *CarView) void {
     const body = state.body;
-    out.engine_rpm = rpm(state.engine.rate);
+    out.engine_revolutions = rpm(state.engine.rate);
     for (&out.wheels, state.wheels, sim.car.wheels) |*wheel_view, wheel, fitted| {
         const geometry = suspension.geometry(body, fitted, wheel.steer);
         const contact = suspension.contactPoint(geometry, wheel.travel);
         const speed = body_model.pointVelocity(body, contact);
-        const longitudinal, const lateral = .{ dot(speed, geometry.lon), dot(speed, geometry.lat) };
+        const longitudinal, const lateral = .{ dot(speed, geometry.longitudinal), dot(speed, geometry.lateral) };
         const rolling = @abs(longitudinal) > 0.5;
         wheel_view.* = .{
             .centre = fitted.rest_position + fitted.spring_axis * splat(wheel.travel),
@@ -121,7 +121,7 @@ fn viewD3(sim: *Sim, state: force.State, out: *CarView) void {
 }
 
 fn viewDr1(state: dr1_car.State, track: ?*const Mesh) CarView {
-    var out: CarView = .{ .engine_rpm = rpm(state.engine.rate), .wheels = undefined };
+    var out: CarView = .{ .engine_revolutions = rpm(state.engine.rate), .wheels = undefined };
     for (&out.wheels, state.wheels, state.data) |*wheel_view, wheel, data| {
         const V4 = @Vector(4, f32);
         const hub = @as(V4, wheel.rest_position) + @as(V4, data.spring_axis) * @as(V4, @splat(wheel.height)); // the drawn hub (wheel_transform)
@@ -142,7 +142,7 @@ fn viewDr1(state: dr1_car.State, track: ?*const Mesh) CarView {
 }
 
 fn viewFh(params: fh_car.Params, state: fh_car.State) CarView {
-    var out: CarView = .{ .engine_rpm = rpm(state.engine), .wheels = undefined };
+    var out: CarView = .{ .engine_revolutions = rpm(state.engine), .wheels = undefined };
     for (&out.wheels, state.wheels, params.wheels) |*wheel_view, wheel, fitted| {
         const result = wheel.out;
         wheel_view.* = .{

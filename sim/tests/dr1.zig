@@ -24,7 +24,7 @@ test "the sea level goes to the air density as whole mm" {
 }
 
 test "a contact on an undamaged lattice point gives 15 body masses per strength per metre" {
-    const point: dr1.softness.Point = .{ .pos = .{ 0, 0, 0, 1 }, .velocity = @splat(0), .min = .{ -0.1, -0.1, -0.1, 1 }, .max = .{ 0.1, 0.1, 0.1, 2 } };
+    const point: dr1.softness.Point = .{ .position = .{ 0, 0, 0, 1 }, .velocity = @splat(0), .minimum = .{ -0.1, -0.1, -0.1, 1 }, .maximum = .{ 0.1, 0.1, 0.1, 2 } };
     const absorbed = dr1.softness.absorbed(1200, &.{point}, 0.45, .{ 0, 0, 0, 1 }, .{ 0, 1, 0, 0 }, 0.05);
     try testing.expectEqual(@as(f32, 15 * 1200 / 2), absorbed.all);
     try testing.expectEqual(absorbed.all, absorbed.directional.?);
@@ -40,10 +40,10 @@ test "a harder impact scales the contact softness up; past the table the last en
 }
 
 test "the world moves the body by its end velocity" {
-    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 10, 20, 30, 1 } }, .vel = .{ 6, -3, 12, 0 }, .angvel = @splat(0) };
+    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 10, 20, 30, 1 } }, .velocity = .{ 6, -3, 12, 0 }, .angular_velocity = @splat(0) };
     dr1.body.integrateInWorld(&pose, 0.5);
     try testing.expectEqual([4]f32{ 13, 18.5, 36, 1 }, pose.rows[3]);
-    pose.angvel = .{ 0, 2, 0, 0 };
+    pose.angular_velocity = .{ 0, 2, 0, 0 };
     dr1.body.integrateInWorld(&pose, 0.25);
     const forward: V3 = .{ pose.rows[2][0], pose.rows[2][1], pose.rows[2][2] };
     try expectApproxEqAbs(@sin(@as(f32, 0.5)), forward[0], 1e-5); // half a radian of yaw
@@ -58,9 +58,9 @@ test "the hull pushes a car sunk into the ground out, and stops its fall" {
     const car = try coupe();
     var track = try dr1.mesh.Mesh.testQuad(allocator);
     defer track.deinit();
-    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .vel = .{ 0, -3, 0, 0 }, .angvel = @splat(0) };
+    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .velocity = .{ 0, -3, 0, 0 }, .angular_velocity = @splat(0) };
     dr1.world.collide(car.rigid(), car.hull.?, &pose, &track, 1.0 / 60.0);
-    try expect(pose.vel[1] > 0);
+    try expect(pose.velocity[1] > 0);
     try expect(pose.rows[3][1] > 0.1);
 }
 
@@ -106,10 +106,10 @@ test "the coupe drives forward in first and stops on the brake" {
     defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
     run(&sim, .{}, 2);
     run(&sim, .{ .throttle = 1, .gear = 1 }, 2);
-    const velocity = sim.game.dr1.state.body.vel;
+    const velocity = sim.game.dr1.state.body.velocity;
     try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.05 * velocity[2]);
     run(&sim, .{ .brake = 1, .gear = 1 }, 4);
-    try expectApproxEqAbs(0, sim.game.dr1.state.body.vel[2], 0.3);
+    try expectApproxEqAbs(0, sim.game.dr1.state.body.velocity[2], 0.3);
 }
 
 test "a saved car file loads back the same, over an older and longer file" {

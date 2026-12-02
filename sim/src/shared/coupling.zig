@@ -6,14 +6,14 @@ const V3 = vec.V3;
 const splat = vec.splat;
 const dot = vec.dot;
 
-pub const Response = extern struct { axis: [4]f32, lat: [4]f32, lon: [4]f32 }; // speed change at each wheel
+pub const Response = extern struct { axis: [4]f32, lateral: [4]f32, longitudinal: [4]f32 }; // speed change at each wheel
 
-pub const Frame = struct { point: V3, axis: V3, lat: V3, lon: V3, normal: V3, rolling: f32 }; // rolling: radius * spin
+pub const Frame = struct { point: V3, axis: V3, lateral: V3, longitudinal: V3, normal: V3, rolling: f32 }; // rolling: radius * spin
 
 pub const Rows = struct {
     axis_speed: f32, // body speed along the axis at the wheel
-    lat_speed: f32,
-    lon_slip: f32, // rolling speed minus r * spin
+    lateral_speed: f32,
+    longitudinal_slip: f32, // rolling speed minus r * spin
     response: [3]Response, // per unit impulse along axis, lat, lon at this wheel
     bottoming: [4]f32,
 };
@@ -25,19 +25,19 @@ pub fn rows(body: body_model.Body, state: body_model.State, wheels: [4]Frame) [4
     for (wheels, &out, &base) |wheel, *result, *velocity| {
         velocity.* = body_model.pointVelocity(state, wheel.point);
         result.axis_speed = dot(velocity.*, wheel.axis);
-        result.lat_speed = dot(velocity.*, wheel.lat);
-        result.lon_slip = dot(velocity.*, wheel.lon) - wheel.rolling;
+        result.lateral_speed = dot(velocity.*, wheel.lateral);
+        result.longitudinal_slip = dot(velocity.*, wheel.longitudinal) - wheel.rolling;
     }
     const difference = body.mass * 1e-4; // 0xf30680
     for (wheels, &out) |source, *result| {
-        for (&result.response, [3]V3{ source.axis, source.lat, source.lon }, 0..) |*response, direction, direction_index| {
+        for (&result.response, [3]V3{ source.axis, source.lateral, source.longitudinal }, 0..) |*response, direction, direction_index| {
             var probe = state;
-            body_model.applyImpulse(&probe, body, splat(difference) * direction, source.point - state.pos);
+            body_model.applyImpulse(&probe, body, splat(difference) * direction, source.point - state.position);
             for (wheels, out, base, 0..) |wheel, baseline, base_velocity, wheel_index| {
                 const velocity = body_model.pointVelocity(probe, wheel.point);
                 response.axis[wheel_index] = (dot(velocity, wheel.axis) - baseline.axis_speed) * (1 / difference);
-                response.lat[wheel_index] = (dot(velocity, wheel.lat) - baseline.lat_speed) * (1 / difference);
-                response.lon[wheel_index] = ((dot(velocity, wheel.lon) - wheel.rolling) - baseline.lon_slip) * (1 / difference);
+                response.lateral[wheel_index] = (dot(velocity, wheel.lateral) - baseline.lateral_speed) * (1 / difference);
+                response.longitudinal[wheel_index] = ((dot(velocity, wheel.longitudinal) - wheel.rolling) - baseline.longitudinal_slip) * (1 / difference);
                 if (direction_index == 0) result.bottoming[wheel_index] = bottoming((velocity - base_velocity) * splat(1 / difference), wheel.axis, source.normal);
             }
         }

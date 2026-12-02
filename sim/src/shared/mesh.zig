@@ -7,7 +7,7 @@ const splat = vec.splat;
 const dot = vec.dot;
 const cross = vec.cross;
 
-pub const Hit = struct { t: f32, normal: V3, material: *const Material }; // t along from -> to
+pub const Hit = struct { fraction: f32, normal: V3, material: *const Material }; // t along from -> to
 
 pub const Triangle = struct {
     corners: [3]V3,
@@ -38,7 +38,7 @@ pub const Mesh = struct {
     triangles: []Triangle,
     materials: []Material, // by material index, as the car's step reads them (sim.zig Sim.fitLevel)
     cells: std.AutoHashMapUnmanaged(Cell, Range) = .empty,
-    refs: []u32 = &.{}, // triangle indices, grouped by cell
+    references: []u32 = &.{}, // triangle indices, grouped by cell
 
     pub fn init(allocator: std.mem.Allocator, triangles: []const Triangle, materials: []const Material) !Mesh {
         var mesh: Mesh = .{ .arena = .init(allocator), .triangles = &.{}, .materials = &.{} };
@@ -55,25 +55,25 @@ pub const Mesh = struct {
     }
 
     fn bin(mesh: *Mesh, allocator: std.mem.Allocator) !void {
-        const Ref = struct { cell: Cell, tri: u32 };
+        const Ref = struct { cell: Cell, triangle: u32 };
         var refs: std.ArrayList(Ref) = .empty;
         defer refs.deinit(allocator);
         for (mesh.triangles, 0..) |triangle, triangle_index| {
             var cells = Cells.init(cellSpan(triangle));
-            while (cells.next()) |cell| try refs.append(allocator, .{ .cell = cell, .tri = @intCast(triangle_index) });
+            while (cells.next()) |cell| try refs.append(allocator, .{ .cell = cell, .triangle = @intCast(triangle_index) });
         }
         std.mem.sort(Ref, refs.items, {}, struct {
             fn less(_: void, left: Ref, right: Ref) bool {
                 if (left.cell[1] != right.cell[1]) return left.cell[1] < right.cell[1];
                 if (left.cell[0] != right.cell[0]) return left.cell[0] < right.cell[0];
-                return left.tri < right.tri;
+                return left.triangle < right.triangle;
             }
         }.less);
         const arena_allocator = mesh.arena.allocator();
-        mesh.refs = try arena_allocator.alloc(u32, refs.items.len);
+        mesh.references = try arena_allocator.alloc(u32, refs.items.len);
         var start: u32 = 0;
-        for (refs.items, mesh.refs, 0..) |ref, *out, ref_index| {
-            out.* = ref.tri;
+        for (refs.items, mesh.references, 0..) |ref, *out, ref_index| {
+            out.* = ref.triangle;
             const last = ref_index + 1 == refs.items.len or !std.meta.eql(refs.items[ref_index + 1].cell, ref.cell);
             if (!last) continue;
             try mesh.cells.put(arena_allocator, ref.cell, .{ .start = start, .end = @intCast(ref_index + 1) });
@@ -83,21 +83,21 @@ pub const Mesh = struct {
 
     fn inCell(mesh: Mesh, cell: Cell) []const u32 {
         const range = mesh.cells.get(cell) orelse return &.{};
-        return mesh.refs[range.start..range.end];
+        return mesh.references[range.start..range.end];
     }
 
     // 0x7e9340 without the quadtree: the nearest hit over the whole ray; the lower triangle index wins a tie
     pub fn raycast(mesh: Mesh, from: V3, to: V3) ?Hit {
         const ray = to - from;
-        var best: ?struct { t: f32, tri: u32 } = null;
+        var best: ?struct { fraction: f32, triangle: u32 } = null;
         var cells = Cells.init(.{ cellOf(@min(from, to)), cellOf(@max(from, to)) });
         while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
             const fraction = hitFraction(from, ray, mesh.triangles[triangle_index].corners) orelse continue;
-            if (best == null or fraction < best.?.t or (fraction == best.?.t and triangle_index < best.?.tri)) best = .{ .t = fraction, .tri = triangle_index };
+            if (best == null or fraction < best.?.fraction or (fraction == best.?.fraction and triangle_index < best.?.triangle)) best = .{ .fraction = fraction, .triangle = triangle_index };
         };
         const chosen = best orelse return null;
-        const triangle = mesh.triangles[chosen.tri];
-        return .{ .t = chosen.t, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
+        const triangle = mesh.triangles[chosen.triangle];
+        return .{ .fraction = chosen.fraction, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
     }
 
     // the triangles whose box meets lo..hi, each once, by cell and then index
@@ -130,19 +130,19 @@ pub const Mesh = struct {
 
 // the cells of a box, z rows of x
 const Cells = struct {
-    lo: Cell,
-    hi: Cell,
+    low: Cell,
+    high: Cell,
     at: Cell,
 
     fn init(box: [2]Cell) Cells {
-        return .{ .lo = box[0], .hi = box[1], .at = box[0] };
+        return .{ .low = box[0], .high = box[1], .at = box[0] };
     }
 
     fn next(cells: *Cells) ?Cell {
-        if (cells.at[1] > cells.hi[1]) return null;
+        if (cells.at[1] > cells.high[1]) return null;
         const out = cells.at;
         cells.at[0] += 1;
-        if (cells.at[0] > cells.hi[0]) cells.at = .{ cells.lo[0], cells.at[1] + 1 };
+        if (cells.at[0] > cells.high[0]) cells.at = .{ cells.low[0], cells.at[1] + 1 };
         return out;
     }
 };

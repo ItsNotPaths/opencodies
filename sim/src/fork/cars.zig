@@ -16,7 +16,7 @@ pub const friction = 0.2;
 
 pub const Car = struct { body: body_model.Body, hull: chassis.Hull, state: *body_model.State };
 
-pub const Pair = struct { a: u16, b: u16, contact: chassis.Contact }; // a < b; contact.normal: the way out for a; depth < 0: a gap
+pub const Pair = struct { first: u16, second: u16, contact: chassis.Contact }; // a < b; contact.normal: the way out for a; depth < 0: a gap
 
 pub const max_cars = 8; // a lobby
 pub const per_pair = 8; // contacts a car pair keeps
@@ -25,7 +25,7 @@ pub const max_pairs = max_hits * per_pair; // every pair fits
 
 // a car pair that the solve pushed apart: impulse N s, the sum of its normal rows; speed m/s, closing along the mean
 // normal before the solve
-pub const Hit = extern struct { a: u32, b: u32, impulse: f32, speed: f32 };
+pub const Hit = extern struct { first: u32, second: u32, impulse: f32, speed: f32 };
 
 const max_corners = 1024; // all pieces of a hull
 const merge = 0.05; // m, a contact this close to a kept one of its pair merges into it, the deeper stays
@@ -68,7 +68,7 @@ pub fn collide(cars: []const Car, out: []Pair, dt: f32) []Pair {
                     if (!overlaps(bounds(corners_a, reach), bounds(corners_b, 0))) continue;
                     var candidate = contact(corners_a, corners_b, all_a, all_b, axes, car_b.hull.margin, range, reach) orelse continue;
                     candidate.piece = @intCast(piece_index);
-                    const pair: Pair = .{ .a = @intCast(index_a), .b = @intCast(index_b), .contact = candidate };
+                    const pair: Pair = .{ .first = @intCast(index_a), .second = @intCast(index_b), .contact = candidate };
                     const kept = out[first..count];
                     if (close(kept, candidate.point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
                         if (candidate.depth > old.contact.depth) old.* = pair;
@@ -101,20 +101,20 @@ fn shallowest(kept: []Pair) *Pair {
 
 // m/s, a bound on how fast any two points of the cars approach
 fn closing(car_a: Car, all_a: []const V3, car_b: Car, all_b: []const V3) f32 {
-    const relative_velocity = car_a.state.vel - car_b.state.vel;
+    const relative_velocity = car_a.state.velocity - car_b.state.velocity;
     return @sqrt(dot(relative_velocity, relative_velocity)) + spinSpeed(car_a, all_a) + spinSpeed(car_b, all_b);
 }
 
 fn spinSpeed(car: Car, corners: []const V3) f32 {
     var far: f32 = 0;
-    for (corners) |corner| far = @max(far, dot(corner - car.state.pos, corner - car.state.pos));
-    return @sqrt(dot(car.state.angvel, car.state.angvel) * far);
+    for (corners) |corner| far = @max(far, dot(corner - car.state.position, corner - car.state.position));
+    return @sqrt(dot(car.state.angular_velocity, car.state.angular_velocity) * far);
 }
 
 fn place(car: Car, buffer: *[max_corners]V3) []V3 {
     var count: usize = 0;
     for (car.hull.pieces) |piece| for (piece) |corner| {
-        buffer[count] = vec.toWorld(car.state.axes, corner) + car.state.pos;
+        buffer[count] = vec.toWorld(car.state.axes, corner) + car.state.position;
         count += 1;
     };
     return buffer[0..count];
@@ -142,7 +142,7 @@ fn contact(corners_a: []const V3, corners_b: []const V3, hull_a: []const V3, hul
     const near = gjk.closest(corners_b, corners_a);
     if (near.distance >= reach) return null;
     const normal, const depth = if (near.distance > 1e-4)
-        .{ (near.b - near.a) / splat(near.distance), range - near.distance }
+        .{ (near.second - near.first) / splat(near.distance), range - near.distance }
     else normal_and_depth: {
         const escape = way(hull_a, hull_b, axes);
         break :normal_and_depth .{ escape, range - gap(corners_a, corners_b, escape) };
@@ -205,17 +205,17 @@ pub fn solve(cars: []const Car, pairs: []const Pair, dt: f32, out: *[max_hits]Hi
     var patches: [max_pairs]Patch = undefined;
     var patch_count: usize = 0;
     for (pairs, rows[0..pairs.len], 0..) |pair, *row, pair_index| {
-        const car_a = cars[pair.a];
-        const car_b = cars[pair.b];
+        const car_a = cars[pair.first];
+        const car_b = cars[pair.second];
         const pair_contact = pair.contact;
         row.* = .at(pair, car_a.state.*, car_b.state.*, pair_contact.point, pair_contact.normal);
         if (pair_contact.depth < 0) {
-            row.rhs = pair_contact.depth / dt; // a gap: stop only the approach that closes it in the next step
+            row.target = pair_contact.depth / dt; // a gap: stop only the approach that closes it in the next step
         } else {
-            row.rhs = @min(error_reduction / dt * @max(pair_contact.depth - slop, 0), max_push);
-            row.cfm = constraint_mixing / (dt * car_a.body.mass * car_b.body.mass / (car_a.body.mass + car_b.body.mass)); // the reduced mass
+            row.target = @min(error_reduction / dt * @max(pair_contact.depth - slop, 0), max_push);
+            row.constraint_mixing = constraint_mixing / (dt * car_a.body.mass * car_b.body.mass / (car_a.body.mass + car_b.body.mass)); // the reduced mass
         }
-        if (pair_index == 0 or pair.a != pairs[pair_index - 1].a or pair.b != pairs[pair_index - 1].b) {
+        if (pair_index == 0 or pair.first != pairs[pair_index - 1].first or pair.second != pairs[pair_index - 1].second) {
             patches[patch_count] = .{ .from = pair_index, .to = pair_index };
             patch_count += 1;
         }
@@ -225,7 +225,7 @@ pub fn solve(cars: []const Car, pairs: []const Pair, dt: f32, out: *[max_hits]Hi
     for (0..iterations) |_| for (patches[0..patch_count]) |*patch| {
         var pressed: f32 = 0;
         for (rows[patch.from..patch.to]) |*row| {
-            row.relax(cars, 0, row.hi);
+            row.relax(cars, 0, row.high);
             pressed += row.sum;
         }
         for (&patch.rows) |*row| row.relax(cars, -friction * pressed, friction * pressed);
@@ -237,7 +237,7 @@ pub fn solve(cars: []const Car, pairs: []const Pair, dt: f32, out: *[max_hits]Hi
         for (rows[patch.from..patch.to]) |row| impulse += row.sum;
         if (impulse <= 0) continue;
         const pair = pairs[patch.from];
-        out[count] = .{ .a = pair.a, .b = pair.b, .impulse = impulse, .speed = patch.speed };
+        out[count] = .{ .first = pair.first, .second = pair.second, .impulse = impulse, .speed = patch.speed };
         count += 1;
     }
     return out[0..count];
@@ -245,34 +245,34 @@ pub fn solve(cars: []const Car, pairs: []const Pair, dt: f32, out: *[max_hits]Hi
 
 // one row on two cars: dot(lin, v_a - v_b) + dot(ang_a, w_a) + dot(ang_b, w_b); impulses equal and opposite
 const Row = struct {
-    a: u16,
-    b: u16,
-    lin: V3,
-    ang_a: V3,
-    ang_b: V3,
-    rhs: f32 = 0, // target speed
-    cfm: f32 = 0,
-    hi: f32 = std.math.inf(f32),
+    first: u16,
+    second: u16,
+    linear: V3,
+    angular_first: V3,
+    angular_second: V3,
+    target: f32 = 0, // target speed
+    constraint_mixing: f32 = 0,
+    high: f32 = std.math.inf(f32),
     sum: f32 = 0,
 
     fn at(pair: Pair, state_a: body_model.State, state_b: body_model.State, point: V3, direction: V3) Row {
-        return .{ .a = pair.a, .b = pair.b, .lin = direction, .ang_a = cross(point - state_a.pos, direction), .ang_b = cross(direction, point - state_b.pos) };
+        return .{ .first = pair.first, .second = pair.second, .linear = direction, .angular_first = cross(point - state_a.position, direction), .angular_second = cross(direction, point - state_b.position) };
     }
 
     // a projected Gauss-Seidel step, as chassis
     fn relax(row: *Row, cars: []const Car, low: f32, high: f32) void {
-        const car_a = cars[row.a];
-        const car_b = cars[row.b];
-        const turn_a = inverseInertia(car_a.body, car_a.state.*, row.ang_a);
-        const turn_b = inverseInertia(car_b.body, car_b.state.*, row.ang_b);
-        const denominator = dot(row.lin, row.lin) * (1 / car_a.body.mass + 1 / car_b.body.mass) + dot(row.ang_a, turn_a) + dot(row.ang_b, turn_b);
-        const speed = dot(row.lin, car_a.state.vel - car_b.state.vel) + dot(row.ang_a, car_a.state.angvel) + dot(row.ang_b, car_b.state.angvel);
-        const total = std.math.clamp(row.sum + (row.rhs - speed - row.cfm * row.sum) / (denominator + row.cfm), low, high);
+        const car_a = cars[row.first];
+        const car_b = cars[row.second];
+        const turn_a = inverseInertia(car_a.body, car_a.state.*, row.angular_first);
+        const turn_b = inverseInertia(car_b.body, car_b.state.*, row.angular_second);
+        const denominator = dot(row.linear, row.linear) * (1 / car_a.body.mass + 1 / car_b.body.mass) + dot(row.angular_first, turn_a) + dot(row.angular_second, turn_b);
+        const speed = dot(row.linear, car_a.state.velocity - car_b.state.velocity) + dot(row.angular_first, car_a.state.angular_velocity) + dot(row.angular_second, car_b.state.angular_velocity);
+        const total = std.math.clamp(row.sum + (row.target - speed - row.constraint_mixing * row.sum) / (denominator + row.constraint_mixing), low, high);
         const change = total - row.sum;
-        car_a.state.vel += row.lin * splat(change / car_a.body.mass);
-        car_a.state.angvel += turn_a * splat(change);
-        car_b.state.vel -= row.lin * splat(change / car_b.body.mass);
-        car_b.state.angvel += turn_b * splat(change);
+        car_a.state.velocity += row.linear * splat(change / car_a.body.mass);
+        car_a.state.angular_velocity += turn_a * splat(change);
+        car_b.state.velocity -= row.linear * splat(change / car_b.body.mass);
+        car_b.state.angular_velocity += turn_b * splat(change);
         row.sum = total;
     }
 };
@@ -299,11 +299,11 @@ const Patch = struct {
         const axis: V3 = if (@abs(normal[1]) <= 0.707) .{ 0, 1, 0 } else .{ 1, 0, 0 };
         const slide = vec.normalize(cross(axis, normal));
         const pair = own[0];
-        const state_a = cars[pair.a].state.*;
-        const state_b = cars[pair.b].state.*;
+        const state_a = cars[pair.first].state.*;
+        const state_b = cars[pair.second].state.*;
         patch.speed = dot(normal, body_model.pointVelocity(state_b, point) - body_model.pointVelocity(state_a, point));
         patch.rows = .{
-            .{ .a = pair.a, .b = pair.b, .lin = splat(0), .ang_a = normal, .ang_b = -normal },
+            .{ .first = pair.first, .second = pair.second, .linear = splat(0), .angular_first = normal, .angular_second = -normal },
             .at(pair, state_a, state_b, point, slide),
             .at(pair, state_a, state_b, point, cross(slide, normal)),
         };
@@ -320,8 +320,8 @@ fn project(cars: []const Car, pairs: []const Pair) void {
     var rows: [max_pairs]Row = undefined;
     var deep = false;
     for (pairs, rows[0..pairs.len]) |pair, *row| {
-        row.* = .at(pair, cars[pair.a].state.*, cars[pair.b].state.*, pair.contact.point, pair.contact.normal);
-        row.rhs = if (pair.contact.depth < 0) pair.contact.depth else @max(pair.contact.depth - project_slop, 0); // a gap may close
+        row.* = .at(pair, cars[pair.first].state.*, cars[pair.second].state.*, pair.contact.point, pair.contact.normal);
+        row.target = if (pair.contact.depth < 0) pair.contact.depth else @max(pair.contact.depth - project_slop, 0); // a gap may close
         deep = deep or pair.contact.depth >= project_slop;
     }
     if (!deep) return;
@@ -329,14 +329,14 @@ fn project(cars: []const Car, pairs: []const Pair) void {
     var ghosts: [max_cars]Car = undefined;
     for (cars, moved[0..cars.len], ghosts[0..cars.len]) |car, *moved_state, *ghost| {
         moved_state.* = car.state.*;
-        moved_state.vel = splat(0);
-        moved_state.angvel = splat(0);
+        moved_state.velocity = splat(0);
+        moved_state.angular_velocity = splat(0);
         ghost.* = .{ .body = car.body, .hull = car.hull, .state = moved_state };
     }
-    for (0..project_iterations) |_| for (rows[0..pairs.len]) |*row| row.relax(ghosts[0..cars.len], 0, row.hi);
+    for (0..project_iterations) |_| for (rows[0..pairs.len]) |*row| row.relax(ghosts[0..cars.len], 0, row.high);
     for (cars, moved[0..cars.len]) |car, moved_state| {
         const pushed = body_model.advance(moved_state, 1);
-        car.state.pos = pushed.pos;
+        car.state.position = pushed.position;
         car.state.axes = pushed.axes;
     }
 }

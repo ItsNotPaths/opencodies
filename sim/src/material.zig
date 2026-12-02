@@ -66,7 +66,7 @@ pub const CurveGrip = struct {
     peak_slip_angle: f32, // rad
     rear: f32, // times the rear tyres' friction
     handbrake: f32, // share of the grip a locked handbraked tyre keeps
-    min_arcade: f32, // the least blend toward the arcade curves
+    minimum_arcade: f32, // the least blend toward the arcade curves
 };
 
 // the road noise under the tyre
@@ -101,15 +101,15 @@ pub const Drag = extern struct { speed: f32 = 0, coefficient: f32 = 0 };
 
 // the tyre in loose ground: drag coefficients by slip, how deep it sinks, how hard the surface pushes back
 pub const Loose = struct {
-    coeff_high: f32, // past the peak slip ratio
-    coeff_mid: f32,
-    coeff_low: f32, // braking past the peak
-    coeff_long: f32,
-    max_depth: f32, // m the tyre sinks
-    max_force_per_normal: f32,
+    coefficient_high: f32, // past the peak slip ratio
+    coefficient_mid: f32,
+    coefficient_low: f32, // braking past the peak
+    coefficient_longitudinal: f32,
+    maximum_depth: f32, // m the tyre sinks
+    maximum_force_per_normal: f32,
     resists_torque_factor: f32,
     density: f32,
-    depth_vs_weight: f32,
+    depth_by_weight: f32,
     velocity_limit: f32,
 };
 

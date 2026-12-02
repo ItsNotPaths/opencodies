@@ -22,17 +22,17 @@ pub const Turbo = extern struct {
     outlet_pressure_cap: f32,
     inertia: f32, // +0x4c
     inlet_rate: f32, // +0x5c
-    sqr_factor: f32,
+    square_factor: f32,
     outlet_input_rate: f32, // +0x64
-    rpm_for_boost: f32, // +0x28 m_engineRPMForBoost
-    spool_rpm_for_boost: f32, // +0x2c
-    spool_rpm_max: f32, // +0x30
-    max_boost: f32, // +0x50 m_maxBoostBar
+    revolutions_for_boost: f32, // +0x28 m_engineRPMForBoost
+    spool_revolutions_for_boost: f32, // +0x2c
+    spool_revolutions_maximum: f32, // +0x30
+    maximum_boost: f32, // +0x50 m_maxBoostBar
     peak: f32, // +0x54 m_peakEngine
 };
 
 pub const Starter = extern struct {
-    max_torque: f32, // E+0x19c
+    maximum_torque: f32, // E+0x19c
     on: bool, // +0x1a0
     strength: f32, // +0x1a4 current strength multiple, rolled while cranking slowly
     weight: f32, // +0x1a8: how much of the torque the starter sets, 0..1
@@ -49,13 +49,13 @@ pub const Engine = extern struct {
     friction: f32, // [3]
     friction_drive: f32, // [4] the part the clutch takes away
     torque: [32]f32, // [5..36] N m, every rev_step rad/s
-    rev_limit: f32, // [37] rad/s
+    revolution_limit: f32, // [37] rad/s
     restrictor: f32, // [38] restricted inlet air flow
-    rev_step: f32, // setup+0x4c8 m_powerRevsGraphScale (car+0x6b88)
+    revolution_step: f32, // setup+0x4c8 m_powerRevsGraphScale (car+0x6b88)
 
     throttle: f32, // E+0x178
     damaged_cutoff: f32, // +0x17c: time left of a damage cutout
-    since_rev_cut: f32, // +0x184
+    since_revolution_cut: f32, // +0x184
     cutout_frequency: f32, // +0x188
     power_scale: f32,
     exhaust_damage: f32, // +0x190
@@ -65,8 +65,8 @@ pub const Engine = extern struct {
     wobble: [2]f32, // +0x1bc visual: value, rate
     delayed_rate: f32, // +0x1c4
     exhaust_wobble: [2]f32, // +0x1c8
-    overrev: f32, // +0x1d0
-    max_power: f32, // +0x1e8: in first gear rolling backwards
+    over_revolution: f32, // +0x1d0
+    maximum_power: f32, // +0x1e8: in first gear rolling backwards
     rate: f32, // +0x1f4 m_rotationRateSmoothed: set before each update, cleared by it
     previous_rate: f32, // +0x1f8
     difficulty: f32, // +0x200 m_difficultyPowerMultiple
@@ -75,7 +75,7 @@ pub const Engine = extern struct {
     upside_down: f32, // +0x218 seconds
     horse_power: f32, // +0x224
     load: f32, // +0x198 m_load: 0..1
-    max_torque: f32, // +0x1e0
+    maximum_torque: f32, // +0x1e0
     applied_torque: f32, // +0x21c: the torque into the crank's inertia
     current_torque: f32, // +0x220
     turbo: Turbo, // +0x110
@@ -93,7 +93,7 @@ pub const Motion = extern struct {
 pub fn update(engine: *Engine, car: Motion, dt: f32, clutch: f32, external_pressure: f32) f32 {
     const velocity: body.V4 = car.velocity;
     if (0 > car.up[1] and body.dot4(velocity, car.up) > -0.5) engine.upside_down = dt + engine.upside_down else engine.upside_down = 0;
-    engine.since_rev_cut = engine.since_rev_cut + dt;
+    engine.since_revolution_cut = engine.since_revolution_cut + dt;
     updateDamage(engine, dt);
     updateStarter(engine, dt);
 
@@ -109,13 +109,13 @@ pub fn update(engine: *Engine, car: Motion, dt: f32, clutch: f32, external_press
 
     const stall = engine.inertia * -rate / dt;
     var curve_torque = power(engine.*, car, throttle, clutch) / math.maxss(20, @abs(rate));
-    curve_torque = curve_torque + (engine.starter.max_torque - curve_torque) * engine.starter.weight;
+    curve_torque = curve_torque + (engine.starter.maximum_torque - curve_torque) * engine.starter.weight;
     const torque = math.maxss(curve_torque, stall);
     const out_power = torque * rate;
 
     if (engine.fuel.tank) {
-        const rev_load = rate * 0.5 / engine.rev_limit + 0.5;
-        const burn_rate: f32 = if (0.3 > engine.since_rev_cut) 1.5 else 0.8 * engine.throttle + 0.2;
+        const rev_load = rate * 0.5 / engine.revolution_limit + 0.5;
+        const burn_rate: f32 = if (0.3 > engine.since_revolution_cut) 1.5 else 0.8 * engine.throttle + 0.2;
         const fuel = engine.fuel.current - burn_rate * rev_load * dt;
         engine.fuel.current = if (0 < fuel) fuel else 0;
     }
@@ -137,7 +137,7 @@ pub fn update(engine: *Engine, car: Motion, dt: f32, clutch: f32, external_press
 // 0xf1b500 Engine::computePower: the curve power and the friction at the smoothed rate, before the divide by it
 pub fn power(engine: Engine, car: Motion, throttle: f32, clutch: f32) f32 {
     const rate = engine.rate;
-    var curve_power = if (car.gear == 1 and 0 > body.dot4(car.velocity, car.forward)) engine.max_power else powerAt(engine, rate);
+    var curve_power = if (car.gear == 1 and 0 > body.dot4(car.velocity, car.forward)) engine.maximum_power else powerAt(engine, rate);
     curve_power = curve_power * engine.power_scale;
     curve_power = curve_power * engine.difficulty;
     if (engine.fuel.tank) curve_power = curve_power / ((engine.fuel.full_tank_weight * engine.fuel.current) / engine.fuel.capacity + 1);
@@ -160,7 +160,7 @@ pub fn frictionAt(engine: Engine, rate: f32, clutch: f32) f32 {
     const engaged = ((1 - clutch) * engine.friction_drive + engine.friction) * 3000 * engine.drift_friction[0] * engine.drift_friction[1];
     const idle_excess = math.maxss(0, (@abs(rate - engine.idle) - 1) / 30);
     const rate_scaled = rate / 30;
-    const factor = if (rate > engine.idle) -math.minss(rate_scaled, idle_excess) else if (0.8 * engine.idle > rate) (engine.idle - engine.rev_limit) / 30 else math.minss(rate_scaled, idle_excess);
+    const factor = if (rate > engine.idle) -math.minss(rate_scaled, idle_excess) else if (0.8 * engine.idle > rate) (engine.idle - engine.revolution_limit) / 30 else math.minss(rate_scaled, idle_excess);
     return engaged * (engine.inertia / 0.2) * factor;
 }
 
@@ -170,7 +170,7 @@ fn below1(value: f32) f32 {
 
 // 0xf17160 Engine::getPowerAtRotationRate: the torque curve (stretched by exhaust damage) times the rate
 pub fn powerAt(engine: Engine, rate: f32) f32 {
-    const position = (0.25 * engine.exhaust_damage + 1) * rate / engine.rev_step;
+    const position = (0.25 * engine.exhaust_damage + 1) * rate / engine.revolution_step;
     if (position > 31 or 0 > position) return 0;
     const whole = math.truncate(position);
     const index: usize = @intCast(std.math.clamp(whole, 0, 30));
@@ -188,14 +188,14 @@ fn updateDamage(engine: *Engine, dt: f32) void {
             if (cutout_time > engine.damaged_cutoff) engine.damaged_cutoff = cutout_time;
         }
     }
-    const overrev_ratio = math.minss(engine.rate, engine.rev_limit * 1.1) / (1.05 * engine.rev_limit);
-    engine.overrev = if (1 <= overrev_ratio) overrev_ratio else 0;
+    const overrev_ratio = math.minss(engine.rate, engine.revolution_limit * 1.1) / (1.05 * engine.revolution_limit);
+    engine.over_revolution = if (1 <= overrev_ratio) overrev_ratio else 0;
 }
 
 // 0xf1abd0 Engine::updateStarterMotor: the weight ramps toward 1 while cranking below 1.25 idle
 fn updateStarter(engine: *Engine, dt: f32) void {
     const starter = &engine.starter;
-    starter.max_torque = engine.inertia * engine.idle / starter.time_scale * starter.strength * engine.starter_strength;
+    starter.maximum_torque = engine.inertia * engine.idle / starter.time_scale * starter.strength * engine.starter_strength;
     var target: f32 = 0;
     if (starter.on and engine.idle * 1.25 > engine.rate) {
         target = 1;
@@ -239,16 +239,16 @@ fn wobble(state: *u32, pair: *[2]f32, dt: f32, rate_scale: f32) void {
 // 0xedd3e0 Engine::Turbo::estimateAirPressureAtEngineRate: the boost the turbo settles at for an engine rate
 pub fn estimatePressure(turbo: Turbo, rate: f32, external: f32, restricted: f32) f32 {
     const pi = std.math.pi;
-    const boost_rate = turbo.rpm_for_boost * pi / 30;
-    const spool_max = turbo.spool_rpm_max * pi / 30;
-    const spool = pi * turbo.spool_rpm_for_boost / 30;
-    const spool_cap = math.minss(spool_max, turbo.peak * turbo.spool_rpm_for_boost / turbo.rpm_for_boost);
-    const at_boost = math.minss(turbo.spool_rpm_max * boost_rate / turbo.spool_rpm_for_boost, turbo.peak);
+    const boost_rate = turbo.revolutions_for_boost * pi / 30;
+    const spool_max = turbo.spool_revolutions_maximum * pi / 30;
+    const spool = pi * turbo.spool_revolutions_for_boost / 30;
+    const spool_cap = math.minss(spool_max, turbo.peak * turbo.spool_revolutions_for_boost / turbo.revolutions_for_boost);
+    const at_boost = math.minss(turbo.spool_revolutions_maximum * boost_rate / turbo.spool_revolutions_for_boost, turbo.peak);
     const keep = turbo.outlet_volume / (at_boost * 0.001 * turbo.capacity + turbo.outlet_volume);
     const flow = spool_cap * 0.001 * boost_rate * turbo.capacity / (turbo.outlet_volume * spool);
-    const ratio = (1 - keep) * (turbo.max_boost + 1) / (flow * keep);
+    const ratio = (1 - keep) * (turbo.maximum_boost + 1) / (flow * keep);
     const curve_factor = (1 - ratio) / (ratio * spool * spool - spool_cap * spool_cap);
-    const shaft_rate = math.maxss(turbo.spool_rpm_for_boost * rate / turbo.rpm_for_boost, 0);
+    const shaft_rate = math.maxss(turbo.spool_revolutions_for_boost * rate / turbo.revolutions_for_boost, 0);
     const exhaust = shaft_rate * (boost_rate * turbo.capacity / ((1 + spool * curve_factor * spool) * spool));
     const sqr = (curve_factor * shaft_rate * shaft_rate + external) / external;
     const drawn = (if (exhaust > restricted) restricted else math.maxss(exhaust, -restricted)) * 0.001;
@@ -287,7 +287,7 @@ fn updateTurbo(turbo: *Turbo, dt: f32, rate: f32, throttle: f32, external: f32, 
     while (true) {
         inlet = (inlet + inflow) * (turbo.inlet_volume / (shaft * 0.001 * turbo.inlet_rate + turbo.inlet_volume));
         inlet = math.maxss(floor, inlet);
-        ratio = (turbo.sqr_factor * shaft * shaft + external) / external;
+        ratio = (turbo.square_factor * shaft * shaft + external) / external;
         const exhaust = math.minss(turbo.outlet_input_rate * shaft, restricted);
         outlet = (outlet + exhaust * 0.001 * external * ratio / turbo.outlet_volume) * outlet_keep;
         outlet = math.maxss(floor, outlet);

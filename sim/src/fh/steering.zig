@@ -8,7 +8,7 @@ pub const curve_speed = 67.056; // m/s of the last lock sample
 pub const samples = 32;
 
 pub const Params = struct {
-    max: f32, // rad
+    maximum: f32, // rad
     lock: [samples]f32, // rad by speed over 0..curve_speed
     rates: ?SpeedSteering, // null: the wheels follow the input at once
 };
@@ -43,17 +43,17 @@ fn toward(state: *State, goal: f32, max_rate: f32, ramp: f32, substep: f32) f32 
 // front_slip: the front tyres' normalized slip angle, load-weighted; opposed: a front tyre slips against the turn
 pub fn rate(params: Params, state: *State, input: f32, forward_speed: f32, speed: f32, front_slip: f32, opposed: bool, substep: f32) f32 {
     const rates = params.rates orelse {
-        state.rate = (std.math.clamp(input, -1, 1) * params.max - state.angle) / substep;
+        state.rate = (std.math.clamp(input, -1, 1) * params.maximum - state.angle) / substep;
         return state.rate;
     };
     if (forward_speed < 2 or opposed or input * state.angle < 0 or (state.angle == 0 and input == 0)) {
-        const goal = params.max * input;
+        const goal = params.maximum * input;
         const away = @abs(goal) > @abs(state.angle);
         const max_rate = if (away) rates.turn_rate else rates.return_rate;
         state.peak_offset = 0;
         return toward(state, goal, max_rate, max_rate / rates.rate_ramp, substep);
     }
-    const limit = std.math.clamp(lockAt(params, speed), @min(rates.min_lock, params.max), @max(rates.min_lock, params.max));
+    const limit = std.math.clamp(lockAt(params, speed), @min(rates.minimum_lock, params.maximum), @max(rates.minimum_lock, params.maximum));
     const target = input * limit;
     const clamped_speed = std.math.clamp(speed, rates.slow_speed, rates.fast_speed);
     const ratio = lockAt(params, clamped_speed) / lockAt(params, rates.slow_speed);
@@ -64,10 +64,10 @@ pub fn rate(params: Params, state: *State, input: f32, forward_speed: f32, speed
         max_rate = @min(max_rate, rates.find_peak_rate);
         state.peak_offset += std.math.sign(target) * max_rate * substep;
     } else if (!full) state.peak_offset = 0;
-    var goal = std.math.clamp(target + state.peak_offset, -params.max, params.max);
+    var goal = std.math.clamp(target + state.peak_offset, -params.maximum, params.maximum);
     if (full and @abs(goal) < @abs(state.angle) and goal * state.angle > 0) goal = state.angle;
     if (@abs(front_slip) >= 1.2 and state.angle * front_slip > 0) {
-        const slip_limit = @max(@abs(state.angle), rates.min_lock);
+        const slip_limit = @max(@abs(state.angle), rates.minimum_lock);
         goal = std.math.clamp(goal, -slip_limit, slip_limit);
     }
     return toward(state, goal, max_rate, max_rate / rates.rate_ramp, substep);

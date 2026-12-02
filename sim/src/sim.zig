@@ -35,17 +35,17 @@ const splat = vec.splat;
 pub const Input = extern struct { steer: f32 = 0, throttle: f32 = 0, brake: f32 = 0, gear: i32 = 0, clutch: f32 = 0, handbrake: bool = false }; // gear 1..5, 10 reverse, else neutral
 
 pub const State = extern struct {
-    pos: [3]f32,
+    position: [3]f32,
     axes: [3][3]f32, // body axes in world: right, up, forward
-    vel: [3]f32,
-    angvel: [3]f32, // world frame
+    velocity: [3]f32,
+    angular_velocity: [3]f32, // world frame
 };
 
 const start: body_model.State = .{ // wheels just touching flat ground
-    .pos = .{ 0, 0.39, 0 },
+    .position = .{ 0, 0.39, 0 },
     .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } },
-    .vel = splat(0),
-    .angvel = splat(0),
+    .velocity = splat(0),
+    .angular_velocity = splat(0),
 };
 
 // (hole world-module :tags world :sev missing-system :needs world-core) World shares sim.zig with Sim and the C ABI
@@ -215,12 +215,12 @@ fn logBorrowed(car: []const u8, level: []const u8, borrowed: std.EnumSet(materia
 
 fn setSeaLevel(state: *dr1_car.State, raw: u64) void {
     state.sea_level_raw = raw;
-    state.aero.sea_level_raw = raw;
+    state.aerodynamics.sea_level_raw = raw;
 }
 
 pub const Game = union(enum) { d3: force.State, dr1: Dr1, fh: Fh }; // the tag is the origin of the car's materials
 
-pub const Fh = struct { params: fh_car.Params, state: fh_car.State };
+pub const Fh = struct { parameters: fh_car.Params, state: fh_car.State };
 
 pub const Dr1 = struct {
     state: dr1_car.State,
@@ -241,11 +241,11 @@ pub fn readFile(path: [*:0]const u8) ![]u8 {
 }
 
 pub fn fromAbi(abi_state: State) body_model.State {
-    return .{ .pos = abi_state.pos, .axes = .{ abi_state.axes[0], abi_state.axes[1], abi_state.axes[2] }, .vel = abi_state.vel, .angvel = abi_state.angvel };
+    return .{ .position = abi_state.position, .axes = .{ abi_state.axes[0], abi_state.axes[1], abi_state.axes[2] }, .velocity = abi_state.velocity, .angular_velocity = abi_state.angular_velocity };
 }
 
 pub fn toAbi(state: body_model.State) State {
-    return .{ .pos = state.pos, .axes = .{ state.axes[0], state.axes[1], state.axes[2] }, .vel = state.vel, .angvel = state.angvel };
+    return .{ .position = state.position, .axes = .{ state.axes[0], state.axes[1], state.axes[2] }, .velocity = state.velocity, .angular_velocity = state.angular_velocity };
 }
 
 // (hole abi-boundary :tags world :sev wrong-behavior) the exports trust their pointers: a null from C is undefined behavior
@@ -339,10 +339,10 @@ fn loadFh(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pos
     var files: std.heap.ArenaAllocator = .init(allocator);
     errdefer files.deinit();
     const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
-    const params = try fh_spec.params(car);
+    const params = try fh_spec.parameters(car);
     const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
     sim.own(files, car, materials);
-    sim.game = .{ .fh = .{ .params = params, .state = fh_car.rest(params, fromAbi(pose)) } };
+    sim.game = .{ .fh = .{ .parameters = params, .state = fh_car.rest(params, fromAbi(pose)) } };
 }
 
 // the step sim_step expects: 1/60 s for DR1 and FH
@@ -365,13 +365,13 @@ export fn sim_dr1_state(sim: *Sim) ?*dr1_car.State {
 export fn sim_track_height(sim: *Sim, x: f32, z: f32) f32 {
     const track = if (sim.world.track) |*track| track else return ground.none;
     const hit = track.raycast(.{ x, 1000, z }, .{ x, -1000, z }) orelse return ground.none;
-    return 1000 - 2000 * hit.t;
+    return 1000 - 2000 * hit.fraction;
 }
 
 // body rows: right, up, forward, position
 fn rowsOf(abi_state: State) [4][4]f32 {
     const axes = abi_state.axes;
-    return .{ .{ axes[0][0], axes[0][1], axes[0][2], 0 }, .{ axes[1][0], axes[1][1], axes[1][2], 0 }, .{ axes[2][0], axes[2][1], axes[2][2], 0 }, .{ abi_state.pos[0], abi_state.pos[1], abi_state.pos[2], 1 } };
+    return .{ .{ axes[0][0], axes[0][1], axes[0][2], 0 }, .{ axes[1][0], axes[1][1], axes[1][2], 0 }, .{ axes[2][0], axes[2][1], axes[2][2], 0 }, .{ abi_state.position[0], abi_state.position[1], abi_state.position[2], 1 } };
 }
 
 fn xyz(row: [4]f32) [3]f32 {
@@ -387,15 +387,15 @@ export fn sim_set_state(sim: *Sim, abi_state: *const State) void {
         },
         .dr1 => |*dr1| {
             dr1.state = spec.init(sim.car, rowsOf(abi_state.*), dr1.state.sea_level_raw, spec.damageOf(dr1.state));
-            dr1.state.body.vel = .{ abi_state.vel[0], abi_state.vel[1], abi_state.vel[2], 0 };
-            dr1.state.body.angvel = .{ abi_state.angvel[0], abi_state.angvel[1], abi_state.angvel[2], 0 };
+            dr1.state.body.velocity = .{ abi_state.velocity[0], abi_state.velocity[1], abi_state.velocity[2], 0 };
+            dr1.state.body.angular_velocity = .{ abi_state.angular_velocity[0], abi_state.angular_velocity[1], abi_state.angular_velocity[2], 0 };
             dr1_car.postUpdate(&dr1.state);
             dr1_car.endFrame(&dr1.state);
         },
         .fh => |*fh| {
-            fh.state = fh_car.rest(fh.params, fromAbi(abi_state.*));
-            fh.state.body.vel = abi_state.vel;
-            fh.state.body.angvel = abi_state.angvel;
+            fh.state = fh_car.rest(fh.parameters, fromAbi(abi_state.*));
+            fh.state.body.velocity = abi_state.velocity;
+            fh.state.body.angular_velocity = abi_state.angular_velocity;
         },
     }
 }
@@ -405,7 +405,7 @@ export fn sim_get_state(sim: *const Sim, out: *State) void {
         .d3 => |d3| toAbi(d3.body),
         .dr1 => |dr1| dr1_pose: {
             const body = dr1.state.body;
-            break :dr1_pose .{ .pos = xyz(body.rows[3]), .axes = .{ xyz(body.rows[0]), xyz(body.rows[1]), xyz(body.rows[2]) }, .vel = xyz(body.vel), .angvel = xyz(body.angvel) };
+            break :dr1_pose .{ .position = xyz(body.rows[3]), .axes = .{ xyz(body.rows[0]), xyz(body.rows[1]), xyz(body.rows[2]) }, .velocity = xyz(body.velocity), .angular_velocity = xyz(body.angular_velocity) };
         },
         .fh => |fh| toAbi(fh.state.body),
     };
@@ -500,12 +500,12 @@ pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
         },
         .fh => |*fh| { // unsupported, frozen: keeps shared/chassis.zig (ws.md, workstream W)
             const inputs = input.*;
-            const gearbox = fh.params.gearbox;
+            const gearbox = fh.parameters.gearbox;
             const gear = if (gearbox.mode == .automatic) automaticRequest(inputs.gear, fh.state.box.gear) else manualRequest(inputs.gear, gearbox.top);
             const step: fh_car.Input = .{ .throttle = inputs.throttle, .brake = inputs.brake, .handbrake = if (inputs.handbrake) 1 else 0, .steer = inputs.steer, .gear = gear, .clutch = inputs.clutch };
-            fh_car.step(fh.params, &fh.state, step, sim.world.surface(), dt);
+            fh_car.step(fh.parameters, &fh.state, step, sim.world.surface(), dt);
             sim.world.collide(sim.car, &fh.state.body, dt);
-            fh_car.syncMomentum(fh.params, &fh.state);
+            fh_car.syncMomentum(fh.parameters, &fh.state);
         },
     }
 }
@@ -531,8 +531,8 @@ export fn sim_fh_gearbox(sim: *Sim, mode: u32) bool {
         else => return false,
     };
     if (mode > 2) return false;
-    fh.params.gearbox.mode = @fromBackingInt(@intCast(mode));
-    fh_gearbox.shiftPoints(&fh.params.gearbox);
+    fh.parameters.gearbox.mode = @fromBackingInt(@intCast(mode));
+    fh_gearbox.shiftPoints(&fh.parameters.gearbox);
     fh.state.box.target = fh.state.box.gear;
     return true;
 }

@@ -223,8 +223,8 @@ export fn dr1_track_codes(track: *const mesh.Mesh, out: [*][4]u8, limit: u32) u3
 export fn dr1_gather(track: *const mesh.Mesh, low: *const [4]f32, high: *const [4]f32, out: *[100]ground_model.Triangle) u32 {
     var cache: ground_model.Cache = .{};
     ground_model.gather(track, low.*, high.*, &cache);
-    @memcpy(out[0..cache.len], cache.items());
-    return @intCast(cache.len);
+    @memcpy(out[0..cache.count], cache.items());
+    return @intCast(cache.count);
 }
 
 export fn dr1_ray_cast(triangles: [*]const ground_model.Triangle, count: u32, start: *const [4]f32, end: *const [4]f32, out: *ground_model.Hit) bool {
@@ -239,7 +239,7 @@ export fn dr1_box_overlaps(center: *const [4]f32, half: *const [4]f32, triangle:
 // size: Wheel radius, max_radius, width, critical_cos
 export fn dr1_ellipsoid(triangles: [*]const ground_model.Triangle, count: u32, materials: [*]const ground_model.Material, size: *const [4]f32, center: *const [4]f32, side: *const [4]f32, axis: *const [4]f32, out: *ground_model.Push) void {
     var wheel = std.mem.zeroes(suspension.Wheel);
-    wheel.radius, wheel.max_radius, wheel.width, wheel.critical_cos = size.*;
+    wheel.radius, wheel.maximum_radius, wheel.width, wheel.critical_cosine = size.*;
     out.* = ground_model.ellipsoid(triangles[0..count], materials, wheel, center.*, side.*, axis.*);
 }
 
@@ -390,7 +390,7 @@ pub const BodyContact = extern struct { point: [3]f32, normal: [3]f32, depth: f3
 export fn dr1_body_contact_list(pose: *const body_model.WorldPose, track: *const mesh.Mesh, out: [*]BodyContact, limit: u32) u32 {
     const hull = loaded.?.car.hull orelse return 0;
     const rows = pose.rows;
-    const shared_state: @import("../shared/body.zig").State = .{ .pos = .{ rows[3][0], rows[3][1], rows[3][2] }, .axes = .{ .{ rows[0][0], rows[0][1], rows[0][2] }, .{ rows[1][0], rows[1][1], rows[1][2] }, .{ rows[2][0], rows[2][1], rows[2][2] } }, .vel = @splat(0), .angvel = @splat(0) };
+    const shared_state: @import("../shared/body.zig").State = .{ .position = .{ rows[3][0], rows[3][1], rows[3][2] }, .axes = .{ .{ rows[0][0], rows[0][1], rows[0][2] }, .{ rows[1][0], rows[1][1], rows[1][2] }, .{ rows[2][0], rows[2][1], rows[2][2] } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
     var found: [256]chassis.Contact = undefined;
     const contacts = chassis.collide(hull, shared_state, track, &found);
     const count = @min(contacts.len, limit);

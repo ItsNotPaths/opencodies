@@ -19,7 +19,7 @@ pub const Push = struct { force: V3, torque: V3 };
 // axle_z: rear, front axle position along the body z, from the centre of mass
 pub fn forces(axles: Axles, body: body_model.State, axle_z: [2]f32) Push {
     const right, const up, const forward = body.axes;
-    const velocity = body.vel;
+    const velocity = body.velocity;
     const velocity_forward = dot(velocity, forward);
     const velocity_right = dot(velocity, right);
     const velocity_up = dot(velocity, up);
@@ -32,10 +32,10 @@ pub fn forces(axles: Axles, body: body_model.State, axle_z: [2]f32) Push {
     for (0..2) |axle| {
         const axle_position = vec.toWorld(body.axes, .{ 0, 0, axle_z[axle] });
         var axle_force = right * splat(-axles.side_drag[axle] * velocity_right * @abs(velocity_right));
-        axle_force += up * splat(downforce(axles.downforce[axle], axles.zero_downforce_cos, angle_cosine, velocity_forward, velocity - up * splat(velocity_up)));
+        axle_force += up * splat(downforce(axles.downforce[axle], axles.zero_downforce_cosine, angle_cosine, velocity_forward, velocity - up * splat(velocity_up)));
         if (axles.wings[axle]) |wing| {
             axle_force += forward * splat(-wing.drag * velocity_forward * @abs(velocity_forward)) + right * splat(-wing.side_drag * velocity_right * @abs(velocity_right));
-            const wing_downforce = up * splat(downforce(wing.downforce, wing.zero_downforce_cos, angle_cosine, velocity_forward, velocity - up * splat(velocity_up)));
+            const wing_downforce = up * splat(downforce(wing.downforce, wing.zero_downforce_cosine, angle_cosine, velocity_forward, velocity - up * splat(velocity_up)));
             result.force += wing_downforce;
             result.torque += cross(axle_position, wing_downforce * splat(wing.torque_share));
         }

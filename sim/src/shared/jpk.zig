@@ -112,7 +112,7 @@ fn f32At(data: []const u8, offset: usize) f32 {
 const Entries = struct {
     data: []const u8,
     count: u32,
-    k: u32 = 0,
+    index: u32 = 0,
 
     const Entry = struct { name: []const u8, data: []const u8 };
 
@@ -122,9 +122,9 @@ const Entries = struct {
     }
 
     fn next(entries: *Entries) !?Entry {
-        if (entries.k == entries.count) return null;
-        const record_offset = 32 + 32 * @as(usize, entries.k);
-        entries.k += 1;
+        if (entries.index == entries.count) return null;
+        const record_offset = 32 + 32 * @as(usize, entries.index);
+        entries.index += 1;
         if (record_offset + 12 > entries.data.len) return error.Truncated;
         const name_offset, const size, const start = .{ le32(entries.data, record_offset), le32(entries.data, record_offset + 4), le32(entries.data, record_offset + 8) };
         const end = std.mem.indexOfScalarPos(u8, entries.data, name_offset, 0) orelse return error.Truncated;

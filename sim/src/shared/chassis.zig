@@ -49,7 +49,7 @@ pub fn step(body: body_model.Body, hull: Hull, state: *body_model.State, track: 
     if (contacts.len == 0) return;
     solve(body, hull, state, contacts, dt);
     const pushed = project(body, state.*, contacts);
-    state.pos = pushed.pos;
+    state.position = pushed.position;
     state.axes = pushed.axes;
 }
 
@@ -60,7 +60,7 @@ pub fn collide(hull: Hull, state: body_model.State, track: *const Mesh, out: []C
     var world: [max_corners]V3 = undefined;
     var corner_count: usize = 0;
     for (hull.pieces) |piece| for (piece) |corner| {
-        world[corner_count] = toWorld(state.axes, corner) + state.pos;
+        world[corner_count] = toWorld(state.axes, corner) + state.position;
         corner_count += 1;
     };
     const low, const high = bounds(world[0..corner_count], range);
@@ -108,12 +108,12 @@ fn contact(corners: []const V3, face: Triangle, range: f32) ?Contact {
     const near = gjk.closest(&face.corners, corners);
     if (near.distance >= range) return null;
     if (near.distance > 1e-4) {
-        const normal = (near.b - near.a) / splat(near.distance);
+        const normal = (near.second - near.first) / splat(near.distance);
         if (dot(normal, face.normal) > face_normal_cos) {
-            const gap = dot(face.normal, near.b - near.a);
-            return .{ .point = near.a + face.normal * splat(track_margin), .normal = face.normal, .depth = range - gap };
+            const gap = dot(face.normal, near.second - near.first);
+            return .{ .point = near.first + face.normal * splat(track_margin), .normal = face.normal, .depth = range - gap };
         }
-        return .{ .point = near.a + normal * splat(track_margin), .normal = normal, .depth = range - near.distance };
+        return .{ .point = near.first + normal * splat(track_margin), .normal = normal, .depth = range - near.distance };
     }
     var best: ?Contact = null;
     for (corners) |corner| {
@@ -134,26 +134,26 @@ fn inside(face: Triangle, point: V3) bool {
 // (hole world-core) the same row, bounds and inverse inertia as fork/cars.zig
 // one constraint row on the body: dot(lin, v) + dot(ang, w), its summed impulse within lo..hi
 const Row = struct {
-    lin: V3,
-    ang: V3,
-    rhs: f32 = 0, // target speed
-    cfm: f32 = 0,
-    hi: f32 = std.math.inf(f32),
+    linear: V3,
+    angular: V3,
+    target: f32 = 0, // target speed
+    constraint_mixing: f32 = 0,
+    high: f32 = std.math.inf(f32),
     sum: f32 = 0,
 
     fn at(arm: V3, direction: V3) Row {
-        return .{ .lin = direction, .ang = cross(arm, direction) };
+        return .{ .linear = direction, .angular = cross(arm, direction) };
     }
 
     // a projected Gauss-Seidel step (0x83a3e0)
     fn relax(row: *Row, body: body_model.Body, state: *body_model.State, low: f32, high: f32) void {
-        const turn = inverseInertia(body, state.*, row.ang);
-        const denominator = dot(row.lin, row.lin) / body.mass + dot(row.ang, turn);
-        const speed = dot(row.lin, state.vel) + dot(row.ang, state.angvel);
-        const total = std.math.clamp(row.sum + (row.rhs - speed - row.cfm * row.sum) / (denominator + row.cfm), low, high);
+        const turn = inverseInertia(body, state.*, row.angular);
+        const denominator = dot(row.linear, row.linear) / body.mass + dot(row.angular, turn);
+        const speed = dot(row.linear, state.velocity) + dot(row.angular, state.angular_velocity);
+        const total = std.math.clamp(row.sum + (row.target - speed - row.constraint_mixing * row.sum) / (denominator + row.constraint_mixing), low, high);
         const change = total - row.sum;
-        state.vel += row.lin * splat(change / body.mass);
-        state.angvel += turn * splat(change);
+        state.velocity += row.linear * splat(change / body.mass);
+        state.angular_velocity += turn * splat(change);
         row.sum = total;
     }
 };
@@ -169,10 +169,10 @@ fn solve(body: body_model.Body, hull: Hull, state: *body_model.State, contacts: 
     var point = splat(0);
     var normal = splat(0);
     for (contacts, rows[0..contacts.len]) |entry, *row| {
-        row.* = .at(entry.point - state.pos, entry.normal);
-        row.rhs = @min(error_reduction / dt * @max(entry.depth - slop, 0), max_push);
-        row.cfm = constraint_mixing / (dt * body.mass);
-        row.hi = hull.softness * entry.depth;
+        row.* = .at(entry.point - state.position, entry.normal);
+        row.target = @min(error_reduction / dt * @max(entry.depth - slop, 0), max_push);
+        row.constraint_mixing = constraint_mixing / (dt * body.mass);
+        row.high = hull.softness * entry.depth;
         point += entry.point;
         normal += entry.normal;
     }
@@ -181,13 +181,13 @@ fn solve(body: body_model.Body, hull: Hull, state: *body_model.State, contacts: 
     normal = if (vec.length(normal) > 1e-4) vec.normalize(normal / count) else .{ 0, 1, 0 }; // 0x82394d: normals that cancel
     const axis: V3 = if (@abs(normal[1]) <= 0.707) .{ 0, 1, 0 } else .{ 1, 0, 0 };
     const slide = vec.normalize(cross(axis, normal));
-    const arm = point - state.pos;
-    var patch = [3]Row{ .{ .lin = splat(0), .ang = normal }, .at(arm, slide), .at(arm, cross(slide, normal)) };
+    const arm = point - state.position;
+    var patch = [3]Row{ .{ .linear = splat(0), .angular = normal }, .at(arm, slide), .at(arm, cross(slide, normal)) };
     const friction = @sqrt(hull.friction * track_friction);
     for (0..iterations) |_| {
         var pressed: f32 = 0;
         for (rows[0..contacts.len]) |*row| {
-            row.relax(body, state, 0, row.hi);
+            row.relax(body, state, 0, row.high);
             pressed += row.sum;
         }
         for (&patch) |*row| row.relax(body, state, -friction * pressed, friction * pressed);
@@ -199,14 +199,14 @@ fn project(body: body_model.Body, state: body_model.State, contacts: []const Con
     var rows: [max_contacts]Row = undefined;
     var deep = false;
     for (contacts, rows[0..contacts.len]) |entry, *row| {
-        row.* = .at(entry.point - state.pos, entry.normal);
-        row.rhs = @max(entry.depth - project_slop, 0);
+        row.* = .at(entry.point - state.position, entry.normal);
+        row.target = @max(entry.depth - project_slop, 0);
         deep = deep or entry.depth >= project_slop;
     }
     if (!deep) return state;
     var moved = state;
-    moved.vel = splat(0);
-    moved.angvel = splat(0);
-    for (0..project_iterations) |_| for (rows[0..contacts.len]) |*row| row.relax(body, &moved, 0, row.hi);
+    moved.velocity = splat(0);
+    moved.angular_velocity = splat(0);
+    for (0..project_iterations) |_| for (rows[0..contacts.len]) |*row| row.relax(body, &moved, 0, row.high);
     return body_model.advance(moved, 1);
 }

@@ -5,21 +5,21 @@ const std = @import("std");
 pub const V4 = @Vector(4, f32);
 
 pub const Body = extern struct {
-    angvel: [4]f32, // +0x1e0, world
-    vel: [4]f32, // +0x1f0
-    com: [4]f32, // *(+0x3b0): centre of mass, world
+    angular_velocity: [4]f32, // +0x1e0, world
+    velocity: [4]f32, // +0x1f0
+    centre_of_mass: [4]f32, // *(+0x3b0): centre of mass, world
 };
 
 // 0xe72d40 PhysicsRigidBody::computeVelocityOfPointOnBody: vel + angvel x (point - com), lane by lane as
 // DirectXMath's permuted cross product, so lane w is vel.w + (angvel.w r.w - angvel.w r.w)
 pub fn pointVelocity(body: Body, point: V4) V4 {
-    const offset = point - @as(V4, body.com);
-    const spin: V4 = body.angvel;
+    const offset = point - @as(V4, body.centre_of_mass);
+    const spin: V4 = body.angular_velocity;
     const spin_yzx: V4 = .{ spin[1], spin[2], spin[0], spin[3] };
     const offset_zxy: V4 = .{ offset[2], offset[0], offset[1], offset[3] };
     const spin_zxy: V4 = .{ spin[2], spin[0], spin[1], spin[3] };
     const offset_yzx: V4 = .{ offset[1], offset[2], offset[0], offset[3] };
-    return @as(V4, body.vel) + (spin_yzx * offset_zxy - spin_zxy * offset_yzx);
+    return @as(V4, body.velocity) + (spin_yzx * offset_zxy - spin_zxy * offset_yzx);
 }
 
 // XMVector4Dot: (y + w) + (x + z)
@@ -62,8 +62,8 @@ pub const RigidBody = extern struct {
     mass: f32,
     inverse_mass: f32,
     inertia: [3]f32, // body frame diagonal
-    vel: [4]f32, // +0x20
-    angvel: [4]f32, // +0x30, world
+    velocity: [4]f32, // +0x20
+    angular_velocity: [4]f32, // +0x30, world
     rows: [4][4]f32, // +0x40 orientation rows (right, up, forward) and position
     force: [4]f32, // +0x80, summed until the integration
     torque: [4]f32, // +0x90
@@ -171,16 +171,16 @@ fn turn(result: *[4][4]f32, rows: [3]V4, axis: V4, angle: f32) void {
 // position), velocity (+0x1f0) and angular velocity (+0x1e0, world)
 pub const WorldPose = extern struct {
     rows: [4][4]f32,
-    vel: [4]f32,
-    angvel: [4]f32,
+    velocity: [4]f32,
+    angular_velocity: [4]f32,
 };
 
 // 0xe638c0 PhysicsRigidBody::integratePositionAndOrientation: the world moves the body by its end velocities, not the
 // car code's midpoint; the car takes this pose back in pre_update. Not ported: the world's orthonormalisation of one
 // body per frame (round robin, the 555 among 957 bodies)
 pub fn integrateInWorld(pose: *WorldPose, dt: f32) void {
-    pose.rows[3] = splat(dt) * @as(V4, pose.vel) + @as(V4, pose.rows[3]);
-    const angular_velocity: V4 = pose.angvel;
+    pose.rows[3] = splat(dt) * @as(V4, pose.velocity) + @as(V4, pose.rows[3]);
+    const angular_velocity: V4 = pose.angular_velocity;
     const length = @sqrt(dot4(angular_velocity, angular_velocity));
     if (length > bits(0x233877aa)) turn(&pose.rows, .{ pose.rows[0], pose.rows[1], pose.rows[2] }, angular_velocity * splat(1 / length), dt * length);
 }
@@ -196,16 +196,16 @@ pub fn integrate(body: *RigidBody, dt: f32) void {
     const velocity_change = splat(body.inverse_mass * dt) * @as(V4, body.force);
     const local_angular: V4 = .{ dot4(torque_step, right_row) / body.inertia[0], dot4(torque_step, up_row) / body.inertia[1], dot4(torque_step, forward_row) / body.inertia[2], 0 };
     const angular_change = (forward_row * splat(local_angular[2]) + splat(local_angular[0]) * right_row) + (splat(0) * position_row + up_row * splat(local_angular[1]));
-    const new_position = splat(dt) * (splat(0.5) * velocity_change + @as(V4, body.vel)) + position_row;
-    const angular_velocity = @as(V4, body.angvel) + angular_change;
+    const new_position = splat(dt) * (splat(0.5) * velocity_change + @as(V4, body.velocity)) + position_row;
+    const angular_velocity = @as(V4, body.angular_velocity) + angular_change;
     const angular_speed_squared = dot4(angular_velocity, angular_velocity);
     if (angular_speed_squared > bits(0x0704ec3c)) {
         const length = @sqrt(angular_speed_squared);
         turn(&body.rows, .{ right_row, up_row, forward_row }, splat(1 / length) * angular_velocity, length * dt);
     }
     body.rows[3] = new_position;
-    body.angvel = angular_velocity;
-    body.vel = velocity_change + @as(V4, body.vel);
+    body.angular_velocity = angular_velocity;
+    body.velocity = velocity_change + @as(V4, body.velocity);
     body.force = .{ 0, 0, 0, 0 };
     body.torque = .{ 0, 0, 0, 0 };
 }

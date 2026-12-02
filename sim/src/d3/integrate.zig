@@ -21,8 +21,8 @@ pub const Contact = struct { // one wheel's impulses, applied in this order
 };
 
 pub const Forces = struct {
-    accel: V3, // (v - v0)/dt of the force code, 0x7fc7d0
-    ang_accel: V3,
+    acceleration: V3, // (v - v0)/dt of the force code, 0x7fc7d0
+    angular_acceleration: V3,
     tyre_inertia: V3, // speed-scaled body inertia, 0x7d2330
     contacts: []const Contact,
 };
@@ -33,10 +33,10 @@ const ImpulseSum = std.meta.FieldEnum(Impulse);
 pub fn step(body: Body, state: State, forces: Forces, dt: f32) State {
     const moved = body_model.advance(withImpulses(body, state, forces, .weighted), dt);
     var result = withImpulses(body, state, forces, .full);
-    result.pos = moved.pos + splat(dt) * forces.accel * splat(dt * 0.5);
+    result.position = moved.position + splat(dt) * forces.acceleration * splat(dt * 0.5);
     result.axes = moved.axes;
-    result.vel += splat(dt) * forces.accel;
-    result.angvel += splat(dt) * forces.ang_accel; // no rotation term for alpha
+    result.velocity += splat(dt) * forces.acceleration;
+    result.angular_velocity += splat(dt) * forces.angular_acceleration; // no rotation term for alpha
     return result;
 }
 
@@ -44,7 +44,7 @@ fn withImpulses(body: Body, state: State, forces: Forces, comptime sum: ImpulseS
     const tyre: Body = .{ .mass = body.mass, .inertia = forces.tyre_inertia };
     var result = state;
     for (forces.contacts) |contact| {
-        const arm = contact.point - state.pos;
+        const arm = contact.point - state.position;
         body_model.applyImpulse(&result, body, @field(contact.suspension, @tagName(sum)), arm);
         body_model.applyImpulse(&result, tyre, @field(contact.lateral, @tagName(sum)), arm);
         body_model.applyImpulse(&result, tyre, @field(contact.longitudinal, @tagName(sum)), arm);

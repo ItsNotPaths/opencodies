@@ -28,13 +28,13 @@ fn tarmac() d3.material.Material {
 
 test "the car settles on its springs" {
     var state = settled();
-    const height = state.game.d3.body.pos[1];
+    const height = state.game.d3.body.position[1];
     for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
     const body = state.game.d3.body;
-    try expectApproxEqAbs(height, body.pos[1], 1e-3);
-    try expectApproxEqAbs(0, body.vel[1], 5e-3); // the tyre springs keep a small beat
-    try expectApproxEqAbs(0, body.pos[0], 1e-3);
-    try expect(body.pos[1] > 0.3 and body.pos[1] < 0.45); // on its wheels: the hubs 0.07 m under the body, radius 0.32 m
+    try expectApproxEqAbs(height, body.position[1], 1e-3);
+    try expectApproxEqAbs(0, body.velocity[1], 5e-3); // the tyre springs keep a small beat
+    try expectApproxEqAbs(0, body.position[0], 1e-3);
+    try expect(body.position[1] > 0.3 and body.position[1] < 0.45); // on its wheels: the hubs 0.07 m under the body, radius 0.32 m
 }
 
 test "uneven substeps settle the car at the same height as even ones" {
@@ -42,13 +42,13 @@ test "uneven substeps settle the car at the same height as even ones" {
     even.world.plane_material = tarmac();
     even.car.substep_jitter = null;
     for (0..100) |_| sim.sim_step(&even, &.{}, sim.d3_dt);
-    try expectApproxEqAbs(settled().game.d3.body.pos[1], even.game.d3.body.pos[1], 1e-4);
+    try expectApproxEqAbs(settled().game.d3.body.position[1], even.game.d3.body.position[1], 1e-4);
 }
 
 test "full throttle in 1st drives forward" {
     var state = settled();
     for (0..50) |_| sim.sim_step(&state, &.{ .throttle = 1, .gear = 1 }, sim.d3_dt);
-    const velocity = state.game.d3.body.vel;
+    const velocity = state.game.d3.body.velocity;
     try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.03 * velocity[2]);
 }
 
@@ -56,9 +56,9 @@ test "the car rests on a mesh and reports its surface" {
     var state: sim.Sim = .{};
     state.world.track = try d3.mesh.Mesh.testQuad(allocator);
     defer state.world.track.?.deinit();
-    const flat = settled().game.d3.body.pos[1];
+    const flat = settled().game.d3.body.position[1];
     for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
-    try expectApproxEqAbs(flat, state.game.d3.body.pos[1], 5e-3);
+    try expectApproxEqAbs(flat, state.game.d3.body.position[1], 5e-3);
 }
 
 test "the clutch drags the mean wheel spin toward the crank" {
@@ -117,11 +117,11 @@ test "full throttle gives the curve's power over the speed; a closed throttle br
 test "the hull pushes a sunk car out and stops its fall" {
     var track = try d3.mesh.Mesh.testQuad(allocator);
     defer track.deinit();
-    var state: d3.body.State = .{ .pos = .{ 0, -0.05, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .vel = .{ 2, -3, 0 }, .angvel = @splat(0) };
+    var state: d3.body.State = .{ .position = .{ 0, -0.05, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = .{ 2, -3, 0 }, .angular_velocity = @splat(0) };
     d3.chassis.step(hatch.rigid(), hatch.hull.?, &state, &track, 0.04);
-    try expect(state.pos[1] > -0.05); // the position pass lifts it
-    try expect(state.vel[1] > 0.5 and state.vel[1] <= 1); // the depth term pushes at up to 1 m/s
-    try expect(state.vel[0] > 0 and state.vel[0] < 2); // friction slows the slide
+    try expect(state.position[1] > -0.05); // the position pass lifts it
+    try expect(state.velocity[1] > 0.5 and state.velocity[1] <= 1); // the depth term pushes at up to 1 m/s
+    try expect(state.velocity[0] > 0 and state.velocity[0] < 2); // friction slows the slide
 }
 
 test "a car that backs hard into a thin tall box keeps a finite state" {
@@ -132,7 +132,7 @@ test "a car that backs hard into a thin tall box keeps a finite state" {
     for (0..300) |_| {
         sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt);
         const body = state.game.d3.body;
-        for ([_]V3{ body.pos, body.vel, body.angvel }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
+        for ([_]V3{ body.position, body.velocity, body.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
     }
 }
 
@@ -155,7 +155,7 @@ fn groundAndPost(materials: []const d3.material.Material, position: [2]f32) !d3.
     return d3.mesh.Mesh.init(allocator, &triangles, materials);
 }
 
-const fit: d3.longitudinal.Fit = .{ .idle_rate = 110, .eta = 0.9, .drag = 0.8, .rolling = 300, .friction_torque = 30, .friction_per_rate = 0.1, .brake_torque = 4900 };
+const fit: d3.longitudinal.Fit = .{ .idle_rate = 110, .efficiency = 0.9, .drag = 0.8, .rolling = 300, .friction_torque = 30, .friction_per_rate = 0.1, .brake_torque = 4900 };
 
 test "the road model: a standing car stays, neutral loses only drag and rolling, lower gears brake more" {
     const car = d3.longitudinal.of(hatch, fit);
@@ -163,10 +163,10 @@ test "the road model: a standing car stays, neutral loses only drag and rolling,
     try std.testing.expectEqual(@as(f32, 0), d3.longitudinal.step(car, .{ .brake = 1, .gear = 1 }, 0.01, 0.01));
     const speed: f32 = 30;
     const mass = car.mass + car.wheel_inertia / (car.wheel_radius * car.wheel_radius);
-    try std.testing.expectApproxEqRel(-(car.drag * speed * speed + car.rolling) / mass, d3.longitudinal.accel(car, .{}, speed), 1e-5);
-    const fifth = d3.longitudinal.accel(car, .{ .gear = 5 }, 30);
-    try expect(d3.longitudinal.accel(car, .{ .gear = 3 }, 30) < fifth);
-    try expect(fifth < d3.longitudinal.accel(car, .{}, 30));
+    try std.testing.expectApproxEqRel(-(car.drag * speed * speed + car.rolling) / mass, d3.longitudinal.acceleration(car, .{}, speed), 1e-5);
+    const fifth = d3.longitudinal.acceleration(car, .{ .gear = 5 }, 30);
+    try expect(d3.longitudinal.acceleration(car, .{ .gear = 3 }, 30) < fifth);
+    try expect(fifth < d3.longitudinal.acceleration(car, .{}, 30));
 }
 
 test "the road model reaches a top speed in 5th" {
@@ -174,7 +174,7 @@ test "the road model reaches a top speed in 5th" {
     const input: sim.Input = .{ .throttle = 1, .gear = 5 };
     var speed: f32 = 20;
     for (0..120_000) |_| speed = d3.longitudinal.step(car, input, speed, 1.0 / 500.0);
-    try expectApproxEqAbs(0, d3.longitudinal.accel(car, input, speed), 1e-3);
+    try expectApproxEqAbs(0, d3.longitudinal.acceleration(car, input, speed), 1e-3);
     try expect(speed > 40 and speed < 80);
 }
 
@@ -270,27 +270,27 @@ fn expectVec(expected: V3, actual: V3, tolerance: f32) !void {
 
 const integrate = d3.integrate;
 const identity: [3]V3 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
-const at_rest: d3.body.State = .{ .pos = @splat(0), .axes = identity, .vel = @splat(0), .angvel = @splat(0) };
+const at_rest: d3.body.State = .{ .position = @splat(0), .axes = identity, .velocity = @splat(0), .angular_velocity = @splat(0) };
 const no_impulse: integrate.Impulse = .{ .full = @splat(0), .weighted = @splat(0) };
 const box: d3.body.Body = .{ .mass = 1000, .inertia = .{ 1700, 2000, 400 } };
-const no_forces: integrate.Forces = .{ .accel = @splat(0), .ang_accel = @splat(0), .tyre_inertia = box.inertia, .contacts = &.{} };
+const no_forces: integrate.Forces = .{ .acceleration = @splat(0), .angular_acceleration = @splat(0), .tyre_inertia = box.inertia, .contacts = &.{} };
 
 test "free fall is exact for constant acceleration" {
     var forces = no_forces;
-    forces.accel = .{ 0, -9.81, 0 };
+    forces.acceleration = .{ 0, -9.81, 0 };
     var state = at_rest;
-    state.vel = .{ 3, 0, 0 };
+    state.velocity = .{ 3, 0, 0 };
     for (0..25) |_| state = integrate.step(box, state, forces, 0.04);
-    try expectVec(.{ 3, -4.905, 0 }, state.pos, 1e-4);
-    try expectVec(.{ 3, -9.81, 0 }, state.vel, 1e-4);
+    try expectVec(.{ 3, -4.905, 0 }, state.position, 1e-4);
+    try expectVec(.{ 3, -9.81, 0 }, state.velocity, 1e-4);
 }
 
 test "pure spin keeps |w| and turns the axes" {
     const ball: d3.body.Body = .{ .mass = 1, .inertia = @splat(2) };
     var state = at_rest;
-    state.angvel = .{ 0, std.math.pi / 2.0, 0 };
+    state.angular_velocity = .{ 0, std.math.pi / 2.0, 0 };
     for (0..100) |_| state = integrate.step(ball, state, no_forces, 0.01);
-    try expectApproxEqAbs(std.math.pi / 2.0, @sqrt(d3.vec.dot(state.angvel, state.angvel)), 1e-6);
+    try expectApproxEqAbs(std.math.pi / 2.0, @sqrt(d3.vec.dot(state.angular_velocity, state.angular_velocity)), 1e-6);
     try expectVec(.{ 1, 0, 0 }, state.axes[2], 1e-5); // forward turns to right about +y
     try expectVec(.{ 0, 0, -1 }, state.axes[0], 1e-5);
 }
@@ -302,9 +302,9 @@ test "impulse at the centre of mass only pushes" {
     forces.contacts = &.{.{ .point = @splat(0), .suspension = .{ .full = impulse, .weighted = impulse * half }, .lateral = no_impulse, .longitudinal = no_impulse, .across = no_impulse }};
     const state = integrate.step(box, at_rest, forces, 0.1);
     const mass: V3 = @splat(box.mass);
-    try expectVec(impulse / mass, state.vel, 1e-6);
-    try expectVec(@as(V3, @splat(0.1)) * impulse * half / mass, state.pos, 1e-6);
-    try expectVec(@splat(0), state.angvel, 0);
+    try expectVec(impulse / mass, state.velocity, 1e-6);
+    try expectVec(@as(V3, @splat(0.1)) * impulse * half / mass, state.position, 1e-6);
+    try expectVec(@splat(0), state.angular_velocity, 0);
 }
 
 test "off-centre impulse spins by the matching inertia" {
@@ -317,14 +317,14 @@ test "off-centre impulse spins by the matching inertia" {
         .{ .point = at_nose, .suspension = no_impulse, .lateral = .{ .full = impulse, .weighted = impulse }, .longitudinal = no_impulse, .across = no_impulse },
     };
     const state = integrate.step(box, at_rest, forces, 0.01);
-    try expectVec(.{ -200.0 / 1700.0 - 200.0 / 3400.0, 0, 0 }, state.angvel, 1e-6);
+    try expectVec(.{ -200.0 / 1700.0 - 200.0 / 3400.0, 0, 0 }, state.angular_velocity, 1e-6);
 }
 
 test "a ray straight down onto the quad, each face once" {
     var mesh = try d3.mesh.Mesh.testQuad(allocator);
     defer mesh.deinit();
     const hit = mesh.raycast(.{ 0.2, 1, 0.2 }, .{ 0.2, -3, 0.2 }).?;
-    try expectApproxEqAbs(0.25, hit.t, 1e-7);
+    try expectApproxEqAbs(0.25, hit.fraction, 1e-7);
     try expectApproxEqAbs(1, hit.normal[1], 1e-6);
     try expect(mesh.raycast(.{ 60, 1, 0 }, .{ 60, -3, 0 }) == null);
     var buffer: [8]d3.mesh.Triangle = undefined;
@@ -349,8 +349,8 @@ test "a cube corner above a triangle: the corner and the point under it" {
     const triangle = [_]V3{ .{ -5, 0, -5 }, .{ 5, 0, -5 }, .{ 0, 0, 5 } };
     const closest = d3.gjk.closest(&triangle, &cube);
     try expectApproxEqAbs(1, closest.distance, 1e-5);
-    try expectApproxEqAbs(0, closest.a[1], 1e-5);
-    try expectApproxEqAbs(1, closest.b[1], 1e-5);
+    try expectApproxEqAbs(0, closest.first[1], 1e-5);
+    try expectApproxEqAbs(1, closest.second[1], 1e-5);
 }
 
 test "edge against edge, and overlap" {
@@ -363,7 +363,7 @@ test "edge against edge, and overlap" {
 
 test "flat ground under a level mount" {
     const ground = d3.ground;
-    const wheel: ground.Wheel = .{ .x = 0.8, .ray_top = 0.3, .travel_min = -0.15 };
+    const wheel: ground.Wheel = .{ .x = 0.8, .ray_top = 0.3, .travel_minimum = -0.15 };
     const gain: d3.bumps.Gain = .{ .surface_factor = 0, .amplification = 1 };
     const probe: ground.Probe = .{ .mount = .{ 0, 0.05, 0 }, .axes = identity, .axis = identity[1], .air = 0, .last = 0 };
     try expectApproxEqAbs(-0.05, ground.query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20).height, 1e-6);

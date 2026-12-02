@@ -6,7 +6,7 @@ pub const samples = 100;
 
 // one direction (lateral or longitudinal) as the car data holds it
 pub const Curves = extern struct {
-    max_slip: f32, // slip of the last sample: rad (lateral) or slip ratio (longitudinal)
+    maximum_slip: f32, // slip of the last sample: rad (lateral) or slip ratio (longitudinal)
     loads: [2]f32, // N, the load of each curve
     load_cap: f32, // N, the load stops counting here (or at the peak of load x friction, if lower)
     scale: [2]f32, // friction coefficient of each curve
@@ -32,8 +32,8 @@ pub fn table(curves: Curves) Table {
     result.light = curves.loads[0];
     result.heavy = curves.loads[1];
     result.load_step = result.heavy - result.light;
-    result.slip_end = curves.max_slip;
-    result.slip_step = curves.max_slip / (samples - 1);
+    result.slip_end = curves.maximum_slip;
+    result.slip_step = curves.maximum_slip / (samples - 1);
     for (0..2) |curve_index| {
         var best: usize = 0;
         var peak: f32 = 0;
@@ -63,11 +63,11 @@ pub fn table(curves: Curves) Table {
 }
 
 // the clamped load and the share of the heavy curve
-const Blend = struct { f: f32, load: f32 };
+const Blend = struct { fraction: f32, load: f32 };
 
 fn blend(lookup: Table, load: f32) Blend {
     const clamped_load = std.math.clamp(load, @min(lookup.light, lookup.load_clamp), @max(lookup.light, lookup.load_clamp));
-    return .{ .f = (clamped_load - lookup.light) / lookup.load_step, .load = clamped_load };
+    return .{ .fraction = (clamped_load - lookup.light) / lookup.load_step, .load = clamped_load };
 }
 
 fn lerp(from: f32, to: f32, fraction: f32) f32 {
@@ -85,11 +85,11 @@ fn sample(lookup: Table, curve_index: usize, slip: f32, arcade: f32) f32 {
 }
 
 fn coefficient(lookup: Table, share: Blend, slip: f32, arcade: f32) f32 {
-    return lerp(sample(lookup, 0, slip, arcade), sample(lookup, 1, slip, arcade), share.f);
+    return lerp(sample(lookup, 0, slip, arcade), sample(lookup, 1, slip, arcade), share.fraction);
 }
 
 fn atLoad(values: [2]f32, share: Blend) f32 {
-    return lerp(values[0], values[1], share.f);
+    return lerp(values[0], values[1], share.fraction);
 }
 
 // the surface under the tyre
@@ -98,36 +98,36 @@ pub const Surface = extern struct {
     off_road: f32 = 0, // 0..1, blends the peak slip angle toward peak_slip_angle
     peak_slip_angle: f32 = 0.20944, // rad
     rear_grip: f32 = 1,
-    min_arcade: f32 = 0,
+    minimum_arcade: f32 = 0,
     handbrake_grip: f32 = 1,
 };
 
 pub const Grip = extern struct {
-    long: f32 = 1, // all friction scales of the wheel times the surface friction
-    lat: f32 = 1,
+    longitudinal: f32 = 1, // all friction scales of the wheel times the surface friction
+    lateral: f32 = 1,
     arcade: f32 = 0, // 0 sim curves .. 1 arcade curves
     lateral_arcade: f32 = 0,
 };
 
 // rear lateral grip falls with the slip angle unless the front steers against it
 pub const RearSlide = extern struct {
-    min_scale: f32,
+    minimum_scale: f32,
     slip: [2]f32, // normalized slip angle: min_scale below the first, 1 past the second
     steer: [2]f32, // rad: the scale returns to 1 between these
 };
 
 pub const Out = extern struct {
-    long: f32, // N along the forward tangent, against the slip
-    lat: f32,
+    longitudinal: f32, // N along the forward tangent, against the slip
+    lateral: f32,
     slip_ratio: f32,
     slip_angle: f32, // rad; this and the two below have the sign of the force, against the slip
     norm_slip_ratio: f32,
     norm_slip_angle: f32,
     combined: f32, // length of the normalized slip
-    long_coefficient: f32,
-    lat_coefficient: f32,
-    long_max: f32, // N at the peak
-    lat_max: f32,
+    longitudinal_coefficient: f32,
+    lateral_coefficient: f32,
+    longitudinal_maximum: f32, // N at the peak
+    lateral_maximum: f32,
 };
 
 pub const Wheel = struct {
@@ -166,10 +166,10 @@ pub fn friction(lateral: Table, longitudinal: Table, wheel: Wheel, surface: Surf
         (std.math.atan2(speed_lateral, speed_longitudinal) / peak_slip_angle_here - linear) * (@sqrt(speed_squared) - 0.7) / 0.3 + linear;
 
     const combined = @max(@sqrt(norm_slip_angle * norm_slip_angle + norm_slip_ratio * norm_slip_ratio), 1e-4);
-    const curve_longitudinal = coefficient(longitudinal, blend_longitudinal, combined * peak_slip_ratio, @max(grip.arcade, surface.min_arcade));
-    const curve_lateral = coefficient(lateral, blend_lateral, combined * peak_slip_angle, @max(grip.lateral_arcade, surface.min_arcade));
-    var force_longitudinal = curve_longitudinal * (norm_slip_ratio / combined) * blend_longitudinal.load * sign(velocity_slip) * grip.long;
-    var force_lateral = curve_lateral * (norm_slip_angle / combined) * blend_lateral.load * sign(velocity_lateral) * grip.lat;
+    const curve_longitudinal = coefficient(longitudinal, blend_longitudinal, combined * peak_slip_ratio, @max(grip.arcade, surface.minimum_arcade));
+    const curve_lateral = coefficient(lateral, blend_lateral, combined * peak_slip_angle, @max(grip.lateral_arcade, surface.minimum_arcade));
+    var force_longitudinal = curve_longitudinal * (norm_slip_ratio / combined) * blend_longitudinal.load * sign(velocity_slip) * grip.longitudinal;
+    var force_lateral = curve_lateral * (norm_slip_angle / combined) * blend_lateral.load * sign(velocity_lateral) * grip.lateral;
 
     if (wheel.rear) {
         if (wheel.rear_slide) |slide| force_lateral *= rearSlide(slide, norm_slip_angle, @abs(steer));
@@ -183,17 +183,17 @@ pub fn friction(lateral: Table, longitudinal: Table, wheel: Wheel, surface: Surf
         force_lateral *= handbrake_scale;
     }
     return .{
-        .long = force_longitudinal,
-        .lat = force_lateral,
+        .longitudinal = force_longitudinal,
+        .lateral = force_lateral,
         .slip_ratio = slip_ratio,
         .slip_angle = norm_slip_angle * peak_slip_angle_here * sign(velocity_lateral),
         .norm_slip_ratio = norm_slip_ratio * sign(velocity_slip),
         .norm_slip_angle = norm_slip_angle * sign(velocity_lateral),
         .combined = combined,
-        .long_coefficient = curve_longitudinal,
-        .lat_coefficient = curve_lateral,
-        .long_max = atLoad(longitudinal.peak, blend_longitudinal) * blend_longitudinal.load * grip.long,
-        .lat_max = atLoad(lateral.peak, blend_lateral) * blend_lateral.load * grip.lat,
+        .longitudinal_coefficient = curve_longitudinal,
+        .lateral_coefficient = curve_lateral,
+        .longitudinal_maximum = atLoad(longitudinal.peak, blend_longitudinal) * blend_longitudinal.load * grip.longitudinal,
+        .lateral_maximum = atLoad(lateral.peak, blend_lateral) * blend_lateral.load * grip.lateral,
     };
 }
 
@@ -203,7 +203,7 @@ fn rearSlide(slide: RearSlide, norm_slip_angle: f32, steer: f32) f32 {
     const steer_low = @min(slide.steer[0], slide.steer[1]);
     const steer_high = @max(slide.steer[0], slide.steer[1]);
     const slip_magnitude = @abs(norm_slip_angle);
-    const by_slip = if (slip_magnitude <= slip_low) slide.min_scale else if (slip_magnitude < slip_high) lerp(slide.min_scale, 1, (slip_magnitude - slip_low) / (slip_high - slip_low)) else 1;
+    const by_slip = if (slip_magnitude <= slip_low) slide.minimum_scale else if (slip_magnitude < slip_high) lerp(slide.minimum_scale, 1, (slip_magnitude - slip_low) / (slip_high - slip_low)) else 1;
     const by_steer: f32 = if (steer <= steer_low) 0 else if (steer < steer_high) (steer - steer_low) / (steer_high - steer_low) else 1;
     return lerp(by_slip, 1, by_steer);
 }

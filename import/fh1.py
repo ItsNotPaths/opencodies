@@ -122,7 +122,7 @@ def curves(d, comp, size, pressure):
     for key, unit in (('lateral', DEG), ('longitudinal', 1)):
         mc = d.one('select * from List_TireFrictionMultiCurve where FrictionMultiCurveID=?', comp['FrictionMultiCurve%sID' % key.title()])
         rows = [d.one('select * from List_TireFrictionCurve where FrictionCurveID=?', mc['TireFrictionCurveID%d' % c]) for c in (0, 1)]
-        out[key] = dict(max_slip=mc['MaxSlip'] * unit * slip_scale,
+        out[key] = dict(maximum_slip=mc['MaxSlip'] * unit * slip_scale,
                         loads=[mc['MinLoadCurve'] * G, mc['MaxLoadCurve'] * G],
                         load_cap=mc['LoadClamp'] * G,
                         scale=[r['FrictionScale'] for r in rows],
@@ -130,12 +130,12 @@ def curves(d, comp, size, pressure):
     # the heavy-load peak slip angle stays within 4..18 deg: both directions rescale
     lat = out['lateral']
     shape = lat['shape'][1]
-    peak = max(range(len(shape)), key=lambda i: shape[i] * lat['scale'][1]) * lat['max_slip'] / (len(shape) - 1)
+    peak = max(range(len(shape)), key=lambda i: shape[i] * lat['scale'][1]) * lat['maximum_slip'] / (len(shape) - 1)
     lo, hi = HEAVY_PEAK_SA
     if peak > hi or peak < lo:
         f = (hi if peak > hi else lo) / peak
         for k in out:
-            out[k]['max_slip'] *= f
+            out[k]['maximum_slip'] *= f
     return out
 
 
@@ -278,19 +278,19 @@ def car(d, car_id):
     split = df['RearToqueSplit'] if drive == 'AWD' else (1.0 if drive == 'RWD' else 0.0)
 
     def lsd(k, ratio):
-        return dict(ratio=ratio, accel_lock=tuned(df[k + 'LimitedSlipTorqueAccel'], *TUNE['lsd']),
-                    decel_lock=tuned(df[k + 'LimitedSlipTorqueDecel'], *TUNE['lsd_decel']),
+        return dict(ratio=ratio, acceleration_lock=tuned(df[k + 'LimitedSlipTorqueAccel'], *TUNE['lsd']),
+                    deceleration_lock=tuned(df[k + 'LimitedSlipTorqueDecel'], *TUNE['lsd_decel']),
                     full_lock_torque=df[k + 'LimitedSlipAccelDefInputTorque'], full_lock_slip=df[k + 'LimitedSlipRelVelClamp'] * RPM)
     if drive == 'AWD':
         rf, rr = sizes[0]['radius'], sizes[1]['radius']
         den = rf * split + rr * (1 - split)
         front_ratio, rear_ratio = 2 * (1 - split) * rr * final / den, 2 * split * rf * final / den
         centre = lsd('Center', 1.0)
-        centre['accel_lock'] = df['CenterLimitedSlipTorqueAccel']
-        centre['decel_lock'] = df['CenterLimitedSlipTorqueDecel']
+        centre['acceleration_lock'] = df['CenterLimitedSlipTorqueAccel']
+        centre['deceleration_lock'] = df['CenterLimitedSlipTorqueDecel']
     else:
         front_ratio = rear_ratio = final
-        centre = dict(ratio=1.0, accel_lock=0.0, decel_lock=0.0, full_lock_torque=1.0, full_lock_slip=1.0)
+        centre = dict(ratio=1.0, acceleration_lock=0.0, deceleration_lock=0.0, full_lock_torque=1.0, full_lock_slip=1.0)
 
     # aero: body, bumper parts, wings
     rb = P['RearBumper'] or {}
@@ -307,14 +307,14 @@ def car(d, car_id):
         share = ys[0] if s <= xs[0] else ys[2] if s >= xs[2] else (lerpc(s, xs[0], xs[1], ys[0], ys[1]) if s < xs[1] else lerpc(s, xs[1], xs[2], ys[1], ys[2]))
         return dict(drag=(a['Drag0'] + (a['Drag1'] - a['Drag0']) * s) * AERO, side_drag=a['LateralDrag'] * AERO,
                     downforce=(a['Downforce0'] + (a['Downforce1'] - a['Downforce0']) * s) * AERO,
-                    zero_downforce_cos=math.cos(a['AngleZeroDownforce'] * DEG), torque_share=share)
+                    zero_downforce_cosine=math.cos(a['AngleZeroDownforce'] * DEG), torque_share=share)
     front_aero = d.one('select * from List_AeroPhysics where AeroPhysicsID=?', (P['FrontBumper'] or {}).get('AeroPhysicsID'))
     rear_aero = d.one('select * from List_AeroPhysics where AeroPhysicsID=?', (P['RearWing'] or {}).get('AeroPhysicsID'))
     df_body = [row['BodyAeroForwardDownforceRear'] + (rb.get('BodyAeroForwardDownforceRear') or 0),
                row['BodyAeroForwardDownforceFront'] + (rb.get('BodyAeroForwardDownforceFront') or 0)]
     aero = dict(forward_drag=row['BodyAeroLongitudinalDrag'] * AERO * drag_scale, vertical_drag=row['BodyAeroVerticalDrag'] * AERO,
                 side_drag=[row['BodyAeroLateralDragRear'] * AERO, row['BodyAeroLateralDragFront'] * AERO],
-                downforce=[v * AERO for v in df_body], zero_downforce_cos=math.cos(row['BodyAeroAngleZeroDownforce'] * DEG),
+                downforce=[v * AERO for v in df_body], zero_downforce_cosine=math.cos(row['BodyAeroAngleZeroDownforce'] * DEG),
                 wings=[wing(P['RearWing'], front_aero), wing(P['FrontBumper'], rear_aero)])
 
     # the compound's torque-free scales; braking also takes the brakes' game friction scale
@@ -335,14 +335,14 @@ def car(d, car_id):
             'rest_position': [sx * ax['x'] + cg_x, ax['y'], ax['z']],
             'spring_axis': [0, 1, 0],
             'radius': ax['radius'], 'width': ax['width'], 'inertia': ax['inertia'],
-            'min_height': ax['stretch'], 'max_height': ax['compress'], 'bump_stop_height': ax['compress'],
+            'minimum_height': ax['stretch'], 'maximum_height': ax['compress'], 'bump_stop_height': ax['compress'],
             'spring': {'linear': dict(rate=ax['k'], preload=ax['free'])},
             'slow_bump': ax['bump'], 'slow_rebound': ax['rebound'],
             'anti_roll': ax['sway'], 'anti_roll_damping': ax['sway_damping'],
             'damper_caps': ax['caps'], 'bump_stop': ax['stop'], 'unsprung_mass': ax['unsprung'], 'tyre_depth': TYRE_GIVE,
             'tyre': {'curve_table': dict(lateral=tyre['lateral'], longitudinal=tyre['longitudinal'],
                                          lateral_grip=ax['lat_grip'], longitudinal_grip=ax['long_grip'], free_grip=free_grip)},
-            'max_brake_torque': mass * G / 4 * ax['radius'] * pressure_by_axle[a],
+            'maximum_brake_torque': mass * G / 4 * ax['radius'] * pressure_by_axle[a],
             'handbrake': a == 1, 'drive_proportion': share,
         })
     deg_rate = 2 * DEG  # the stock steering speed tune doubles the rates
@@ -355,8 +355,8 @@ def car(d, car_id):
     return row, {
         'mass': mass, 'inertia': inertia, 'front_weight': front_weight, 'wheels': wheels,
         'hull': dict(pieces=[box], margin=HULL_MARGIN, friction=0.4, softness=48300.0),
-        'aero': {'axles': aero},
-        'engine': dict(inertia=eng['MomentInertia'] + P['Flywheel']['MomentInertia'], idle=idle, rev_limit=rev_limit,
+        'aerodynamics': {'axles': aero},
+        'engine': dict(inertia=eng['MomentInertia'] + P['Flywheel']['MomentInertia'], idle=idle, revolution_limit=rev_limit,
                        curve={'sampled': dict(step=step, table=table, braking=braking, low_speed_braking=total,
                                               stall=max(min(cam['StallRPM'] * RPM, idle - step), 36.65),
                                               redline=f32_redline(rev_limit, step, n))}),
@@ -365,14 +365,14 @@ def car(d, car_id):
                         clutch_speeds=[1 / max(cl['ClutchInTime'], 0.001), 1 / max(cl['ClutchOutTime'], 0.001)]),
         'driveline': dict(gearbox_inertia=tm['MomentInertia'], shaft_inertia=dl['MomentInertia'],
                           torque_scale=min(1.5, max(0.5, row['GameTorqueScale']))),
-        'diffs': {'limited_slip': dict(final_drive=final, rear=lsd('Rear', rear_ratio), front=lsd('Front', front_ratio), centre=centre)},
-        'launch': dict(enabled=True, optimum_rpm=cam['StartRPM']),
+        'differentials': {'limited_slip': dict(final_drive=final, rear=lsd('Rear', rear_ratio), front=lsd('Front', front_ratio), centre=centre)},
+        'launch': dict(enabled=True, optimum_revolutions=cam['StartRPM']),
         'handbrake_strength': handbrake / pressure_by_axle[1],
-        'rear_slide_grip': dict(min_scale=row['FixListingRearFricScale'], slip=[row['FixListingNormSlip0'], row['FixListingNormSlip1']],
+        'rear_slide_grip': dict(minimum_scale=row['FixListingRearFricScale'], slip=[row['FixListingNormSlip0'], row['FixListingNormSlip1']],
                                 steer=[row['FixListingSteerAngle0'] * DEG, row['FixListingSteerAngle1'] * DEG]),
         'track': tracks[0], 'wheelbase': wheelbase,
         'steer_lock': row['SteerMaxAngle'] * DEG,
-        'speed_steering': dict(max_gees=row['SteerSpeedSensitiveMaxGees'], min_lock=row['SteerSpeedSensitiveMinMaxAngle'] * DEG,
+        'speed_steering': dict(maximum_gees=row['SteerSpeedSensitiveMaxGees'], minimum_lock=row['SteerSpeedSensitiveMinMaxAngle'] * DEG,
                                turn_rate=row['SteerMaxAngVelTurning'] * deg_rate, return_rate=row['SteerMaxAngVelStraighten'] * deg_rate,
                                find_peak_rate=row['SteerAngVelDynFindPeak'] * deg_rate, rate_ramp=row['SteerAccelTimeToMaxRate'],
                                slow_speed=row['SteerSpeedSensitiveSlowSpeed'] * 0.44704, fast_speed=row['SteerSpeedSensitiveFastSpeed'] * 0.44704,
@@ -399,7 +399,7 @@ def curve_grip(xml, name):
     f = node.find('Friction')
     v = lambda key, default: float(f.find(key).get('value')) if f is not None and f.find(key) is not None else default
     return dict(friction=v('FrictionScale', 0.85), off_road=v('OffRoadness', 0), peak_slip_angle=v('OffRoadDryPeakSA', 10) * math.pi / 180,
-                rear=v('RearGripMultiplier', 1), handbrake=v('HandbrakeGripMultiplier', 1), min_arcade=v('MinimumArcadeGripValue', 0))
+                rear=v('RearGripMultiplier', 1), handbrake=v('HandbrakeGripMultiplier', 1), minimum_arcade=v('MinimumArcadeGripValue', 0))
 
 
 def d3_codes(path):

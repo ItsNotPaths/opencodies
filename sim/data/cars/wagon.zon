@@ -10,8 +10,8 @@
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
-            .min_height = -0.25,
-            .max_height = -0.08,
+            .minimum_height = -0.25,
+            .maximum_height = -0.08,
             .bump_stop_height = -0.08,
             .spring = .{ .linear = .{ .rate = 36000, .preload = -0.259 } },
             .slow_bump = 3000,
@@ -24,7 +24,7 @@
             .tyre_depth = 0.01,
             .tyre = .{ .curve_table = .{
                 .lateral = .{
-                    .max_slip = 1.25,
+                    .maximum_slip = 1.25,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.05, 0.85 },
@@ -53,7 +53,7 @@
                         } },
                 },
                 .longitudinal = .{
-                    .max_slip = 1.6,
+                    .maximum_slip = 1.6,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.1, 0.95 },
@@ -85,7 +85,7 @@
                 .longitudinal_grip = 1,
                 .free_grip = .{ .lateral = 1.6, .braking = 1.6, .driving = .{ 1.2, 1.1 }, .driving_speeds = .{ 5, 15 } },
             } },
-            .max_brake_torque = 2600,
+            .maximum_brake_torque = 2600,
             .handbrake = true,
             .drive_proportion = 0.3,
         }, .{ // rear right
@@ -94,8 +94,8 @@
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
-            .min_height = -0.25,
-            .max_height = -0.08,
+            .minimum_height = -0.25,
+            .maximum_height = -0.08,
             .bump_stop_height = -0.08,
             .spring = .{ .linear = .{ .rate = 36000, .preload = -0.259 } },
             .slow_bump = 3000,
@@ -108,7 +108,7 @@
             .tyre_depth = 0.01,
             .tyre = .{ .curve_table = .{
                 .lateral = .{
-                    .max_slip = 1.25,
+                    .maximum_slip = 1.25,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.05, 0.85 },
@@ -137,7 +137,7 @@
                         } },
                 },
                 .longitudinal = .{
-                    .max_slip = 1.6,
+                    .maximum_slip = 1.6,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.1, 0.95 },
@@ -169,7 +169,7 @@
                 .longitudinal_grip = 1,
                 .free_grip = .{ .lateral = 1.6, .braking = 1.6, .driving = .{ 1.2, 1.1 }, .driving_speeds = .{ 5, 15 } },
             } },
-            .max_brake_torque = 2600,
+            .maximum_brake_torque = 2600,
             .handbrake = true,
             .drive_proportion = 0.3,
         }, .{ // front left
@@ -178,8 +178,8 @@
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
-            .min_height = -0.25,
-            .max_height = -0.08,
+            .minimum_height = -0.25,
+            .maximum_height = -0.08,
             .bump_stop_height = -0.08,
             .spring = .{ .linear = .{ .rate = 42000, .preload = -0.275 } },
             .slow_bump = 3200,
@@ -192,7 +192,7 @@
             .tyre_depth = 0.01,
             .tyre = .{ .curve_table = .{
                 .lateral = .{
-                    .max_slip = 1.25,
+                    .maximum_slip = 1.25,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.05, 0.85 },
@@ -221,7 +221,7 @@
                         } },
                 },
                 .longitudinal = .{
-                    .max_slip = 1.6,
+                    .maximum_slip = 1.6,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.1, 0.95 },
@@ -253,7 +253,7 @@
                 .longitudinal_grip = 1,
                 .free_grip = .{ .lateral = 1.6, .braking = 1.6, .driving = .{ 1.2, 1.1 }, .driving_speeds = .{ 5, 15 } },
             } },
-            .max_brake_torque = 4000,
+            .maximum_brake_torque = 4000,
             .handbrake = false,
             .drive_proportion = 0.2,
         }, .{ // front right
@@ -262,8 +262,8 @@
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
-            .min_height = -0.25,
-            .max_height = -0.08,
+            .minimum_height = -0.25,
+            .maximum_height = -0.08,
             .bump_stop_height = -0.08,
             .spring = .{ .linear = .{ .rate = 42000, .preload = -0.275 } },
             .slow_bump = 3200,
@@ -276,7 +276,7 @@
             .tyre_depth = 0.01,
             .tyre = .{ .curve_table = .{
                 .lateral = .{
-                    .max_slip = 1.25,
+                    .maximum_slip = 1.25,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.05, 0.85 },
@@ -305,7 +305,7 @@
                         } },
                 },
                 .longitudinal = .{
-                    .max_slip = 1.6,
+                    .maximum_slip = 1.6,
                     .loads = .{ 100, 10000 },
                     .load_cap = 50000,
                     .scale = .{ 1.1, 0.95 },
@@ -337,7 +337,7 @@
                 .longitudinal_grip = 1,
                 .free_grip = .{ .lateral = 1.6, .braking = 1.6, .driving = .{ 1.2, 1.1 }, .driving_speeds = .{ 5, 15 } },
             } },
-            .max_brake_torque = 4000,
+            .maximum_brake_torque = 4000,
             .handbrake = false,
             .drive_proportion = 0.2,
         },
@@ -348,18 +348,18 @@
         .friction = 0.4,
         .softness = 50000,
     },
-    .aero = .{ .axles = .{
+    .aerodynamics = .{ .axles = .{
         .forward_drag = 0.45,
         .vertical_drag = 1,
         .side_drag = .{ 0.5, 0.5 },
         .downforce = .{ 0.15, 0.1 },
-        .zero_downforce_cos = 0.707,
+        .zero_downforce_cosine = 0.707,
         .wings = .{ null, null },
     } },
     .engine = .{
         .inertia = 0.22,
         .idle = 85,
-        .rev_limit = 660,
+        .revolution_limit = 660,
         .curve = .{ .sampled = .{
             .step = 10,
             .table = .{
@@ -386,21 +386,21 @@
         .clutch_speeds = .{ 6, 3 },
     },
     .driveline = .{ .gearbox_inertia = 0.015, .shaft_inertia = 0.007, .torque_scale = 0.9 },
-    .diffs = .{ .limited_slip = .{
+    .differentials = .{ .limited_slip = .{
         .final_drive = 3.9,
-        .rear = .{ .ratio = 4.68, .accel_lock = 800, .decel_lock = 100, .full_lock_torque = 50, .full_lock_slip = 5 },
-        .front = .{ .ratio = 3.12, .accel_lock = 400, .decel_lock = 0, .full_lock_torque = 50, .full_lock_slip = 5 },
-        .centre = .{ .ratio = 1, .accel_lock = 300, .decel_lock = 50, .full_lock_torque = 50, .full_lock_slip = 5 },
+        .rear = .{ .ratio = 4.68, .acceleration_lock = 800, .deceleration_lock = 100, .full_lock_torque = 50, .full_lock_slip = 5 },
+        .front = .{ .ratio = 3.12, .acceleration_lock = 400, .deceleration_lock = 0, .full_lock_torque = 50, .full_lock_slip = 5 },
+        .centre = .{ .ratio = 1, .acceleration_lock = 300, .deceleration_lock = 50, .full_lock_torque = 50, .full_lock_slip = 5 },
     } },
-    .launch = .{ .enabled = true, .optimum_rpm = 4000 },
+    .launch = .{ .enabled = true, .optimum_revolutions = 4000 },
     .handbrake_strength = 0.8,
-    .rear_slide_grip = .{ .min_scale = 1.3, .slip = .{ 0.5, 1 }, .steer = .{ 0.01, 0.02 } },
+    .rear_slide_grip = .{ .minimum_scale = 1.3, .slip = .{ 0.5, 1 }, .steer = .{ 0.01, 0.02 } },
     .track = 1.56,
     .wheelbase = 2.65,
     .steer_lock = 0.7,
     .speed_steering = .{
-        .max_gees = 1,
-        .min_lock = 0.09,
+        .maximum_gees = 1,
+        .minimum_lock = 0.09,
         .turn_rate = 3.5,
         .return_rate = 3.5,
         .find_peak_rate = 0.35,

@@ -27,8 +27,8 @@ pub export fn sim_collide_cars(sims: [*]const *Sim, count: u32, dt: f32) void {
     const pairs = cars.collide(list[0..car_count], &found, dt);
     const out = cars.solve(list[0..car_count], pairs, dt, &hits);
     for (out) |*hit| {
-        hit.a = index[hit.a];
-        hit.b = index[hit.b];
+        hit.first = index[hit.first];
+        hit.second = index[hit.second];
     }
     hit_count = out.len;
 }

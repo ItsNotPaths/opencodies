@@ -20,7 +20,7 @@ pub const Control = enum(u4) {
     steering,
     adjusted_steering,
     manual_clutch,
-    auto_clutch,
+    automatic_clutch,
     handbrake,
     horn, // bool
     boost,
@@ -54,14 +54,14 @@ fn unit(value: f32) f32 {
 }
 
 fn limitedRate(state: *const State) f32 {
-    return math.minss(state.engine.rate, state.engine.rev_limit * 1.1);
+    return math.minss(state.engine.rate, state.engine.revolution_limit * 1.1);
 }
 
 // 0xf193a0 Car::updateControls
 pub fn update(state: *State, dt: f32) void {
     const transmission = &state.transmission;
     const old_gear = transmission.gear;
-    const swap = old_gear == 10 and transmission.auto_reverse;
+    const swap = old_gear == 10 and transmission.automatic_reverse;
     var throttle = if (swap) get(state, .brake) else get(state, .throttle);
     const brake = if (swap) get(state, .throttle) else get(state, .brake);
     state.brake = brake;
@@ -76,14 +76,14 @@ pub fn update(state: *State, dt: f32) void {
             state.engine.throttle = 1;
         }
     }
-    state.auto_handbrake = false;
-    if (!state.auto_handbrake_enabled) {
+    state.automatic_handbrake = false;
+    if (!state.automatic_handbrake_enabled) {
         set(state, .handbrake, 0);
     } else if (0.01 > get(state, .handbrake) and 0.5 > state.speed) {
-        const idle = throttle == 0 and brake == 0 or !transmission.auto_clutch and get(state, .final_clutch) == 1 or old_gear == 0;
-        if (idle and state.sys.wheels_on_ground == state.wheel_count) {
+        const idle = throttle == 0 and brake == 0 or !transmission.automatic_clutch and get(state, .final_clutch) == 1 or old_gear == 0;
+        if (idle and state.system.wheels_on_ground == state.wheel_count) {
             set(state, .handbrake, 1);
-            state.auto_handbrake = true;
+            state.automatic_handbrake = true;
         }
     }
     steeringSystem(state, dt);
@@ -110,7 +110,7 @@ pub fn update(state: *State, dt: f32) void {
 // the ratio the wheels see now: blended through a seamless shift
 fn gearRatio(state: State) f32 {
     const transmission = state.transmission;
-    const time = if (transmission.auto_gearbox) transmission.shift_time[0] else transmission.shift_time[1];
+    const time = if (transmission.automatic_gearbox) transmission.shift_time[0] else transmission.shift_time[1];
     const to_ratio = transmission.ratios[@intCast(transmission.gear)];
     if (!transmission.seamless or !(time > 0)) return to_ratio;
     const from_ratio = transmission.ratios[@intCast(transmission.previous)];
@@ -121,7 +121,7 @@ fn gearRatio(state: State) f32 {
 // optimum
 fn launchControl(state: *State, dt: f32) void {
     const launch = &state.launch;
-    const optimum = state.optimum_launch_rpm;
+    const optimum = state.optimum_launch_revolutions;
     if (!launch.enabled or !(optimum > 0)) {
         launch.available = false;
         launch.active = false;
@@ -130,7 +130,7 @@ fn launchControl(state: *State, dt: f32) void {
     const first = state.transmission.gear == 1;
     launch.standing = if (first and 0.1 > state.speed and flag(state, .handbrake)) dt + launch.standing else 0;
     const window_low = math.maxss(optimum - 500, state.engine.idle);
-    const window_high = math.minss(500 + optimum, state.engine.rev_limit * 60 / 6.2831855);
+    const window_high = math.minss(500 + optimum, state.engine.revolution_limit * 60 / 6.2831855);
     if (!(launch.standing > 0.5)) {
         launch.available = false;
         if (!launch.active) return;
@@ -226,10 +226,10 @@ fn padTarget(state: *State, input: f32) f32 {
         const entry: usize, const fraction: f32 = if (whole < 0) .{ 0, 0 } else if (whole <= 23) .{ @intCast(whole), speed_ratio - @as(f32, @floatFromInt(whole)) } else .{ 23, 1 };
         const lower = state.setup.pad_lock[entry];
         lock_now = (state.setup.pad_lock[entry + 1] - lower) * fraction + lower;
-    } else if (state.speed > 0 and state.speed > state.lowest_speed_max_lock) {
-        lock_now = state.lowest_speed_max_lock / state.speed * lock;
+    } else if (state.speed > 0 and state.speed > state.lowest_speed_maximum_lock) {
+        lock_now = state.lowest_speed_maximum_lock / state.speed * lock;
     }
-    lock_now = math.maxss(lock_now, state.pad_min_lock);
+    lock_now = math.maxss(lock_now, state.pad_minimum_lock);
     const negative = math.minss(math.maxss(-drift, lock_now), lock);
     const positive = math.minss(math.maxss(drift, lock_now), lock);
     state.lock = .{ -negative, positive };
@@ -319,43 +319,43 @@ fn rotateToe(direction: [2]f32, sine: f32, cosine: f32) [2]f32 {
 // an anti stall; full while shifting
 pub fn autoClutch(state: *State, dt: f32) void {
     const transmission = state.transmission;
-    if (!transmission.auto_clutch) {
-        set(state, .auto_clutch, 0);
+    if (!transmission.automatic_clutch) {
+        set(state, .automatic_clutch, 0);
         set(state, .final_clutch, if (transmission.dual_clutch) math.maxss(0, get(state, .manual_clutch)) else get(state, .manual_clutch));
         return;
     }
-    const sequential = !transmission.auto_gearbox;
+    const sequential = !transmission.automatic_gearbox;
     const rates = state.setup.clutch[@intFromBool(sequential)];
     if (get(state, .handbrake) > 0 and 0.1 > state.speed) {
-        set(state, .auto_clutch, 1);
+        set(state, .automatic_clutch, 1);
     } else {
         const engine = state.engine;
         const idle = engine.idle;
         const crawl = transmission.ratios[1] * idle * state.wheels[0].tyre_radius;
         const rolled = unitPositive((@abs(drivetrain.centreAngvel(&state.drivetrain) * state.wheels[0].radius) - crawl) / (0.25 * crawl - crawl));
-        const slip, const lock, const stall = window(state.*, rolled, idle, engine.rev_limit);
-        const engaged = get(state, .auto_clutch);
+        const slip, const lock, const stall = window(state.*, rolled, idle, engine.revolution_limit);
+        const engaged = get(state, .automatic_clutch);
         const lift = rates.lift * dt;
         const predicted = ((1 - engaged) / lift + 1) * (engine.rate - engine.previous_rate) + engine.previous_rate;
         state.anti_stall = if (predicted < stall) 1 else 0;
         var target = (lock - engine.rate) / (lock - slip);
         if (transmission.gear == 10) target = math.maxss(target, math.minss(((lock + 183.25957) - engine.rate) / ((lock + 183.25957) - (slip + 157.07964)), engaged));
         target = unitPositive(math.maxss(target, state.anti_stall));
-        set(state, .auto_clutch, if (target > engaged) math.minss(target, engaged + dt * rates.lift) else math.maxss(target, engaged - dt * rates.lift));
+        set(state, .automatic_clutch, if (target > engaged) math.minss(target, engaged + dt * rates.lift) else math.maxss(target, engaged - dt * rates.lift));
     }
     if (!transmission.seamless) {
         const damage_factor = 0.5 * state.damage.gearbox + 1;
-        if (damage_factor * rates.gear_time > transmission.since_change) set(state, .auto_clutch, 1);
+        if (damage_factor * rates.gear_time > transmission.since_change) set(state, .automatic_clutch, 1);
         const cut_time = rates.off_throttle_up;
         if (cut_time > state.since_gear_up) {
             state.engine.throttle = 0;
         } else if (cut_time + 0.15 > state.since_gear_up) {
             const phase = (state.since_gear_up - cut_time) / 0.15;
             const back: f32 = if (phase > 1) 0 else if (phase > 0) phase - 1 else -1;
-            state.engine.throttle = math.minss(state.engine.throttle, 1 + back * math.maxss(0, get(state, .auto_clutch) - get(state, .manual_clutch)));
+            state.engine.throttle = math.minss(state.engine.throttle, 1 + back * math.maxss(0, get(state, .automatic_clutch) - get(state, .manual_clutch)));
         }
     }
-    set(state, .final_clutch, if (transmission.dual_clutch) math.maxss(get(state, .auto_clutch), get(state, .manual_clutch)) else get(state, .auto_clutch));
+    set(state, .final_clutch, if (transmission.dual_clutch) math.maxss(get(state, .automatic_clutch), get(state, .manual_clutch)) else get(state, .automatic_clutch));
 }
 
 // the clutch window by gear: rates where it slips and locks, and the predicted rate under which it opens to save the
@@ -389,12 +389,12 @@ const rev_match_span: f32 = 500; // .data 0x32ec594
 // speed, as far as the clutches allow
 pub fn revMatching(state: *State) void {
     const transmission = state.transmission;
-    const cut_time = if (transmission.auto_gearbox) state.setup.clutch[0].off_throttle_up else state.setup.clutch[1].off_throttle_up;
-    if (cut_time > state.since_gear_up or !transmission.auto_clutch) return;
+    const cut_time = if (transmission.automatic_gearbox) state.setup.clutch[0].off_throttle_up else state.setup.clutch[1].off_throttle_up;
+    if (cut_time > state.since_gear_up or !transmission.automatic_clutch) return;
     const low, const top = if (0 > rev_match_blip) .{ @as(f32, 0), @as(f32, 1) } else .{ (rev_match_blip + rev_match_blip) * std.math.pi / 60, rev_match_blip + 1 };
     const span = std.math.pi * (math.maxss(top, rev_match_span) + math.maxss(top, rev_match_span)) / 60 - low;
-    const match = unit(((state.drivetrain.gearbox.angvel_at_input - state.side.engine_rate) - low) / span);
-    const auto_level = unit(get(state, .auto_clutch));
+    const match = unit(((state.drivetrain.gearbox.angular_velocity_at_input - state.side.engine_rate) - low) / span);
+    const auto_level = unit(get(state, .automatic_clutch));
     const manual_release = unit(1 - get(state, .manual_clutch));
     if (1e-6 > state.anti_stall) state.engine.throttle = math.maxss(math.minss(math.minss(match, auto_level), manual_release), state.engine.throttle);
 }
@@ -404,11 +404,11 @@ pub fn revMatching(state: *State) void {
 pub fn gearbox(state: *State, dt: f32) void {
     const transmission = &state.transmission;
     const old = transmission.gear;
-    const auto = transmission.auto_gearbox;
+    const auto = transmission.automatic_gearbox;
     if (state.damage.gearbox_state != 8) {
         setFlag(state, .ignition, false);
         set(state, .manual_clutch, 0);
-        set(state, .auto_clutch, 0);
+        set(state, .automatic_clutch, 0);
         set(state, .brake, 1);
         set(state, .throttle, 0);
         set(state, .final_clutch, 0);
@@ -505,7 +505,7 @@ fn toNeutral(state: *State, old: i32) void {
 
 fn shift(state: *State, gear: i32) void {
     const transmission = &state.transmission;
-    transmission.damaged_drop = transmission.auto_gearbox and !transmission.auto_reverse;
+    transmission.damaged_drop = transmission.automatic_gearbox and !transmission.automatic_reverse;
     transmission.since_change = 0;
     transmission.swing = 0;
     gearChange(state, gear);
@@ -525,7 +525,7 @@ pub fn gearChange(state: *State, gear: i32) void {
     var crunch = false;
     if (gear == 0) {
         transmission.jammed = false;
-    } else if (!transmission.auto_clutch) {
+    } else if (!transmission.automatic_clutch) {
         var mismatch = (@abs(state.engine.rate - centre_spin * inverse) - 10.471975) / 2.6179943;
         const clutch = get(state, .final_clutch);
         const grind = if (mismatch > 0.98) 0.98 > clutch else grind: {
@@ -543,7 +543,7 @@ pub fn gearChange(state: *State, gear: i32) void {
         transmission.gear = gear;
         transmission.swing = 0;
         transmission.previous = old;
-        const time = if (transmission.auto_gearbox) transmission.shift_time[0] else transmission.shift_time[1];
+        const time = if (transmission.automatic_gearbox) transmission.shift_time[0] else transmission.shift_time[1];
         transmission.seamless = time > 0 and old != 10 and old != 0 and gear != 10 and gear != 0;
     }
     const drop = state.damage.gear_drop;
@@ -567,9 +567,9 @@ pub fn autoGearbox(state: *State, dt: f32, advise: bool) void {
     var driving = gear != 0 and gear != 10;
     if (driving) {
         const throttle = engine.throttle;
-        const lifted = state.autogear.throttle > throttle;
-        state.autogear.timer = if (lifted) 0 else state.autogear.timer + dt;
-        state.autogear.throttle = throttle;
+        const lifted = state.automatic_gear.throttle > throttle;
+        state.automatic_gear.timer = if (lifted) 0 else state.automatic_gear.timer + dt;
+        state.automatic_gear.throttle = throttle;
         const target = if (transmission.ratios[@intCast(gear)] > 0) bestGear(state, lifted) else gear;
         const up_rate = rateFrom(throttle);
         const down_rate = rateFrom(state.brake);
@@ -625,7 +625,7 @@ pub fn autoGearbox(state: *State, dt: f32, advise: bool) void {
         transmission.swing = swing;
     }
     if (advise) return;
-    if (transmission.auto_reverse) autoReverse(state);
+    if (transmission.automatic_reverse) autoReverse(state);
     transmission.jammed = false;
 }
 
@@ -640,11 +640,11 @@ fn bestGear(state: *State, lifted: bool) i32 {
     const transmission = state.transmission;
     const engine = state.engine;
     const gear = transmission.gear;
-    const rev_limit = engine.rev_limit;
+    const rev_limit = engine.revolution_limit;
     const idle = engine.idle;
     const throttle = engine.throttle;
     const now = limitedRate(state) * transmission.ratios[@intCast(gear)];
-    const rates = state.setup.clutch[@intFromBool(!transmission.auto_gearbox)];
+    const rates = state.setup.clutch[@intFromBool(!transmission.automatic_gearbox)];
     const clutch = get(state, .final_clutch);
     const pedal = throttle - state.brake;
     const slope = body.dot4(.{ 0, -9.81, 0, 0 }, state.body.rows[2]);
@@ -729,7 +729,7 @@ fn bestGear(state: *State, lifted: bool) i32 {
                 const current = gear_rate[@intCast(gear)];
                 rate_factor = unit(((current - idle) / (rev_limit - idle) - 0.3) / 0.2);
                 if (candidate != 1) idle_factor = by_idle;
-                lift_factor = if (lifted) 0 else math.maxss(unit((state.autogear.timer - 1) + (state.autogear.timer - 1)), unit((current / rev_limit - 0.92) / 0.050000012)) * unit(throttle + throttle);
+                lift_factor = if (lifted) 0 else math.maxss(unit((state.automatic_gear.timer - 1) + (state.automatic_gear.timer - 1)), unit((current / rev_limit - 0.92) / 0.050000012)) * unit(throttle + throttle);
                 slip_factor = unit(-(average_slip - 2));
                 clutch_factor = if (clutch == 0) 1 else 0;
                 load_factor = by_load;

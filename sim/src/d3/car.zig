@@ -8,7 +8,7 @@ pub fn staticLoad(car: Car) f32 {
 }
 
 pub fn handbrakeTorque(car: Car) f32 {
-    const front, const rear = .{ car.wheels[2].max_brake_torque, car.wheels[0].max_brake_torque };
+    const front, const rear = .{ car.wheels[2].maximum_brake_torque, car.wheels[0].maximum_brake_torque };
     return rear / (front + rear) * car.handbrake_strength * (front + rear);
 }
 
@@ -18,7 +18,7 @@ pub fn pressureZ(car: Car, pressure: f32) f32 {
 
 pub fn groundWheel(car: Car, index: usize) ground.Wheel {
     const fitted = car.wheels[index];
-    return .{ .x = fitted.rest_position[0], .ray_top = fitted.max_height, .travel_min = fitted.min_height };
+    return .{ .x = fitted.rest_position[0], .ray_top = fitted.maximum_height, .travel_minimum = fitted.minimum_height };
 }
 
 // piecewise linear over x = 0, 1, 2, ..; clamped at both ends

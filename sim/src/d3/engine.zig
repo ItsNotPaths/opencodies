@@ -11,7 +11,7 @@ const splat = vec.splat;
 pub fn torque(car: Car, rate: f32, throttle: f32, rolling_back: bool) f32 {
     const engine = car.engine;
     const curve = engine.curve.power;
-    const gated_throttle = if (rate > engine.rev_limit or rate < 0.9 * engine.idle) 0 else throttle;
+    const gated_throttle = if (rate > engine.revolution_limit or rate < 0.9 * engine.idle) 0 else throttle;
     const drive_power = if (rolling_back) std.mem.max(f32, curve.table) else power(car, rate); // E[0x3e]: peak power
     const drive = drive_power / curve.divisor;
     const result = ((1 - gated_throttle) * (friction(car, rate) * (engine.inertia * 5)) + gated_throttle * drive) / @max(@abs(rate), 20);
@@ -45,5 +45,5 @@ pub fn react(car: Car, state: *body.State, engine_state: *force.Engine, wheels: 
     for (wheels) |wheel| if (wheel.ground == ground.none) return;
     const change = (engine_state.mean - engine_state.reacted) * car.engine.inertia / car.inertia[2];
     engine_state.reacted = engine_state.mean;
-    state.angvel += state.axes[2] * splat(change);
+    state.angular_velocity += state.axes[2] * splat(change);
 }
