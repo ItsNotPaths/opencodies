@@ -18,6 +18,8 @@ sample_curve :: proc(axis: [$Count]f32, values: [Count]f32, position: f32) -> f3
 	return values[Count - 1]
 }
 
+AIR_GAS_CONSTANT :: 287 // J/(kg K)
+
 // Air in a fixed volume, as an ideal gas: pressure * volume = mass * gas_constant * temperature.
 Gas :: struct {
 	mass:        f32, // kg
@@ -83,4 +85,11 @@ merge_gas :: proc(gas: ^Gas, other: Gas, gas_constant: f32) {
 	gas.pressure = squeeze * total * gas_constant * mixed / both_volumes
 	gas.mass = total
 	gas.temperature = gas_temperature(gas^, gas_constant)
+}
+
+// The next number in 0 to 1 from a seed kept in the sim's state, the same on every machine. The original used
+// its own LCG with a modulus of 100001; this is the common Numerical Recipes one, read from its top 24 bits.
+next_random :: proc(seed: ^u32) -> f32 {
+	seed^ = seed^ * 1664525 + 1013904223
+	return f32(seed^ >> 8) / (1 << 24)
 }

@@ -500,7 +500,7 @@ cool_tyre :: proc(tyre: Tyre, state: ^Tyre_State, speed, step: f32) {
 	// a fixed heat capacity of about a kilogram of air, as in the original. Its tyre holds 1.57 litres, about 4 g of
 	// air at running pressure: heated by its true capacity it would climb hundreds of kelvin a second, so this
 	// stands in for a tyre sized volume of air
-	heat_gas(&state.air, to_inside * step, 742.857, 287)
+	heat_gas(&state.air, to_inside * step, 742.857, AIR_GAS_CONSTANT)
 
 	zone := state.cooling_turn & 7
 	turn_step := 8 * step
