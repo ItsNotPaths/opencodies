@@ -1,7 +1,7 @@
 // The car sim: no files, no game values. The host hands it a car and a level as plain data.
 package sim
 
-// (hole car-dataset :tags physics :sev missing-system) the car's values; the fields follow the step.
+// (hole car-dataset :tags (physics base) :sev missing-system) the car's values; the fields follow the step; ledger: ledger/dataset.txt
 Car :: struct {}
 
 Controls :: struct {
@@ -22,6 +22,6 @@ load_level :: proc(sim: ^Sim, corners: [][3][3]f32, codes: [][4]u8) -> bool {
 	return false
 }
 
-// (hole car-step :tags physics :sev missing-system :needs (car-dataset level-load)) the car does not move.
+// (hole car-step :tags (physics world) :sev missing-system :needs (car-dataset level-load car collision damage)) the car does not move: fixed tick, step order, collision passes; ledger: ledger/step.txt
 step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) {
 }
