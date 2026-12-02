@@ -56,6 +56,7 @@ TYRE_PRESSURE_AXIS :: [4]f32{0, 150000, 300000, 500000} // Pa
 CONTACT_PRESSURE_AXIS :: [6]f32{50000, 80000, 100000, 130000, 150000, 200000} // Pa
 // how fast a hot tread loses heat to the road, by how hard it presses on it
 ROAD_COOLING :: [6]f32{0.5, 0.8, 0.93, 1.05, 1.1, 1.2}
+// (hole world-tunables :tags (physics world) :sev tune :needs (level-load)) move to the stage's weather
 ROAD_TEMPERATURE :: 303.0 // K; the air is cooler, a road in the sun warmer
 AIR_TEMPERATURE :: 298.15 // K
 

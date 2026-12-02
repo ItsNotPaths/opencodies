@@ -42,9 +42,11 @@ Corner_Damage :: struct {
 }
 
 // m the steering rod loses at full damage
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 ROD_BEND :: 0.015
 
 // how far a fully bent hub's axle tips, as a share of its length
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 BEND_WOBBLE :: 0.07
 
 // Where the suspension holds the wheel, in the car frame.
@@ -164,17 +166,20 @@ Wheel_Output :: struct {
 
 // a hard stop just past each rubber, measured from the platform as the rubbers are. The original measured it
 // from the travel alone, so the stop sat 1.5 to 4 cm into the bump rubber depending on the platform height.
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 BUMP_STOP_PAST :: 0.05
 DROOP_STOP_PAST :: 0.02
 
 // kg m2, for the spinning wheel's gyroscopic push only; the drivetrain's wheel inertia also counts the
 // driveline the wheel turns
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 WHEEL_SPIN_INERTIA :: 0.14
 
 // The share of the drive and brake torque the car takes back about the axle. A rigid car would take it all
 // through the halfshafts and calipers. Less of it softens power-on squat, brake dive and torque steer, which
 // suits a game; part of the rest may come back through the drivetrain, whose reading decides. The original
 // had it as a bare -0.7.
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 DRIVE_REACTION_SHARE :: 0.7
 
 // One step of a wheel in the original's order, after the car has placed it and searched for the ground: the

@@ -27,10 +27,13 @@ Body_State :: struct {
 // spreads over a patch instead of a point, so a point impulse overstates the lever. As design it keeps kerbs,
 // rocks and walls from spinning or flipping the car out of all proportion, keeps crashes readable, and calms
 // the jitter of stacked contacts. The original had it as a bare 0.6.
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 IMPULSE_TURN_SHARE :: 0.6
 
-// a car moving and spinning slower than this (squared, m2/s2 and rad2/s2) is held still
-REST_SPEED_SQUARED :: 1e-5
+// a car moving slower than this (m/s) and spinning slower than this (rad/s) is held still. The original
+// compared the squared speeds with 1e-5, about 3.2 mm/s.
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
+REST_SPEED :: 0.003
 
 // world frame inverse inertia applied to a world vector
 turn_response :: proc(body: Body, state: Body_State, torque: [3]f32) -> [3]f32 {
@@ -51,9 +54,9 @@ accelerate :: proc(state: ^Body_State, linear, angular: [3]f32, step: f32) {
 
 // the car's rest rule, between accelerate and move. Spin is only cut when the car has stopped moving as well.
 hold_still :: proc(state: ^Body_State) {
-	if linalg.dot(state.velocity, state.velocity) >= REST_SPEED_SQUARED do return
+	if linalg.dot(state.velocity, state.velocity) >= REST_SPEED * REST_SPEED do return
 	state.velocity = 0
-	if linalg.dot(state.angular_velocity, state.angular_velocity) < REST_SPEED_SQUARED do state.angular_velocity = 0
+	if linalg.dot(state.angular_velocity, state.angular_velocity) < REST_SPEED * REST_SPEED do state.angular_velocity = 0
 }
 
 // first order turn, renormalised every step
