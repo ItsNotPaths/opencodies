@@ -25,6 +25,7 @@ comptime {
     _ = @import("dr1/exports.zig"); // the same for DR1
     _ = @import("fh/exports.zig"); // single FH functions, for the recompiled-game checks
     _ = @import("fork/exports.zig"); // parts with no game behind them (car against car)
+    _ = @import("world/exports.zig"); // the world of a match: a level and its cars in slots
 }
 
 // sim_create's car: made up, no game's data (sim/data/cars/hatch.zon)
