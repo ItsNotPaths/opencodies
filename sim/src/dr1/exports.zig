@@ -1,13 +1,13 @@
 // (hole diff-exports) out of order: the 0.17 port took the C layout off the structs they pass; the tools are not here
 // the DR1 model function by function, for tools/dr1/fndiff.py
 const std = @import("std");
-const aero = @import("aero.zig");
-const car_ = @import("car.zig");
+const aero_model = @import("aero.zig");
+const car_model = @import("car.zig");
 const controls = @import("controls.zig");
-const body = @import("body.zig");
-const drivetrain = @import("drivetrain.zig");
-const engine = @import("engine.zig");
-const ground = @import("ground.zig");
+const body_model = @import("body.zig");
+const drivetrain_model = @import("drivetrain.zig");
+const engine_model = @import("engine.zig");
+const ground_model = @import("ground.zig");
 const mesh = @import("../shared/mesh.zig");
 const sim_root = @import("../sim.zig");
 const softness = @import("softness.zig");
@@ -15,302 +15,302 @@ const world = @import("world.zig");
 const chassis = @import("../shared/chassis.zig");
 const spec = @import("spec.zig");
 const suspension = @import("suspension.zig");
-const tyre = @import("tyre.zig");
-const wheel = @import("wheel.zig");
-const wiper = @import("wiper.zig");
+const tyre_model = @import("tyre.zig");
+const wheel_model = @import("wheel.zig");
+const wiper_model = @import("wiper.zig");
 const Material = @import("../material.zig").Material;
 
-export fn dr1_tyre_load_graph(g: *const tyre.Graph, exponent: f32, z: f32, out: *tyre.LoadGraph) void {
-    out.* = tyre.loadGraph(g.*, exponent, z);
+export fn dr1_tyre_load_graph(graph: *const tyre_model.Graph, exponent: f32, load_ratio: f32, out: *tyre_model.LoadGraph) void {
+    out.* = tyre_model.loadGraph(graph.*, exponent, load_ratio);
 }
 
-export fn dr1_tyre_sample(g: *const tyre.LoadGraph, x: f32) f32 {
-    return tyre.sample(g.*, x);
+export fn dr1_tyre_sample(graph: *const tyre_model.LoadGraph, slip: f32) f32 {
+    return tyre_model.sample(graph.*, slip);
 }
 
-export fn dr1_tyre_ellipse(set: *const tyre.GraphSet, surface: u32, slip: *const tyre.Slip, z: f32, camber: f32, out: *tyre.Forces) void {
-    out.* = tyre.ellipse(set.*, surface, slip.*, z, camber);
+export fn dr1_tyre_ellipse(set: *const tyre_model.GraphSet, surface: u32, slip: *const tyre_model.Slip, load_ratio: f32, camber: f32, out: *tyre_model.Forces) void {
+    out.* = tyre_model.ellipse(set.*, surface, slip.*, load_ratio, camber);
 }
 
-export fn dr1_tyre_similarity(set: *const tyre.GraphSet, surface: u32, slip: *const tyre.Slip, legacy: bool, z: f32, camber: f32, out: *tyre.Forces) void {
-    out.* = tyre.similarity(set.*, surface, slip.*, legacy, z, camber);
+export fn dr1_tyre_similarity(set: *const tyre_model.GraphSet, surface: u32, slip: *const tyre_model.Slip, legacy: bool, load_ratio: f32, camber: f32, out: *tyre_model.Forces) void {
+    out.* = tyre_model.similarity(set.*, surface, slip.*, legacy, load_ratio, camber);
 }
 
-export fn dr1_tyre_set_slip_ratio(t: *tyre.Tyre, wheel_forward: f32, patch_forward: f32, patch_side: f32) void {
-    t.setSlipRatio(wheel_forward, patch_forward, patch_side);
+export fn dr1_tyre_set_slip_ratio(tyre: *tyre_model.Tyre, wheel_forward: f32, patch_forward: f32, patch_side: f32) void {
+    tyre.setSlipRatio(wheel_forward, patch_forward, patch_side);
 }
 
-export fn dr1_tyre_set_slip_angle(t: *tyre.Tyre, wheel_forward: f32, wheel_side: f32) void {
-    t.setSlipAngle(wheel_forward, wheel_side);
+export fn dr1_tyre_set_slip_angle(tyre: *tyre_model.Tyre, wheel_forward: f32, wheel_side: f32) void {
+    tyre.setSlipAngle(wheel_forward, wheel_side);
 }
 
-export fn dr1_tyre_peak_slip_ratio(t: *const tyre.Tyre, load: f32) f32 {
-    return t.peakSlipRatio(load);
+export fn dr1_tyre_peak_slip_ratio(tyre: *const tyre_model.Tyre, load: f32) f32 {
+    return tyre.peakSlipRatio(load);
 }
 
-export fn dr1_tyre_peak_slip_angle(t: *const tyre.Tyre, load: f32) f32 {
-    return t.peakSlipAngle(load);
+export fn dr1_tyre_peak_slip_angle(tyre: *const tyre_model.Tyre, load: f32) f32 {
+    return tyre.peakSlipAngle(load);
 }
 
-export fn dr1_tyre_skid_slip_ratio(t: *const tyre.Tyre, min_speed: f32) f32 {
-    return t.skidSlipRatio(min_speed);
+export fn dr1_tyre_skid_slip_ratio(tyre: *const tyre_model.Tyre, min_speed: f32) f32 {
+    return tyre.skidSlipRatio(min_speed);
 }
 
-export fn dr1_tyre_skid_slip_angle(t: *const tyre.Tyre, min_speed: f32) f32 {
-    return t.skidSlipAngle(min_speed);
+export fn dr1_tyre_skid_slip_angle(tyre: *const tyre_model.Tyre, min_speed: f32) f32 {
+    return tyre.skidSlipAngle(min_speed);
 }
 
-export fn dr1_tyre_set_skidding(t: *tyre.Tyre, wheel_forward: f32, patch_forward_rel: f32, load: f32) void {
-    t.setSkidding(wheel_forward, patch_forward_rel, load);
+export fn dr1_tyre_set_skidding(tyre: *tyre_model.Tyre, wheel_forward: f32, patch_forward_rel: f32, load: f32) void {
+    tyre.setSkidding(wheel_forward, patch_forward_rel, load);
 }
 
 export fn dr1_tyre_slip_direction(wheel_forward: f32, patch_forward_rel: f32, patch_side_rel: f32, out: *[2]f32) void {
-    out.* = tyre.slipDirection(wheel_forward, patch_forward_rel, patch_side_rel);
+    out.* = tyre_model.slipDirection(wheel_forward, patch_forward_rel, patch_side_rel);
 }
 
-export fn dr1_point_velocity(b: *const body.Body, p: *const [4]f32, out: *[4]f32) void {
-    out.* = body.pointVelocity(b.*, p.*);
+export fn dr1_point_velocity(body: *const body_model.Body, point: *const [4]f32, out: *[4]f32) void {
+    out.* = body_model.pointVelocity(body.*, point.*);
 }
 
-export fn dr1_update_abs(abs: *suspension.Abs, a: *const suspension.Assists, rotating_forwards: bool, speed_proportional: bool, forward_force: f32, abs_cap: f32, t: *const tyre.Tyre, load_multiple: f32, handbrake_wheel: bool, braking_torque: f32) void {
-    suspension.updateAbs(abs, a.*, rotating_forwards, speed_proportional, forward_force, abs_cap, t.*, load_multiple, handbrake_wheel, braking_torque);
+export fn dr1_update_abs(abs: *suspension.Abs, assists: *const suspension.Assists, rotating_forwards: bool, speed_proportional: bool, forward_force: f32, abs_limit: f32, tyre: *const tyre_model.Tyre, load_multiple: f32, handbrake_wheel: bool, braking_torque: f32) void {
+    suspension.updateAbs(abs, assists.*, rotating_forwards, speed_proportional, forward_force, abs_limit, tyre.*, load_multiple, handbrake_wheel, braking_torque);
 }
 
-export fn dr1_gravel(sim: *const suspension.Surface, w: *const suspension.Sinking, t: *const tyre.Tyre, ground_impulse: f32, out: *suspension.SurfaceForce) void {
-    out.* = suspension.gravel(sim.*, w.*, t.*, ground_impulse);
+export fn dr1_gravel(sim: *const suspension.Surface, sinking: *const suspension.Sinking, tyre: *const tyre_model.Tyre, ground_impulse: f32, out: *suspension.SurfaceForce) void {
+    out.* = suspension.gravel(sim.*, sinking.*, tyre.*, ground_impulse);
 }
 
-export fn dr1_tyre_impulses(sys: *suspension.System, car: *const suspension.Car, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, ground_impulse: *[4]f32, grip: *const [4]f32, out: *suspension.Impulses) void {
-    out.* = suspension.tyreImpulses(sys, car.*, data, wheels, dt, ground_impulse, grip.*);
+export fn dr1_tyre_impulses(system: *suspension.System, car: *const suspension.Car, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, ground_impulse: *[4]f32, grip: *const [4]f32, out: *suspension.Impulses) void {
+    out.* = suspension.tyreImpulses(system, car.*, data, wheels, dt, ground_impulse, grip.*);
 }
 
-export fn dr1_ground_impulses(sys: *const suspension.System, mass: f32, data: *[4]suspension.WheelData, wheels: *const [4]suspension.Wheel, dt: f32, out: *[4]f32) void {
-    out.* = suspension.groundImpulses(sys.*, mass, data, wheels.*, dt);
+export fn dr1_ground_impulses(system: *const suspension.System, mass: f32, data: *[4]suspension.WheelData, wheels: *const [4]suspension.Wheel, dt: f32, out: *[4]f32) void {
+    out.* = suspension.groundImpulses(system.*, mass, data, wheels.*, dt);
 }
 
-export fn dr1_load_impulses(sys: *const suspension.System, springs: *const suspension.Springs, data: *const [4]suspension.WheelData, wheels: *const [4]suspension.Wheel, dt: f32, out: *[4]f32) void {
-    suspension.loadImpulses(sys.*, springs.*, data.*, wheels.*, dt, out);
+export fn dr1_load_impulses(system: *const suspension.System, springs: *const suspension.Springs, data: *const [4]suspension.WheelData, wheels: *const [4]suspension.Wheel, dt: f32, out: *[4]f32) void {
+    suspension.loadImpulses(system.*, springs.*, data.*, wheels.*, dt, out);
 }
 
-export fn dr1_engine_update(e: *engine.Engine, car: *const engine.Motion, dt: f32, clutch: f32, external_pressure: f32) f32 {
-    return engine.update(e, car.*, dt, clutch, external_pressure);
+export fn dr1_engine_update(engine: *engine_model.Engine, car: *const engine_model.Motion, dt: f32, clutch: f32, external_pressure: f32) f32 {
+    return engine_model.update(engine, car.*, dt, clutch, external_pressure);
 }
 
-export fn dr1_wheel_position(sys: *const suspension.System, b: *const body.RigidBody, d: *suspension.WheelData, w: *const suspension.Wheel) void {
-    suspension.wheelPosition(sys.*, b.*, d, w.*);
+export fn dr1_wheel_position(system: *const suspension.System, body: *const body_model.RigidBody, wheel_data: *suspension.WheelData, wheel: *const suspension.Wheel) void {
+    suspension.wheelPosition(system.*, body.*, wheel_data, wheel.*);
 }
 
-export fn dr1_force_response_tables(sys: *suspension.System, b: *const body.RigidBody, data: *[4]suspension.WheelData, wheels: *const [4]suspension.Wheel) void {
-    suspension.forceResponseTables(sys, b.*, data, wheels.*);
+export fn dr1_force_response_tables(system: *suspension.System, body: *const body_model.RigidBody, data: *[4]suspension.WheelData, wheels: *const [4]suspension.Wheel) void {
+    suspension.forceResponseTables(system, body.*, data, wheels.*);
 }
 
-export fn dr1_drivetrain_integrate(d: *drivetrain.Drivetrain, car: *drivetrain.CarSide, engine_torque: f32, h: f32, copy: bool) void {
-    drivetrain.integrate(d, car, engine_torque, h);
-    if (copy) drivetrain.copyBack(d, car);
+export fn dr1_drivetrain_integrate(drivetrain: *drivetrain_model.Drivetrain, car: *drivetrain_model.CarSide, engine_torque: f32, substep: f32, copy: bool) void {
+    drivetrain_model.integrate(drivetrain, car, engine_torque, substep);
+    if (copy) drivetrain_model.copyBack(drivetrain, car);
 }
 
-export fn dr1_rigid_integrate(b: *body.RigidBody, dt: f32) void {
-    body.integrate(b, dt);
+export fn dr1_rigid_integrate(body: *body_model.RigidBody, dt: f32) void {
+    body_model.integrate(body, dt);
 }
 
-export fn dr1_sin_cos(x: f32, out: *[2]f32) void {
-    out.* = body.sinCos(x);
+export fn dr1_sin_cos(angle: f32, out: *[2]f32) void {
+    out.* = body_model.sinCos(angle);
 }
 
-export fn dr1_aero(a: *const aero.Aero, b: *body.RigidBody) void {
-    aero.update(a.*, b);
+export fn dr1_aero(aero: *const aero_model.Aero, body: *body_model.RigidBody) void {
+    aero_model.update(aero.*, body);
 }
 
-export fn dr1_copy_state_back(sys: *const suspension.System, b: *body.RigidBody, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, roll_centre: *const [2][3]f32, dt: f32) void {
-    suspension.copyStateBack(sys.*, b, data, wheels, roll_centre.*, dt);
+export fn dr1_copy_state_back(system: *const suspension.System, body: *body_model.RigidBody, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, roll_centre: *const [2][3]f32, dt: f32) void {
+    suspension.copyStateBack(system.*, body, data, wheels, roll_centre.*, dt);
 }
 
-export fn dr1_sub_setup(sys: *suspension.System, b: *body.RigidBody, start: *const suspension.Frame, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, g: *const ground.Ground) void {
-    suspension.subSetup(sys, b, start.*, data, wheels, dt, g.*);
+export fn dr1_sub_setup(system: *suspension.System, body: *body_model.RigidBody, start: *const suspension.Frame, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, ground: *const ground_model.Ground) void {
+    suspension.subSetup(system, body, start.*, data, wheels, dt, ground.*);
 }
 
-export fn dr1_setup_for_frame(sys: *suspension.System, b: *body.RigidBody, frames: *const [2]suspension.Frame, tyre_burst: *const [4]bool, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, g: *const ground.Ground) void {
-    suspension.setupForFrame(sys, b, frames[0], frames[1], tyre_burst.*, data, wheels, dt, g.*);
+export fn dr1_setup_for_frame(system: *suspension.System, body: *body_model.RigidBody, frames: *const [2]suspension.Frame, tyre_burst: *const [4]bool, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, ground: *const ground_model.Ground) void {
+    suspension.setupForFrame(system, body, frames[0], frames[1], tyre_burst.*, data, wheels, dt, ground.*);
 }
 
-export fn dr1_sub_update(sys: *suspension.System, car: *const suspension.Car, springs: *const suspension.Springs, traction: *const suspension.Traction, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, d: *drivetrain.Drivetrain, side: *drivetrain.CarSide, dt: f32, grip: *const [4]f32, engine_torque: f32) void {
-    suspension.subUpdate(sys, car.*, springs.*, traction.*, data, wheels, d, side, dt, grip.*, engine_torque);
+export fn dr1_sub_update(system: *suspension.System, car: *const suspension.Car, springs: *const suspension.Springs, traction: *const suspension.Traction, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, drivetrain: *drivetrain_model.Drivetrain, side: *drivetrain_model.CarSide, dt: f32, grip: *const [4]f32, engine_torque: f32) void {
+    suspension.subUpdate(system, car.*, springs.*, traction.*, data, wheels, drivetrain, side, dt, grip.*, engine_torque);
 }
 
-export fn dr1_update(sys: *suspension.System, v: *const suspension.Vehicle, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, g: *const ground.Ground) void {
-    suspension.update(sys, v.*, data, wheels, dt, g.*);
+export fn dr1_update(system: *suspension.System, vehicle: *const suspension.Vehicle, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, dt: f32, ground: *const ground_model.Ground) void {
+    suspension.update(system, vehicle.*, data, wheels, dt, ground.*);
 }
 
-export fn dr1_height_checks(g: *const ground.Ground, sys: *suspension.System, b: *const body.RigidBody, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, end_frame: bool, dt: f32) void {
-    ground.doHeightChecks(g.*, sys, b.*, data, wheels, end_frame, dt);
+export fn dr1_height_checks(ground: *const ground_model.Ground, system: *suspension.System, body: *const body_model.RigidBody, data: *[4]suspension.WheelData, wheels: *[4]suspension.Wheel, end_frame: bool, dt: f32) void {
+    ground_model.doHeightChecks(ground.*, system, body.*, data, wheels, end_frame, dt);
 }
 
-export fn dr1_precalculate(wheels: *const [4]suspension.Wheel, n: u32, rows: *const [4][4]f32, out: *wheel.Solver) void {
-    wheel.precalculate(out, wheels[0..n], rows.*);
+export fn dr1_precalculate(wheels: *const [4]suspension.Wheel, count: u32, rows: *const [4][4]f32, out: *wheel_model.Solver) void {
+    wheel_model.precalculate(out, wheels[0..count], rows.*);
 }
 
-export fn dr1_patch_points(w: *suspension.Wheel, s: *const wheel.Solver, i: u32, position: *const [4]f32, dt: f32) void {
-    wheel.patchPoints(w, s.*, i, position.*, dt);
+export fn dr1_patch_points(wheel: *suspension.Wheel, solver: *const wheel_model.Solver, wheel_index: u32, position: *const [4]f32, dt: f32) void {
+    wheel_model.patchPoints(wheel, solver.*, wheel_index, position.*, dt);
 }
 
-export fn dr1_temperature(w: *suspension.Wheel, h: *const wheel.Heat, rows: *const [4][4]f32, dt: f32) void {
-    wheel.temperature(w, h.*, rows.*, dt);
+export fn dr1_temperature(wheel: *suspension.Wheel, heat_model: *const wheel_model.Heat, rows: *const [4][4]f32, dt: f32) void {
+    wheel_model.temperature(wheel, heat_model.*, rows.*, dt);
 }
 
 // contact: wear multiple, dirt buildup (as 0 or 1); null off the ground
-export fn dr1_suspension_new(w: *suspension.Wheel, contact: ?*const [2]f32, wear: *const wheel.Wear, speed: f32, h: *const wheel.Heat, rows: *const [4][4]f32, dt: f32, wear_rate: f32) bool {
-    const c: ?wheel.Contact = if (contact) |x| .{ .wear_multiple = x[0], .dirt_buildup = x[1] != 0 } else null;
-    return wheel.suspensionNew(w, c, wear.*, speed, h.*, rows.*, dt, wear_rate);
+export fn dr1_suspension_new(wheel: *suspension.Wheel, contact: ?*const [2]f32, wear: *const wheel_model.Wear, speed: f32, heat_model: *const wheel_model.Heat, rows: *const [4][4]f32, dt: f32, wear_rate: f32) bool {
+    const surface_contact: ?wheel_model.Contact = if (contact) |pair| .{ .wear_multiple = pair[0], .dirt_buildup = pair[1] != 0 } else null;
+    return wheel_model.suspensionNew(wheel, surface_contact, wear.*, speed, heat_model.*, rows.*, dt, wear_rate);
 }
 
-export fn dr1_brake_temperatures(wheels: *[4]suspension.Wheel, n: u32, inverse_mass: f32, speed: f32, brake: f32, dt: f32) void {
-    wheel.brakeTemperatures(wheels[0..n], inverse_mass, speed, brake, dt);
+export fn dr1_brake_temperatures(wheels: *[4]suspension.Wheel, count: u32, inverse_mass: f32, speed: f32, brake: f32, dt: f32) void {
+    wheel_model.brakeTemperatures(wheels[0..count], inverse_mass, speed, brake, dt);
 }
 
-export fn dr1_wiper(w: *wiper.Wiper, random: *u32, dt: f32, speed: f32) void {
-    wiper.update(w, random, dt, speed);
+export fn dr1_wiper(wiper: *wiper_model.Wiper, random: *u32, dt: f32, speed: f32) void {
+    wiper_model.update(wiper, random, dt, speed);
 }
 
-export fn dr1_update_all(s: *car_.State, dt: f32, g: *const ground.Ground) void {
-    car_.updateAll(s, dt, g.*);
+export fn dr1_update_all(state: *car_model.State, dt: f32, ground: *const ground_model.Ground) void {
+    car_model.updateAll(state, dt, ground.*);
 }
 
-export fn dr1_frame(s: *car_.State, dt: f32, g: *const ground.Ground) void {
-    car_.frame(s, dt, g.*);
+export fn dr1_frame(state: *car_model.State, dt: f32, ground: *const ground_model.Ground) void {
+    car_model.frame(state, dt, ground.*);
 }
 
 export fn dr1_orthonormal(rows: *[4][4]f32) void {
-    rows.* = body.orthonormal(rows.*);
+    rows.* = body_model.orthonormal(rows.*);
 }
 
 // the parts of updateAll the game calls as functions: 0 updateControls, 1 updateSteeringSystem, 2 updateAutoClutch,
 // 3 updateRevMatching, 4 updateGearbox, 5 updateAutoGearbox (arg: advise), 6 updateGearChange (arg: the gear),
 // 7 updateSuspensionAndIntegration, 8 updateSurfaceEffects
-export fn dr1_car_part(which: u32, s: *car_.State, dt: f32, g: *const ground.Ground, arg: i32) void {
+export fn dr1_car_part(which: u32, state: *car_model.State, dt: f32, ground: *const ground_model.Ground, arg: i32) void {
     switch (which) {
-        0 => controls.update(s, dt),
-        1 => controls.steeringSystem(s, dt),
-        2 => controls.autoClutch(s, dt),
-        3 => controls.revMatching(s),
-        4 => controls.gearbox(s, dt),
-        5 => controls.autoGearbox(s, dt, arg != 0),
-        6 => controls.gearChange(s, arg),
-        7 => car_.suspensionAndIntegration(s, dt, g.*),
-        8 => car_.surfaceEffects(s, dt, g.*),
+        0 => controls.update(state, dt),
+        1 => controls.steeringSystem(state, dt),
+        2 => controls.autoClutch(state, dt),
+        3 => controls.revMatching(state),
+        4 => controls.gearbox(state, dt),
+        5 => controls.autoGearbox(state, dt, arg != 0),
+        6 => controls.gearChange(state, arg),
+        7 => car_model.suspensionAndIntegration(state, dt, ground.*),
+        8 => car_model.surfaceEffects(state, dt, ground.*),
         else => {},
     }
-    car_.syncSide(s);
+    car_model.syncSide(state);
 }
 
-export fn dr1_slow_down(s: *car_.State, dt: f32, blend: f32, params: *const [4]ground.Slowdown, has: *const [4]bool) void {
-    var p: car_.Slowdowns = undefined;
-    for (&p, params, has) |*x, q, h| x.* = if (h) q else null;
-    car_.slowDown(s, dt, blend, p);
-    car_.syncSide(s);
+export fn dr1_slow_down(state: *car_model.State, dt: f32, blend: f32, params: *const [4]ground_model.Slowdown, has: *const [4]bool) void {
+    var slowdowns: car_model.Slowdowns = undefined;
+    for (&slowdowns, params, has) |*target, parameter, present| target.* = if (present) parameter else null;
+    car_model.slowDown(state, dt, blend, slowdowns);
+    car_model.syncSide(state);
 }
 
 // the track a Sim loaded (sim_load_dr1_track), and its material codes
-export fn dr1_track(s: *const sim_root.Sim) ?*const mesh.Mesh {
-    return if (s.world.track) |*t| t else null;
+export fn dr1_track(sim: *const sim_root.Sim) ?*const mesh.Mesh {
+    return if (sim.world.track) |*track| track else null;
 }
 
-export fn dr1_track_codes(t: *const mesh.Mesh, out: [*][4]u8, cap: u32) u32 {
-    const n = @min(t.materials.len, cap);
-    for (t.materials[0..n], out[0..n]) |m, *c| c.* = m.code();
-    return @intCast(t.materials.len);
+export fn dr1_track_codes(track: *const mesh.Mesh, out: [*][4]u8, limit: u32) u32 {
+    const count = @min(track.materials.len, limit);
+    for (track.materials[0..count], out[0..count]) |material, *code| code.* = material.code();
+    return @intCast(track.materials.len);
 }
 
-export fn dr1_gather(t: *const mesh.Mesh, lo: *const [4]f32, hi: *const [4]f32, out: *[100]ground.Triangle) u32 {
-    var c: ground.Cache = .{};
-    ground.gather(t, lo.*, hi.*, &c);
-    @memcpy(out[0..c.len], c.items());
-    return @intCast(c.len);
+export fn dr1_gather(track: *const mesh.Mesh, low: *const [4]f32, high: *const [4]f32, out: *[100]ground_model.Triangle) u32 {
+    var cache: ground_model.Cache = .{};
+    ground_model.gather(track, low.*, high.*, &cache);
+    @memcpy(out[0..cache.len], cache.items());
+    return @intCast(cache.len);
 }
 
-export fn dr1_ray_cast(tris: [*]const ground.Triangle, n: u32, start: *const [4]f32, end: *const [4]f32, out: *ground.Hit) bool {
-    out.* = ground.rayCast(tris[0..n], start.*, end.*) orelse return false;
+export fn dr1_ray_cast(triangles: [*]const ground_model.Triangle, count: u32, start: *const [4]f32, end: *const [4]f32, out: *ground_model.Hit) bool {
+    out.* = ground_model.rayCast(triangles[0..count], start.*, end.*) orelse return false;
     return true;
 }
 
-export fn dr1_box_overlaps(center: *const [4]f32, half: *const [4]f32, tri: *const [3][4]f32) bool {
-    return ground.boxOverlaps(center.*, half.*, .{ tri[0], tri[1], tri[2] });
+export fn dr1_box_overlaps(center: *const [4]f32, half: *const [4]f32, triangle: *const [3][4]f32) bool {
+    return ground_model.boxOverlaps(center.*, half.*, .{ triangle[0], triangle[1], triangle[2] });
 }
 
 // size: Wheel radius, max_radius, width, critical_cos
-export fn dr1_ellipsoid(tris: [*]const ground.Triangle, n: u32, materials: [*]const ground.Material, size: *const [4]f32, center: *const [4]f32, side: *const [4]f32, axis: *const [4]f32, out: *ground.Push) void {
-    var w = std.mem.zeroes(suspension.Wheel);
-    w.radius, w.max_radius, w.width, w.critical_cos = size.*;
-    out.* = ground.ellipsoid(tris[0..n], materials, w, center.*, side.*, axis.*);
+export fn dr1_ellipsoid(triangles: [*]const ground_model.Triangle, count: u32, materials: [*]const ground_model.Material, size: *const [4]f32, center: *const [4]f32, side: *const [4]f32, axis: *const [4]f32, out: *ground_model.Push) void {
+    var wheel = std.mem.zeroes(suspension.Wheel);
+    wheel.radius, wheel.max_radius, wheel.width, wheel.critical_cos = size.*;
+    out.* = ground_model.ellipsoid(triangles[0..count], materials, wheel, center.*, side.*, axis.*);
 }
 
-export fn dr1_bump_offset(m: *const ground.Material, at: *const [4]f32, scale: f32) f32 {
-    return ground.bumpOffset(m.*, at.*, scale);
+export fn dr1_bump_offset(material: *const ground_model.Material, position: *const [4]f32, scale: f32) f32 {
+    return ground_model.bumpOffset(material.*, position.*, scale);
 }
 
-export fn dr1_velocity_at(b: *const body.RigidBody, r: *const [4]f32, out: *[4]f32) void {
-    out.* = ground.velocityAt(b.*, r.*);
+export fn dr1_velocity_at(body: *const body_model.RigidBody, offset: *const [4]f32, out: *[4]f32) void {
+    out.* = ground_model.velocityAt(body.*, offset.*);
 }
 
-export fn dr1_set_active_surface(t: *tyre.Tyre, target: *tyre.GraphSet, rate: *tyre.GraphSet, compound: [*]const tyre.SubTyre, n: u32, surface: u32) void {
-    tyre.setActiveSurface(t, target, rate, compound[0..n], surface);
+export fn dr1_set_active_surface(tyre: *tyre_model.Tyre, target: *tyre_model.GraphSet, rate: *tyre_model.GraphSet, compound: [*]const tyre_model.SubTyre, count: u32, surface: u32) void {
+    tyre_model.setActiveSurface(tyre, target, rate, compound[0..count], surface);
 }
 
 // spec.zig for tools/dr1/specdiff.py: init(specOf(s)) at s's pose, sea level and damage
-export fn dr1_spec_round_trip(s: *const car_.State, g: *const ground.Ground, out: *car_.State) void {
-    out.* = spec.init(spec.specOf(s.*, g.*), s.body.rows, s.sea_level_raw, spec.damageOf(s.*));
+export fn dr1_spec_round_trip(state: *const car_model.State, ground: *const ground_model.Ground, out: *car_model.State) void {
+    out.* = spec.init(spec.specOf(state.*, ground.*), state.body.rows, state.sea_level_raw, spec.damageOf(state.*));
 }
 
 // specOf(s) and the materials as the car and material files
-export fn dr1_spec_save(s: *const car_.State, g: *const ground.Ground, materials: [*]const ground.Material, n: u32, car_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    spec.save(std.mem.span(car_path), spec.specOf(s.*, g.*)) catch return false;
-    const neutral = sim_root.allocator.alloc(Material, n) catch return false;
+export fn dr1_spec_save(state: *const car_model.State, ground: *const ground_model.Ground, materials: [*]const ground_model.Material, count: u32, car_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
+    spec.save(std.mem.span(car_path), spec.specOf(state.*, ground.*)) catch return false;
+    const neutral = sim_root.allocator.alloc(Material, count) catch return false;
     defer sim_root.allocator.free(neutral);
-    for (neutral, materials[0..n]) |*m, x| m.* = spec.materialOf(x);
+    for (neutral, materials[0..count]) |*record, material| record.* = spec.materialOf(material);
     spec.save(std.mem.span(materials_path), neutral) catch return false;
     return true;
 }
 
 // all of a materials file as the step's materials (spec.groundMaterial); returns the count, writes up to cap
-export fn dr1_spec_load_materials(path: [*:0]const u8, out: [*]ground.Material, cap: u32) u32 {
-    const gpa = sim_root.allocator;
-    var file: std.heap.ArenaAllocator = .init(gpa);
+export fn dr1_spec_load_materials(path: [*:0]const u8, out: [*]ground_model.Material, limit: u32) u32 {
+    const allocator = sim_root.allocator;
+    var file: std.heap.ArenaAllocator = .init(allocator);
     defer file.deinit();
-    const all = spec.load([]Material, gpa, file.allocator(), std.mem.span(path)) catch return 0;
-    const n = @min(all.len, cap);
-    for (all[0..n], out[0..n]) |m, *g| g.* = spec.groundMaterial(m);
+    const all = spec.load([]Material, allocator, file.allocator(), std.mem.span(path)) catch return 0;
+    const count = @min(all.len, limit);
+    for (all[0..count], out[0..count]) |material, *ground_material| ground_material.* = spec.groundMaterial(material);
     return @intCast(all.len);
 }
 
 // the car and the track's materials from the files, kept until the next load
-const Loaded = struct { files: std.heap.ArenaAllocator, car: @import("../car.zig").Car, materials: []ground.Material };
+const Loaded = struct { files: std.heap.ArenaAllocator, car: @import("../car.zig").Car, materials: []ground_model.Material };
 var loaded: ?Loaded = null;
 
 export fn dr1_spec_load(car_path: [*:0]const u8, materials_path: [*:0]const u8, track: *const mesh.Mesh) bool {
-    if (loaded) |l| l.files.deinit();
+    if (loaded) |previous| previous.files.deinit();
     loaded = specLoad(car_path, materials_path, track) catch null;
     return loaded != null;
 }
 
 fn specLoad(car_path: [*:0]const u8, materials_path: [*:0]const u8, track: *const mesh.Mesh) !Loaded {
-    const gpa = sim_root.allocator;
-    var files: std.heap.ArenaAllocator = .init(gpa);
+    const allocator = sim_root.allocator;
+    var files: std.heap.ArenaAllocator = .init(allocator);
     errdefer files.deinit();
-    const a = files.allocator();
-    const c = try spec.load(@import("../car.zig").Car, gpa, a, std.mem.span(car_path));
-    const all = try spec.load([]Material, gpa, a, std.mem.span(materials_path));
-    return .{ .files = files, .car = c, .materials = try spec.trackMaterials(a, track, all) };
+    const arena_allocator = files.allocator();
+    const car = try spec.load(@import("../car.zig").Car, allocator, arena_allocator, std.mem.span(car_path));
+    const all = try spec.load([]Material, allocator, arena_allocator, std.mem.span(materials_path));
+    return .{ .files = files, .car = car, .materials = try spec.trackMaterials(arena_allocator, track, all) };
 }
 
-export fn dr1_spec_init(from: *const car_.State, out: *car_.State) void {
+export fn dr1_spec_init(from: *const car_model.State, out: *car_model.State) void {
     out.* = spec.init(loaded.?.car, from.body.rows, from.sea_level_raw, spec.damageOf(from.*));
 }
 
-export fn dr1_spec_apply(s: *car_.State) void {
-    spec.apply(loaded.?.car, s);
+export fn dr1_spec_apply(state: *car_model.State) void {
+    spec.apply(loaded.?.car, state);
 }
 
-export fn dr1_spec_ground(s: *const car_.State, track: *const mesh.Mesh, out: *ground.Ground) void {
-    out.* = spec.groundOf(loaded.?.car, s.*, track, loaded.?.materials.ptr);
+export fn dr1_spec_ground(state: *const car_model.State, track: *const mesh.Mesh, out: *ground_model.Ground) void {
+    out.* = spec.groundOf(loaded.?.car, state.*, track, loaded.?.materials.ptr);
 }
 
 // struct sizes, so the tools' ctypes mirrors can check they match
@@ -319,81 +319,81 @@ export fn dr1_size(which: u32) usize {
         0 => @sizeOf(suspension.WheelData),
         1 => @sizeOf(suspension.Wheel),
         2 => @sizeOf(suspension.System),
-        3 => @sizeOf(tyre.Tyre),
-        4 => @sizeOf(body.RigidBody),
-        5 => @sizeOf(drivetrain.Drivetrain),
-        6 => @sizeOf(engine.Engine),
-        7 => @sizeOf(aero.Aero),
+        3 => @sizeOf(tyre_model.Tyre),
+        4 => @sizeOf(body_model.RigidBody),
+        5 => @sizeOf(drivetrain_model.Drivetrain),
+        6 => @sizeOf(engine_model.Engine),
+        7 => @sizeOf(aero_model.Aero),
         8 => @sizeOf(suspension.Vehicle),
-        9 => @sizeOf(ground.Ground),
-        10 => @sizeOf(ground.Material),
-        11 => @sizeOf(ground.Triangle),
-        12 => @sizeOf(ground.Push),
-        13 => @sizeOf(car_.State),
+        9 => @sizeOf(ground_model.Ground),
+        10 => @sizeOf(ground_model.Material),
+        11 => @sizeOf(ground_model.Triangle),
+        12 => @sizeOf(ground_model.Push),
+        13 => @sizeOf(car_model.State),
         else => 0,
     };
 }
 
 // table: the n entries of Hull.impact_softness
-export fn dr1_speed_scale(table: [*]const f32, n: u32, speed: f32) f32 {
-    return softness.speedScale(table[0..n], speed);
+export fn dr1_speed_scale(table: [*]const f32, count: u32, speed: f32) f32 {
+    return softness.speedScale(table[0..count], speed);
 }
 
 // out[0] the impulse per metre; out[1] the directional one, left alone when false is returned
-export fn dr1_absorbed(mass: f32, points: [*]const softness.Point, n: u32, cube: f32, at: *const [4]f32, dir: *const [4]f32, reach: f32, out: *[2]f32) bool {
-    const a = softness.absorbed(mass, points[0..n], cube, at.*, dir.*, reach);
-    out[0] = a.all;
-    out[1] = a.directional orelse return false;
+export fn dr1_absorbed(mass: f32, points: [*]const softness.Point, count: u32, cube: f32, position: *const [4]f32, direction: *const [4]f32, reach: f32, out: *[2]f32) bool {
+    const result = softness.absorbed(mass, points[0..count], cube, position.*, direction.*, reach);
+    out[0] = result.all;
+    out[1] = result.directional orelse return false;
     return true;
 }
 
-export fn dr1_integrate_in_world(p: *body.WorldPose, dt: f32) void {
-    body.integrateInWorld(p, dt);
+export fn dr1_integrate_in_world(pose: *body_model.WorldPose, dt: f32) void {
+    body_model.integrateInWorld(pose, dt);
 }
 
 // the physics world after car.frame for the loaded car (dr1_spec_load); start: the pose before car.frame
-export fn dr1_world_step(s: *car_.State, start: *const [4][4]f32, track: *const mesh.Mesh, dt: f32) void {
-    world.step(loaded.?.car, s, start.*, track, dt);
+export fn dr1_world_step(state: *car_model.State, start: *const [4][4]f32, track: *const mesh.Mesh, dt: f32) void {
+    world.step(loaded.?.car, state, start.*, track, dt);
 }
 
 // the loaded car's hull against the track from an integrated world pose; false: the car has no hull
-export fn dr1_body_contacts(p: *body.WorldPose, track: *const mesh.Mesh, dt: f32) bool {
-    const c = loaded.?.car;
-    world.collide(c.rigid(), c.hull orelse return false, p, track, dt);
+export fn dr1_body_contacts(pose: *body_model.WorldPose, track: *const mesh.Mesh, dt: f32) bool {
+    const car = loaded.?.car;
+    world.collide(car.rigid(), car.hull orelse return false, pose, track, dt);
     return true;
 }
 
 // the car file with a hull: n pieces, counts[i] corners each (body frame, xyz), one after the other; the impact
 // softness table (impact_n entries, none if 0)
-export fn dr1_car_set_hull(car_path: [*:0]const u8, corners: [*]const [3]f32, counts: [*]const u32, n: u32, margin: f32, friction: f32, softness_: f32, impact: [*]const f32, impact_n: u32) bool {
-    const gpa = sim_root.allocator;
-    var arena: std.heap.ArenaAllocator = .init(gpa);
+export fn dr1_car_set_hull(car_path: [*:0]const u8, corners: [*]const [3]f32, counts: [*]const u32, count: u32, margin: f32, friction: f32, softness_value: f32, impact: [*]const f32, impact_count: u32) bool {
+    const allocator = sim_root.allocator;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
-    const a = arena.allocator();
-    var c = spec.load(@import("../car.zig").Car, gpa, a, std.mem.span(car_path)) catch return false;
-    const pieces = a.alloc(chassis.Piece, n) catch return false;
-    var at: usize = 0;
-    for (pieces, counts[0..n]) |*p, k| {
-        const piece = a.alloc(@import("../shared/vec.zig").V3, k) catch return false;
-        for (piece, corners[at..][0..k]) |*v, x| v.* = x;
-        p.* = piece;
-        at += k;
+    const arena_allocator = arena.allocator();
+    var car = spec.load(@import("../car.zig").Car, allocator, arena_allocator, std.mem.span(car_path)) catch return false;
+    const pieces = arena_allocator.alloc(chassis.Piece, count) catch return false;
+    var offset: usize = 0;
+    for (pieces, counts[0..count]) |*slot, corner_count| {
+        const piece = arena_allocator.alloc(@import("../shared/vec.zig").V3, corner_count) catch return false;
+        for (piece, corners[offset..][0..corner_count]) |*target, source| target.* = source;
+        slot.* = piece;
+        offset += corner_count;
     }
-    c.hull = .{ .pieces = pieces, .margin = margin, .friction = friction, .softness = softness_, .impact_softness = if (impact_n > 0) impact[0..impact_n] else null };
-    spec.save(std.mem.span(car_path), c) catch return false;
+    car.hull = .{ .pieces = pieces, .margin = margin, .friction = friction, .softness = softness_value, .impact_softness = if (impact_count > 0) impact[0..impact_count] else null };
+    spec.save(std.mem.span(car_path), car) catch return false;
     return true;
 }
 
 pub const BodyContact = extern struct { point: [3]f32, normal: [3]f32, depth: f32, piece: u32 };
 
 // the contacts world.collide would solve, for the tools
-export fn dr1_body_contact_list(p: *const body.WorldPose, track: *const mesh.Mesh, out: [*]BodyContact, max: u32) u32 {
+export fn dr1_body_contact_list(pose: *const body_model.WorldPose, track: *const mesh.Mesh, out: [*]BodyContact, limit: u32) u32 {
     const hull = loaded.?.car.hull orelse return 0;
-    const r = p.rows;
-    const s: @import("../shared/body.zig").State = .{ .pos = .{ r[3][0], r[3][1], r[3][2] }, .axes = .{ .{ r[0][0], r[0][1], r[0][2] }, .{ r[1][0], r[1][1], r[1][2] }, .{ r[2][0], r[2][1], r[2][2] } }, .vel = @splat(0), .angvel = @splat(0) };
+    const rows = pose.rows;
+    const shared_state: @import("../shared/body.zig").State = .{ .pos = .{ rows[3][0], rows[3][1], rows[3][2] }, .axes = .{ .{ rows[0][0], rows[0][1], rows[0][2] }, .{ rows[1][0], rows[1][1], rows[1][2] }, .{ rows[2][0], rows[2][1], rows[2][2] } }, .vel = @splat(0), .angvel = @splat(0) };
     var found: [256]chassis.Contact = undefined;
-    const contacts = chassis.collide(hull, s, track, &found);
-    const n = @min(contacts.len, max);
-    for (contacts[0..n], out[0..n]) |c, *o| o.* = .{ .point = c.point, .normal = c.normal, .depth = c.depth, .piece = c.piece };
-    return @intCast(n);
+    const contacts = chassis.collide(hull, shared_state, track, &found);
+    const count = @min(contacts.len, limit);
+    for (contacts[0..count], out[0..count]) |contact, *target| target.* = .{ .point = contact.point, .normal = contact.normal, .depth = contact.depth, .piece = contact.piece };
+    return @intCast(count);
 }

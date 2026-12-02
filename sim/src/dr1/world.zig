@@ -10,28 +10,28 @@ const Mesh = @import("../shared/mesh.zig").Mesh;
 
 const V3 = vec.V3;
 
-// start: the pose pre_update gave the car (the world body's) before car.frame; s: the car after car.frame
-pub fn step(c: Car, s: *car.State, start: [4][4]f32, track: *const Mesh, dt: f32) void {
-    var p: body.WorldPose = .{ .rows = start, .vel = s.world_body.vel, .angvel = s.world_body.angvel };
-    body.integrateInWorld(&p, dt);
-    if (c.hull) |hull| collide(c.rigid(), hull, &p, track, dt);
-    s.body.rows = p.rows;
-    s.world_body = .{ .vel = p.vel, .angvel = p.angvel, .com = p.rows[3] };
-    s.side.body = s.world_body;
+// start: the pose pre_update gave the car (the world body's) before car.frame; state: the car after car.frame
+pub fn step(car_setup: Car, state: *car.State, start: [4][4]f32, track: *const Mesh, dt: f32) void {
+    var pose: body.WorldPose = .{ .rows = start, .vel = state.world_body.vel, .angvel = state.world_body.angvel };
+    body.integrateInWorld(&pose, dt);
+    if (car_setup.hull) |hull| collide(car_setup.rigid(), hull, &pose, track, dt);
+    state.body.rows = pose.rows;
+    state.world_body = .{ .vel = pose.vel, .angvel = pose.angvel, .com = pose.rows[3] };
+    state.side.body = state.world_body;
 }
 
 // (hole dr1-hull-on-world :tags world :sev missing-system :needs world-core) the hull contacts are on chassis.zig, not the world
 // the island solve on the integrated pose: contacts, velocities, the position pass
-pub fn collide(rigid: shared.Body, hull: chassis.Hull, p: *body.WorldPose, track: *const Mesh, dt: f32) void {
-    var b: shared.State = .{ .pos = xyz(p.rows[3]), .axes = .{ xyz(p.rows[0]), xyz(p.rows[1]), xyz(p.rows[2]) }, .vel = xyz(p.vel), .angvel = xyz(p.angvel) };
-    chassis.step(rigid, hull, &b, track, dt);
-    p.* = .{ .rows = .{ lanes(b.axes[0], 0), lanes(b.axes[1], 0), lanes(b.axes[2], 0), lanes(b.pos, 1) }, .vel = lanes(b.vel, 0), .angvel = lanes(b.angvel, 0) };
+pub fn collide(rigid: shared.Body, hull: chassis.Hull, pose: *body.WorldPose, track: *const Mesh, dt: f32) void {
+    var shared_state: shared.State = .{ .pos = xyz(pose.rows[3]), .axes = .{ xyz(pose.rows[0]), xyz(pose.rows[1]), xyz(pose.rows[2]) }, .vel = xyz(pose.vel), .angvel = xyz(pose.angvel) };
+    chassis.step(rigid, hull, &shared_state, track, dt);
+    pose.* = .{ .rows = .{ lanes(shared_state.axes[0], 0), lanes(shared_state.axes[1], 0), lanes(shared_state.axes[2], 0), lanes(shared_state.pos, 1) }, .vel = lanes(shared_state.vel, 0), .angvel = lanes(shared_state.angvel, 0) };
 }
 
-fn xyz(v: [4]f32) V3 {
-    return .{ v[0], v[1], v[2] };
+fn xyz(row: [4]f32) V3 {
+    return .{ row[0], row[1], row[2] };
 }
 
-fn lanes(v: V3, w: f32) [4]f32 {
-    return .{ v[0], v[1], v[2], w };
+fn lanes(vector: V3, weight: f32) [4]f32 {
+    return .{ vector[0], vector[1], vector[2], weight };
 }

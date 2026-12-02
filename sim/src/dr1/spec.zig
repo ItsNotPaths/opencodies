@@ -4,16 +4,16 @@
 // Material (../material.zig) and back, and the car and material files (ZON).
 const std = @import("std");
 const spec = @import("../car.zig");
-const material = @import("../material.zig");
+const material_model = @import("../material.zig");
 const mesh = @import("../shared/mesh.zig");
 const car = @import("car.zig");
-const drivetrain = @import("drivetrain.zig");
-const ground = @import("ground.zig");
+const drivetrain_model = @import("drivetrain.zig");
+const ground_model = @import("ground.zig");
 const suspension = @import("suspension.zig");
-const wheel = @import("wheel.zig");
+const wheel_model = @import("wheel.zig");
 
 const Car = spec.Car;
-const Material = material.Material;
+const Material = material_model.Material;
 const State = car.State;
 
 const drivetrain_wheel = [4]usize{ 2, 3, 0, 1 }; // the drivetrain's FL FR RL RR
@@ -44,7 +44,7 @@ pub const undamaged: Damage = .{
         .brake_scale = @splat(1),
         .detached = @splat(false),
         .burst = @splat(false),
-        .wear = std.mem.zeroes(wheel.Wear),
+        .wear = std.mem.zeroes(wheel_model.Wear),
     },
     .springs = @splat(.{ .spring = 1, .anti_roll = 1, .damper = 1 }),
     .wing_effect = @splat(1),
@@ -59,628 +59,628 @@ pub const undamaged: Damage = .{
 
 // Engine::s_seaLevel of a sea level in m: whole mm, obfuscated as aero.airDensity reads it
 pub fn seaLevelRaw(metres: f64) u64 {
-    const mm: i64 = @intFromFloat(@round(metres * 1000));
-    return @as(u64, @bitCast(mm)) *% 0x7c2a7a0ba017ee15; // the inverse of airDensity's factor
+    const millimetres: i64 = @intFromFloat(@round(metres * 1000));
+    return @as(u64, @bitCast(millimetres)) *% 0x7c2a7a0ba017ee15; // the inverse of airDensity's factor
 }
 
-pub fn damageOf(s: State) Damage {
+pub fn damageOf(state: State) Damage {
     var angle: [4]f32 = undefined;
-    for (&angle, s.wheels) |*a, w| a.* = w.visual_damage_angle;
+    for (&angle, state.wheels) |*target, wheel| target.* = wheel.visual_damage_angle;
     return .{
-        .car = s.damage,
-        .springs = s.springs.damage,
-        .wing_effect = s.aero.wing_effect,
-        .rotational_resistance = s.side.rotational_resistance,
-        .clutch_effect = s.side.clutch_effect,
-        .cutout_frequency = s.engine.cutout_frequency,
-        .exhaust = s.engine.exhaust_damage,
-        .turbo = s.engine.turbo.damage_scale,
+        .car = state.damage,
+        .springs = state.springs.damage,
+        .wing_effect = state.aero.wing_effect,
+        .rotational_resistance = state.side.rotational_resistance,
+        .clutch_effect = state.side.clutch_effect,
+        .cutout_frequency = state.engine.cutout_frequency,
+        .exhaust = state.engine.exhaust_damage,
+        .turbo = state.engine.turbo.damage_scale,
         .visual_angle = angle,
-        .render_offsets = s.render_offsets,
+        .render_offsets = state.render_offsets,
     };
 }
 
 // the car at rest at pose (body rows: right, up, forward, position); sea_level_raw: the stage's Engine::s_seaLevel
-pub fn init(c: Car, pose: [4][4]f32, sea_level_raw: u64, damage: Damage) State {
-    var s = std.mem.zeroes(State);
-    setDamage(&s, damage);
-    apply(c, &s);
-    rest(&s, c, pose, sea_level_raw);
-    car.syncSide(&s);
-    return s;
+pub fn init(constants: Car, pose: [4][4]f32, sea_level_raw: u64, damage: Damage) State {
+    var state = std.mem.zeroes(State);
+    setDamage(&state, damage);
+    apply(constants, &state);
+    rest(&state, constants, pose, sea_level_raw);
+    car.syncSide(&state);
+    return state;
 }
 
-fn setDamage(s: *State, d: Damage) void {
-    s.damage = d.car;
-    s.springs.damage = d.springs;
-    s.aero.wing_effect = d.wing_effect;
-    s.side.rotational_resistance = d.rotational_resistance;
-    s.side.clutch_effect = d.clutch_effect;
-    s.engine.cutout_frequency = d.cutout_frequency;
-    s.engine.exhaust_damage = d.exhaust;
-    s.engine.turbo.damage_scale = d.turbo;
-    for (&s.wheels, d.visual_angle) |*w, a| w.visual_damage_angle = a;
-    s.render_offsets = d.render_offsets;
+fn setDamage(state: *State, damage: Damage) void {
+    state.damage = damage.car;
+    state.springs.damage = damage.springs;
+    state.aero.wing_effect = damage.wing_effect;
+    state.side.rotational_resistance = damage.rotational_resistance;
+    state.side.clutch_effect = damage.clutch_effect;
+    state.engine.cutout_frequency = damage.cutout_frequency;
+    state.engine.exhaust_damage = damage.exhaust;
+    state.engine.turbo.damage_scale = damage.turbo;
+    for (&state.wheels, damage.visual_angle) |*wheel, angle| wheel.visual_damage_angle = angle;
+    state.render_offsets = damage.render_offsets;
 }
 
-// every field the step only reads, from c; the state is left alone. The step has no nulls: an absent part becomes
+// every field the step only reads, from constants; the state is left alone. The step has no nulls: an absent part becomes
 // 0 or false, unless noted
-pub fn apply(c: Car, s: *State) void {
-    s.body.mass = c.mass;
-    s.body.inverse_mass = 1 / c.mass;
-    s.body.inertia = c.inertia;
-    s.wheel_count = 4;
-    s.sys.wheel_count = 4;
-    s.sys.ai_com_offset = 0;
-    s.sys.min_speed_for_normal_model = 0;
-    s.sys.ground_geometries = 0;
-    s.sys.abs_period = c.abs_period orelse 0;
-    s.wheel_geometry = .{ true, true, true, true };
-    for (c.wheels, &s.wheels, &s.data, 0..) |w, *x, *d, i| {
-        applyWheel(w, x, d);
-        s.side.radius[i] = w.radius;
-        s.side.max_brake_torque[i] = w.max_brake_torque;
+pub fn apply(constants: Car, state: *State) void {
+    state.body.mass = constants.mass;
+    state.body.inverse_mass = 1 / constants.mass;
+    state.body.inertia = constants.inertia;
+    state.wheel_count = 4;
+    state.sys.wheel_count = 4;
+    state.sys.ai_com_offset = 0;
+    state.sys.min_speed_for_normal_model = 0;
+    state.sys.ground_geometries = 0;
+    state.sys.abs_period = constants.abs_period orelse 0;
+    state.wheel_geometry = .{ true, true, true, true };
+    for (constants.wheels, &state.wheels, &state.data, 0..) |fitted, *wheel, *data, index| {
+        applyWheel(fitted, wheel, data);
+        state.side.radius[index] = fitted.radius;
+        state.side.max_brake_torque[index] = fitted.max_brake_torque;
     }
-    for (&s.drivetrain.wheels, drivetrain_wheel) |*w, i| w.state.inertia = c.wheels[i].inertia;
-    applySetup(c, s);
-    applyEngine(c, s);
-    applyDrivetrain(c, s);
-    applyAero(c, s);
+    for (&state.drivetrain.wheels, drivetrain_wheel) |*wheel, index| wheel.state.inertia = constants.wheels[index].inertia;
+    applySetup(constants, state);
+    applyEngine(constants, state);
+    applyDrivetrain(constants, state);
+    applyAero(constants, state);
 
-    s.steering_lock = c.steer_lock orelse 0;
-    s.pad_min_lock = c.pad_min_lock orelse 0;
-    s.lowest_speed_max_lock = c.full_lock_speed orelse 0;
-    s.steering_sensitivity = c.steer_sensitivity orelse 0;
-    s.steering_linearity = c.pad_linearity.?;
-    s.pad_assists = c.pad_assists orelse false;
-    s.visual_turn_rate = c.visual_turn_rate orelse 0;
-    s.ackerman = .{ .wheels = c.steered_wheels orelse [2]u32{ 3, 2 }, .track = c.track, .wheelbase = c.wheelbase }; // the front wheels
-    s.aids = c.aids orelse std.mem.zeroes(car.Aids);
-    s.stability = c.stability orelse 0;
-    const launch = c.launch orelse std.mem.zeroes(spec.Launch);
-    s.launch.enabled = launch.enabled;
-    s.optimum_launch_rpm = launch.optimum_rpm;
-    s.auto_handbrake_enabled = c.auto_handbrake orelse false;
-    s.springs.axles = .{ c.wheels[2].spring.two_segment.axle, c.wheels[0].spring.two_segment.axle };
-    s.springs.load_scale = c.spring_load_scale orelse 1;
-    s.damage.wear = c.tyre_wear orelse std.mem.zeroes(wheel.Wear);
-    s.tyre_wear_rate = c.tyre_wear_rate orelse 0;
-    s.settings = c.tyre_effects orelse 0;
-    s.locked_axles = c.rigid_axles orelse 0;
-    const wiper = c.wiper orelse std.mem.zeroes(spec.Wiper);
-    s.wiper.visual_offset = wiper.visual_offset;
-    s.wiper.hold_time = wiper.hold_time;
-    s.wiper.sweep_time = wiper.sweep_time;
-    s.wiper.only_when_moving = wiper.only_when_moving;
-    s.auto_recover = c.auto_recover orelse false;
+    state.steering_lock = constants.steer_lock orelse 0;
+    state.pad_min_lock = constants.pad_min_lock orelse 0;
+    state.lowest_speed_max_lock = constants.full_lock_speed orelse 0;
+    state.steering_sensitivity = constants.steer_sensitivity orelse 0;
+    state.steering_linearity = constants.pad_linearity.?;
+    state.pad_assists = constants.pad_assists orelse false;
+    state.visual_turn_rate = constants.visual_turn_rate orelse 0;
+    state.ackerman = .{ .wheels = constants.steered_wheels orelse [2]u32{ 3, 2 }, .track = constants.track, .wheelbase = constants.wheelbase }; // the front wheels
+    state.aids = constants.aids orelse std.mem.zeroes(car.Aids);
+    state.stability = constants.stability orelse 0;
+    const launch = constants.launch orelse std.mem.zeroes(spec.Launch);
+    state.launch.enabled = launch.enabled;
+    state.optimum_launch_rpm = launch.optimum_rpm;
+    state.auto_handbrake_enabled = constants.auto_handbrake orelse false;
+    state.springs.axles = .{ constants.wheels[2].spring.two_segment.axle, constants.wheels[0].spring.two_segment.axle };
+    state.springs.load_scale = constants.spring_load_scale orelse 1;
+    state.damage.wear = constants.tyre_wear orelse std.mem.zeroes(wheel_model.Wear);
+    state.tyre_wear_rate = constants.tyre_wear_rate orelse 0;
+    state.settings = constants.tyre_effects orelse 0;
+    state.locked_axles = constants.rigid_axles orelse 0;
+    const wiper = constants.wiper orelse std.mem.zeroes(spec.Wiper);
+    state.wiper.visual_offset = wiper.visual_offset;
+    state.wiper.hold_time = wiper.hold_time;
+    state.wiper.sweep_time = wiper.sweep_time;
+    state.wiper.only_when_moving = wiper.only_when_moving;
+    state.auto_recover = constants.auto_recover orelse false;
 }
 
-fn applyWheel(w: spec.Wheel, x: *suspension.Wheel, d: *suspension.WheelData) void {
-    const g = w.tyre.graphs;
-    x.rest_position = .{ w.rest_position[0], w.rest_position[1], w.rest_position[2], 1 };
-    d.spring_axis = .{ w.spring_axis[0], w.spring_axis[1], w.spring_axis[2], 0 };
-    x.radius = w.radius;
-    x.tyre_radius = w.radius;
-    x.radius_modifier = 0;
-    x.inertia = w.inertia;
-    x.min_height = w.min_height;
-    x.max_height = w.max_height;
-    x.bump_stop_height = w.bump_stop_height;
-    x.spring_top_height = w.spring.two_segment.top_height;
-    x.slow_bump = w.slow_bump;
-    x.fast_bump = w.fast_bump.?;
-    x.slow_rebound = w.slow_rebound;
-    x.fast_rebound = w.fast_rebound.?;
-    x.bump_zone = w.bump_zone.?;
-    x.rebound_zone = w.rebound_zone.?;
-    x.anti_roll = w.anti_roll;
-    d.base_tyre_spring = w.tyre_spring.?;
-    d.base_tyre_damping = w.tyre_damping.?;
-    d.maximum_depth = w.tyre_depth.?;
-    d.tan_peak_slip = w.tan_peak_slip.?;
-    d.peak_slip_ratio = w.peak_slip_ratio.?;
-    x.grip_coefficient = w.grip.?;
-    x.tyre.legacy = g.legacy;
-    x.camber = g.camber;
-    x.burst_grip = g.burst_grip;
-    x.max_brake_torque = w.max_brake_torque;
-    x.handbrake = w.handbrake;
-    x.drive_proportion = w.drive_proportion;
-    x.width = w.width orelse 0;
-    x.max_radius = w.max_radius orelse w.radius;
-    x.critical_cos = w.side_cos orelse 0;
-    x.toe_in = w.toe_in orelse 0;
+fn applyWheel(fitted: spec.Wheel, wheel: *suspension.Wheel, data: *suspension.WheelData) void {
+    const graphs = fitted.tyre.graphs;
+    wheel.rest_position = .{ fitted.rest_position[0], fitted.rest_position[1], fitted.rest_position[2], 1 };
+    data.spring_axis = .{ fitted.spring_axis[0], fitted.spring_axis[1], fitted.spring_axis[2], 0 };
+    wheel.radius = fitted.radius;
+    wheel.tyre_radius = fitted.radius;
+    wheel.radius_modifier = 0;
+    wheel.inertia = fitted.inertia;
+    wheel.min_height = fitted.min_height;
+    wheel.max_height = fitted.max_height;
+    wheel.bump_stop_height = fitted.bump_stop_height;
+    wheel.spring_top_height = fitted.spring.two_segment.top_height;
+    wheel.slow_bump = fitted.slow_bump;
+    wheel.fast_bump = fitted.fast_bump.?;
+    wheel.slow_rebound = fitted.slow_rebound;
+    wheel.fast_rebound = fitted.fast_rebound.?;
+    wheel.bump_zone = fitted.bump_zone.?;
+    wheel.rebound_zone = fitted.rebound_zone.?;
+    wheel.anti_roll = fitted.anti_roll;
+    data.base_tyre_spring = fitted.tyre_spring.?;
+    data.base_tyre_damping = fitted.tyre_damping.?;
+    data.maximum_depth = fitted.tyre_depth.?;
+    data.tan_peak_slip = fitted.tan_peak_slip.?;
+    data.peak_slip_ratio = fitted.peak_slip_ratio.?;
+    wheel.grip_coefficient = fitted.grip.?;
+    wheel.tyre.legacy = graphs.legacy;
+    wheel.camber = graphs.camber;
+    wheel.burst_grip = graphs.burst_grip;
+    wheel.max_brake_torque = fitted.max_brake_torque;
+    wheel.handbrake = fitted.handbrake;
+    wheel.drive_proportion = fitted.drive_proportion;
+    wheel.width = fitted.width orelse 0;
+    wheel.max_radius = fitted.max_radius orelse fitted.radius;
+    wheel.critical_cos = fitted.side_cos orelse 0;
+    wheel.toe_in = fitted.toe_in orelse 0;
 }
 
-fn applySetup(c: Car, s: *State) void {
-    const t = c.engine.curve.torque;
-    const g = c.gearbox;
-    const front, const rear = .{ c.wheels[2], c.wheels[0] };
+fn applySetup(constants: Car, state: *State) void {
+    const torque = constants.engine.curve.torque;
+    const gearbox = constants.gearbox;
+    const front, const rear = .{ constants.wheels[2], constants.wheels[0] };
     const no_toe = std.mem.zeroes(suspension.DynamicCamber);
     const no_roll = [3]f32{ 0, 0, 0 };
-    const return_rates = c.steer_return_rates orelse [2]f32{ 0, 0 };
-    s.setup = .{
-        .jump = .{ c.jump_rates.?[1], c.jump_cap.?, c.jump_rates.?[0] },
-        .drift_friction_control = c.drift_friction_control orelse false,
-        .donut_damping = c.donut_damping orelse false,
-        .momentum_boost = t.momentum_boost,
-        .engine_layout = t.layout,
-        .clutch = g.clutch_rates orelse std.mem.zeroes([2]car.ClutchRates),
-        .clutch_points = g.clutch_points orelse std.mem.zeroes([4]f32),
+    const return_rates = constants.steer_return_rates orelse [2]f32{ 0, 0 };
+    state.setup = .{
+        .jump = .{ constants.jump_rates.?[1], constants.jump_cap.?, constants.jump_rates.?[0] },
+        .drift_friction_control = constants.drift_friction_control orelse false,
+        .donut_damping = constants.donut_damping orelse false,
+        .momentum_boost = torque.momentum_boost,
+        .engine_layout = torque.layout,
+        .clutch = gearbox.clutch_rates orelse std.mem.zeroes([2]car.ClutchRates),
+        .clutch_points = gearbox.clutch_points orelse std.mem.zeroes([4]f32),
         .steering = .{
-            .low_rate = c.steer_rate.?[0],
-            .low_speed = c.steer_rate_speeds.?[0],
-            .high_rate = c.steer_rate.?[1],
-            .high_speed = c.steer_rate_speeds.?[1],
+            .low_rate = constants.steer_rate.?[0],
+            .low_speed = constants.steer_rate_speeds.?[0],
+            .high_rate = constants.steer_rate.?[1],
+            .high_speed = constants.steer_rate_speeds.?[1],
             .return_centre = return_rates[0],
             .return_desired = return_rates[1],
         },
-        .lock_by_graph = c.lock_by_graph orelse false,
-        .pad_lock = c.pad_lock.?,
-        .pad_lock_scale = c.pad_lock_step.?,
-        .counter_steer = c.counter_steer orelse false,
+        .lock_by_graph = constants.lock_by_graph orelse false,
+        .pad_lock = constants.pad_lock.?,
+        .pad_lock_scale = constants.pad_lock_step.?,
+        .counter_steer = constants.counter_steer orelse false,
         .toe = .{ front.toe_change orelse no_toe, rear.toe_change orelse no_toe },
         .camber = .{ front.tyre.graphs.dynamic_camber, rear.tyre.graphs.dynamic_camber },
         .roll_centre = .{ front.roll_centre orelse no_roll, rear.roll_centre orelse no_roll },
-        .heat = c.tyre_heat orelse std.mem.zeroes(wheel.Heat),
-        .reverse = g.reverse orelse std.mem.zeroes(car.Reverse),
-        .handbrake_strength = c.handbrake_strength,
+        .heat = constants.tyre_heat orelse std.mem.zeroes(wheel_model.Heat),
+        .reverse = gearbox.reverse orelse std.mem.zeroes(car.Reverse),
+        .handbrake_strength = constants.handbrake_strength,
     };
 }
 
 const no_fuel = std.mem.zeroes(spec.Fuel);
 
-fn applyEngine(c: Car, s: *State) void {
-    const t = c.engine.curve.torque;
-    const starter = c.engine.starter orelse std.mem.zeroes(spec.Starter);
-    const fuel = c.fuel orelse no_fuel;
-    const e = &s.engine;
-    e.inertia = c.engine.inertia;
-    e.idle = c.engine.idle;
-    e.rev_limit = c.engine.rev_limit;
-    e.starter_strength = starter.strength;
-    e.starter.time_scale = starter.time_scale;
-    e.friction = t.friction;
-    e.friction_drive = t.friction_drive;
-    e.torque = t.table;
-    e.restrictor = t.restrictor;
-    e.rev_step = t.step;
-    e.max_power = t.max_power;
-    e.max_torque = t.max_torque;
-    e.power_scale = t.power_scale;
-    e.difficulty = t.difficulty;
-    e.drivetrain_friction_scale = t.drivetrain_friction_scale;
-    e.fuel.tank = fuel.burned;
-    e.fuel.capacity = if (fuel.burned) fuel.capacity else 0;
-    e.fuel.full_tank_weight = if (fuel.burned) fuel.full_tank_weight else 0;
+fn applyEngine(constants: Car, state: *State) void {
+    const torque = constants.engine.curve.torque;
+    const starter = constants.engine.starter orelse std.mem.zeroes(spec.Starter);
+    const fuel = constants.fuel orelse no_fuel;
+    const engine = &state.engine;
+    engine.inertia = constants.engine.inertia;
+    engine.idle = constants.engine.idle;
+    engine.rev_limit = constants.engine.rev_limit;
+    engine.starter_strength = starter.strength;
+    engine.starter.time_scale = starter.time_scale;
+    engine.friction = torque.friction;
+    engine.friction_drive = torque.friction_drive;
+    engine.torque = torque.table;
+    engine.restrictor = torque.restrictor;
+    engine.rev_step = torque.step;
+    engine.max_power = torque.max_power;
+    engine.max_torque = torque.max_torque;
+    engine.power_scale = torque.power_scale;
+    engine.difficulty = torque.difficulty;
+    engine.drivetrain_friction_scale = torque.drivetrain_friction_scale;
+    engine.fuel.tank = fuel.burned;
+    engine.fuel.capacity = if (fuel.burned) fuel.capacity else 0;
+    engine.fuel.full_tank_weight = if (fuel.burned) fuel.full_tank_weight else 0;
 
-    const b = &e.turbo;
-    b.capacity = t.capacity;
-    b.enabled = c.engine.turbo != null;
-    const x = c.engine.turbo orelse std.mem.zeroes(spec.Turbo);
-    b.inlet_volume = x.inlet_volume;
-    b.inlet_torque = x.inlet_torque;
-    b.inlet_pressure_cap = x.inlet_pressure_cap;
-    b.outlet_volume = x.outlet_volume;
-    b.outlet_torque = x.outlet_torque;
-    b.outlet_pressure_cap = x.outlet_pressure_cap;
-    b.inertia = x.inertia;
-    b.inlet_rate = x.inlet_rate;
-    b.sqr_factor = x.sqr_factor;
-    b.outlet_input_rate = x.outlet_input_rate;
-    b.rpm_for_boost = x.rpm_for_boost;
-    b.spool_rpm_for_boost = x.spool_rpm_for_boost;
-    b.spool_rpm_max = x.spool_rpm_max;
-    b.max_boost = x.max_boost;
-    b.peak = c.engine.rev_limit;
+    const turbo = &engine.turbo;
+    turbo.capacity = torque.capacity;
+    turbo.enabled = constants.engine.turbo != null;
+    const turbo_constants = constants.engine.turbo orelse std.mem.zeroes(spec.Turbo);
+    turbo.inlet_volume = turbo_constants.inlet_volume;
+    turbo.inlet_torque = turbo_constants.inlet_torque;
+    turbo.inlet_pressure_cap = turbo_constants.inlet_pressure_cap;
+    turbo.outlet_volume = turbo_constants.outlet_volume;
+    turbo.outlet_torque = turbo_constants.outlet_torque;
+    turbo.outlet_pressure_cap = turbo_constants.outlet_pressure_cap;
+    turbo.inertia = turbo_constants.inertia;
+    turbo.inlet_rate = turbo_constants.inlet_rate;
+    turbo.sqr_factor = turbo_constants.sqr_factor;
+    turbo.outlet_input_rate = turbo_constants.outlet_input_rate;
+    turbo.rpm_for_boost = turbo_constants.rpm_for_boost;
+    turbo.spool_rpm_for_boost = turbo_constants.spool_rpm_for_boost;
+    turbo.spool_rpm_max = turbo_constants.spool_rpm_max;
+    turbo.max_boost = turbo_constants.max_boost;
+    turbo.peak = constants.engine.rev_limit;
 }
 
-fn applyDrivetrain(c: Car, s: *State) void {
-    const tree = c.diffs.tree;
-    const d = &s.drivetrain;
-    d.engine_inertia = c.engine.inertia;
-    d.rev_limit = c.engine.rev_limit;
-    d.clutch.friction = c.gearbox.clutch_torque;
-    applyDiff(&d.centre, tree.centre);
-    applyDiff(&d.front, tree.front);
-    applyDiff(&d.rear, tree.rear);
-    s.side.centre_index = @backingInt(tree.centre.kind);
-    s.side.clutch_on_handbrake = tree.clutch_on_handbrake;
-    s.side.handbrake_uses_rear_clutch = tree.handbrake_uses_rear_clutch;
+fn applyDrivetrain(constants: Car, state: *State) void {
+    const tree = constants.diffs.tree;
+    const drivetrain = &state.drivetrain;
+    drivetrain.engine_inertia = constants.engine.inertia;
+    drivetrain.rev_limit = constants.engine.rev_limit;
+    drivetrain.clutch.friction = constants.gearbox.clutch_torque;
+    applyDiff(&drivetrain.centre, tree.centre);
+    applyDiff(&drivetrain.front, tree.front);
+    applyDiff(&drivetrain.rear, tree.rear);
+    state.side.centre_index = @backingInt(tree.centre.kind);
+    state.side.clutch_on_handbrake = tree.clutch_on_handbrake;
+    state.side.handbrake_uses_rear_clutch = tree.handbrake_uses_rear_clutch;
 
-    const g = c.gearbox;
-    const t = &s.transmission;
-    t.ratios = g.ratios;
-    t.top_gear = g.top_gear;
-    t.crossover = g.crossover orelse std.mem.zeroes([11]f32);
-    t.shift_time = g.shift_time orelse [2]f32{ 0, 0 };
-    t.auto_gearbox = g.auto_gearbox orelse false;
-    t.auto_clutch = g.auto_clutch orelse false;
-    t.auto_reverse = g.auto_reverse orelse false;
-    t.manual_override = g.manual_override orelse false;
-    t.manual_upshift = g.manual_upshift orelse false;
-    t.dual_clutch = g.dual_clutch orelse false;
+    const gearbox = constants.gearbox;
+    const transmission = &state.transmission;
+    transmission.ratios = gearbox.ratios;
+    transmission.top_gear = gearbox.top_gear;
+    transmission.crossover = gearbox.crossover orelse std.mem.zeroes([11]f32);
+    transmission.shift_time = gearbox.shift_time orelse [2]f32{ 0, 0 };
+    transmission.auto_gearbox = gearbox.auto_gearbox orelse false;
+    transmission.auto_clutch = gearbox.auto_clutch orelse false;
+    transmission.auto_reverse = gearbox.auto_reverse orelse false;
+    transmission.manual_override = gearbox.manual_override orelse false;
+    transmission.manual_upshift = gearbox.manual_upshift orelse false;
+    transmission.dual_clutch = gearbox.dual_clutch orelse false;
 }
 
-fn applyDiff(x: *drivetrain.Diff, t: spec.TreeDiff) void {
-    x.kind = t.kind;
-    x.bias = t.bias;
-    x.driving_bias = t.driving_bias;
-    x.braking_bias = t.braking_bias;
-    x.preload = t.preload;
-    x.viscosity = t.viscosity;
-    x.clutch_torque = t.clutch_torque;
-    x.clutch_bias = t.clutch_bias;
+fn applyDiff(target: *drivetrain_model.Diff, source: spec.TreeDiff) void {
+    target.kind = source.kind;
+    target.bias = source.bias;
+    target.driving_bias = source.driving_bias;
+    target.braking_bias = source.braking_bias;
+    target.preload = source.preload;
+    target.viscosity = source.viscosity;
+    target.clutch_torque = source.clutch_torque;
+    target.clutch_bias = source.clutch_bias;
 }
 
-fn applyAero(c: Car, s: *State) void {
-    const p = c.aero.directional;
-    const a = &s.aero;
-    a.side_drag, a.vertical_drag, a.forward_drag = @as([3]f32, c.drag.?);
-    a.reverse_drag = p.reverse_drag;
-    a.centre_x = p.centre_x;
-    a.centre_y = p.centre_y;
-    a.downforce_central = p.downforce_central;
-    a.downforce = p.downforce;
-    a.wing_drag = p.wing_drag;
-    a.pressure_centre = p.pressure_centre;
-    a.pressure_centre_air = p.pressure_centre_air;
-    a.legacy_rolling = p.legacy_rolling;
-    a.legacy_downforce = p.legacy_downforce;
-    a.pikes_peak = p.pikes_peak;
-    a.drag_scale = p.drag_scale;
-    a.legacy_downforce_central = p.downforce_central[0];
-    a.legacy_centre = .{ p.pressure_centre, p.pressure_centre_air };
-    a.axle_z = .{ c.wheels[2].rest_position[2], c.wheels[0].rest_position[2] };
+fn applyAero(constants: Car, state: *State) void {
+    const directional = constants.aero.directional;
+    const aero = &state.aero;
+    aero.side_drag, aero.vertical_drag, aero.forward_drag = @as([3]f32, constants.drag.?);
+    aero.reverse_drag = directional.reverse_drag;
+    aero.centre_x = directional.centre_x;
+    aero.centre_y = directional.centre_y;
+    aero.downforce_central = directional.downforce_central;
+    aero.downforce = directional.downforce;
+    aero.wing_drag = directional.wing_drag;
+    aero.pressure_centre = directional.pressure_centre;
+    aero.pressure_centre_air = directional.pressure_centre_air;
+    aero.legacy_rolling = directional.legacy_rolling;
+    aero.legacy_downforce = directional.legacy_downforce;
+    aero.pikes_peak = directional.pikes_peak;
+    aero.drag_scale = directional.drag_scale;
+    aero.legacy_downforce_central = directional.downforce_central[0];
+    aero.legacy_centre = .{ directional.pressure_centre, directional.pressure_centre_air };
+    aero.axle_z = .{ constants.wheels[2].rest_position[2], constants.wheels[0].rest_position[2] };
 }
 
 // the state at rest, as the resets leave it (Engine::reset 0xf1a1d0, SuspensionSystem::reset 0xf32da0, the Car
 // constructor's first gear); the per-frame copies of the constants too
-fn rest(s: *State, c: Car, pose: [4][4]f32, sea_level_raw: u64) void {
+fn rest(state: *State, constants: Car, pose: [4][4]f32, sea_level_raw: u64) void {
     const frame: suspension.Frame = .{ .rows = pose, .vel = .{ 0, 0, 0, 0 }, .angvel = .{ 0, 0, 0, 0 } };
-    s.body.rows = pose;
-    s.start = frame;
-    s.end = frame;
-    s.world_body.com = pose[3];
-    s.altitude = pose[3][1];
-    s.aero.altitude = pose[3][1];
-    s.sea_level_raw = sea_level_raw;
-    s.aero.sea_level_raw = sea_level_raw;
-    s.normal_inertia = s.body.inertia;
+    state.body.rows = pose;
+    state.start = frame;
+    state.end = frame;
+    state.world_body.com = pose[3];
+    state.altitude = pose[3][1];
+    state.aero.altitude = pose[3][1];
+    state.sea_level_raw = sea_level_raw;
+    state.aero.sea_level_raw = sea_level_raw;
+    state.normal_inertia = state.body.inertia;
 
-    for (&s.wheels, &s.data) |*w, *d| {
-        d.external_grip = 1;
-        d.height_if_on_ground = -1000;
-        d.height_if_on_ground_next = -1000;
-        d.perceived_inertia = w.inertia;
-        d.tyre_spring = d.base_tyre_spring;
-        d.tyre_damping = d.base_tyre_damping;
-        d.max_depth = d.maximum_depth;
-        d.rebound_rate = (0 * w.slow_rebound + w.fast_rebound) / w.slow_rebound;
-        d.bump_rate = w.fast_bump / w.slow_bump;
-        w.direction = .{ 1, 0 };
-        w.render_direction = .{ 1, 0 };
-        w.previous_render_direction = .{ 1, 0 };
-        w.grip_for_ai = .{ 1, 1 };
-        w.contact_surface = ground.none;
-        w.contacted = .{ ground.none, ground.none, ground.none };
-        w.temperature = @splat(s.setup.heat.ambient);
-        w.brake_temperature = 293.15;
-        w.cos_up = 1;
-        w.damper_bump_multiple = 1;
-        w.tyre.slip_window = 1;
-        w.tyre.forces = .{};
+    for (&state.wheels, &state.data) |*wheel, *data| {
+        data.external_grip = 1;
+        data.height_if_on_ground = -1000;
+        data.height_if_on_ground_next = -1000;
+        data.perceived_inertia = wheel.inertia;
+        data.tyre_spring = data.base_tyre_spring;
+        data.tyre_damping = data.base_tyre_damping;
+        data.max_depth = data.maximum_depth;
+        data.rebound_rate = (0 * wheel.slow_rebound + wheel.fast_rebound) / wheel.slow_rebound;
+        data.bump_rate = wheel.fast_bump / wheel.slow_bump;
+        wheel.direction = .{ 1, 0 };
+        wheel.render_direction = .{ 1, 0 };
+        wheel.previous_render_direction = .{ 1, 0 };
+        wheel.grip_for_ai = .{ 1, 1 };
+        wheel.contact_surface = ground_model.none;
+        wheel.contacted = .{ ground_model.none, ground_model.none, ground_model.none };
+        wheel.temperature = @splat(state.setup.heat.ambient);
+        wheel.brake_temperature = 293.15;
+        wheel.cos_up = 1;
+        wheel.damper_bump_multiple = 1;
+        wheel.tyre.slip_window = 1;
+        wheel.tyre.forces = .{};
     }
-    wheel.precalculate(&s.solver, &s.wheels, pose); // the patch points under the hubs
-    for (&s.wheels, s.solver.rel_pos) |*w, r| w.patch_point = @as(@Vector(4, f32), r) + @as(@Vector(4, f32), pose[3]);
+    wheel_model.precalculate(&state.solver, &state.wheels, pose); // the patch points under the hubs
+    for (&state.wheels, state.solver.rel_pos) |*wheel, offset| wheel.patch_point = @as(@Vector(4, f32), offset) + @as(@Vector(4, f32), pose[3]);
 
-    const e = &s.engine;
-    s.side.engine_rate = e.idle;
-    e.rate = e.idle;
-    e.previous_rate = e.idle;
-    e.delayed_rate = e.idle;
-    e.since_rev_cut = 9999;
-    e.drift_friction = .{ 1, 1 };
-    e.starter.strength = 1;
-    e.turbo.rotation_rate = @as(f32, std.math.pi) * e.turbo.spool_rpm_for_boost / 30;
-    const fuel = c.fuel orelse no_fuel;
-    s.fuel_level = fuel.capacity;
-    if (fuel.burned) e.fuel.current = fuel.capacity;
+    const engine = &state.engine;
+    state.side.engine_rate = engine.idle;
+    engine.rate = engine.idle;
+    engine.previous_rate = engine.idle;
+    engine.delayed_rate = engine.idle;
+    engine.since_rev_cut = 9999;
+    engine.drift_friction = .{ 1, 1 };
+    engine.starter.strength = 1;
+    engine.turbo.rotation_rate = @as(f32, std.math.pi) * engine.turbo.spool_rpm_for_boost / 30;
+    const fuel = constants.fuel orelse no_fuel;
+    state.fuel_level = fuel.capacity;
+    if (fuel.burned) engine.fuel.current = fuel.capacity;
 
-    const t = &s.transmission;
-    t.gear = 1;
-    t.previous = 1;
-    s.sys.gear_ratio = t.ratios[1];
-    s.gear_request = 11;
-    s.best_gear = 1;
-    s.since_gear_up = std.math.floatMax(f32);
-    s.since_gear_down = std.math.floatMax(f32);
-    s.permit_reverse = true;
-    s.lock = .{ -s.steering_lock, s.steering_lock };
-    s.jump_inertia = 1;
-    s.wall_material = ground.none;
-    s.wiper.forward = true;
+    const transmission = &state.transmission;
+    transmission.gear = 1;
+    transmission.previous = 1;
+    state.sys.gear_ratio = transmission.ratios[1];
+    state.gear_request = 11;
+    state.best_gear = 1;
+    state.since_gear_up = std.math.floatMax(f32);
+    state.since_gear_down = std.math.floatMax(f32);
+    state.permit_reverse = true;
+    state.lock = .{ -state.steering_lock, state.steering_lock };
+    state.jump_inertia = 1;
+    state.wall_material = ground_model.none;
+    state.wiper.forward = true;
 
-    const d = &s.drivetrain;
-    d.engine = .{ .inertia = d.engine_inertia }; // drivetrain::Engine::reset 0xedbef0; integrate keeps it
-    d.random.index = 625; // seeds itself on the first draw
-    d.clutch.load = 1;
-    d.clutch.damage_scale = 1;
-    d.rear_clutch.ratio = 1;
-    for ([_]*drivetrain.Diff{ &d.centre, &d.front, &d.rear }) |x| x.override = 1;
+    const drivetrain = &state.drivetrain;
+    drivetrain.engine = .{ .inertia = drivetrain.engine_inertia }; // drivetrain::Engine::reset 0xedbef0; integrate keeps it
+    drivetrain.random.index = 625; // seeds itself on the first draw
+    drivetrain.clutch.load = 1;
+    drivetrain.clutch.damage_scale = 1;
+    drivetrain.rear_clutch.ratio = 1;
+    for ([_]*drivetrain_model.Diff{ &drivetrain.centre, &drivetrain.front, &drivetrain.rear }) |diff| diff.override = 1;
 }
 
-// the Car of a state; g: its tyre compounds and the car fields the ground query reads
-pub fn specOf(s: State, g: ground.Ground) Car {
-    const e = s.engine;
-    const t = s.transmission;
-    const st = s.setup;
-    const a = s.aero;
-    const b = e.turbo;
+// the Car of a state; ground: its tyre compounds and the car fields the ground query reads
+pub fn specOf(state: State, ground: ground_model.Ground) Car {
+    const engine = state.engine;
+    const transmission = state.transmission;
+    const setup = state.setup;
+    const aero = state.aero;
+    const turbo = engine.turbo;
     var wheels: [4]spec.Wheel = undefined;
-    for (&wheels, 0..) |*w, i| w.* = wheelOf(s, g, i);
+    for (&wheels, 0..) |*wheel, index| wheel.* = wheelOf(state, ground, index);
     return .{
-        .mass = s.body.mass,
-        .inertia = s.body.inertia,
+        .mass = state.body.mass,
+        .inertia = state.body.inertia,
         .wheels = wheels,
-        .drag = .{ a.side_drag, a.vertical_drag, a.forward_drag },
+        .drag = .{ aero.side_drag, aero.vertical_drag, aero.forward_drag },
         .aero = .{ .directional = .{
-            .reverse_drag = a.reverse_drag,
-            .centre_x = a.centre_x,
-            .centre_y = a.centre_y,
-            .downforce_central = a.downforce_central,
-            .downforce = a.downforce,
-            .wing_drag = a.wing_drag,
-            .pressure_centre = a.pressure_centre,
-            .pressure_centre_air = a.pressure_centre_air,
-            .legacy_rolling = a.legacy_rolling,
-            .legacy_downforce = a.legacy_downforce,
-            .pikes_peak = a.pikes_peak,
-            .drag_scale = a.drag_scale,
+            .reverse_drag = aero.reverse_drag,
+            .centre_x = aero.centre_x,
+            .centre_y = aero.centre_y,
+            .downforce_central = aero.downforce_central,
+            .downforce = aero.downforce,
+            .wing_drag = aero.wing_drag,
+            .pressure_centre = aero.pressure_centre,
+            .pressure_centre_air = aero.pressure_centre_air,
+            .legacy_rolling = aero.legacy_rolling,
+            .legacy_downforce = aero.legacy_downforce,
+            .pikes_peak = aero.pikes_peak,
+            .drag_scale = aero.drag_scale,
         } },
-        .engine = .{ .inertia = e.inertia, .idle = e.idle, .rev_limit = e.rev_limit, .curve = .{ .torque = .{
-            .step = e.rev_step,
-            .table = e.torque,
-            .friction = e.friction,
-            .friction_drive = e.friction_drive,
-            .restrictor = e.restrictor,
-            .capacity = e.turbo.capacity,
-            .max_power = e.max_power,
-            .max_torque = e.max_torque,
-            .power_scale = e.power_scale,
-            .difficulty = e.difficulty,
-            .drivetrain_friction_scale = e.drivetrain_friction_scale,
-            .layout = st.engine_layout,
-            .momentum_boost = st.momentum_boost,
-        } }, .starter = .{ .strength = e.starter_strength, .time_scale = e.starter.time_scale }, .turbo = if (!b.enabled) null else .{
-            .inlet_volume = b.inlet_volume,
-            .inlet_torque = b.inlet_torque,
-            .inlet_pressure_cap = b.inlet_pressure_cap,
-            .outlet_volume = b.outlet_volume,
-            .outlet_torque = b.outlet_torque,
-            .outlet_pressure_cap = b.outlet_pressure_cap,
-            .inertia = b.inertia,
-            .inlet_rate = b.inlet_rate,
-            .sqr_factor = b.sqr_factor,
-            .outlet_input_rate = b.outlet_input_rate,
-            .rpm_for_boost = b.rpm_for_boost,
-            .spool_rpm_for_boost = b.spool_rpm_for_boost,
-            .spool_rpm_max = b.spool_rpm_max,
-            .max_boost = b.max_boost,
+        .engine = .{ .inertia = engine.inertia, .idle = engine.idle, .rev_limit = engine.rev_limit, .curve = .{ .torque = .{
+            .step = engine.rev_step,
+            .table = engine.torque,
+            .friction = engine.friction,
+            .friction_drive = engine.friction_drive,
+            .restrictor = engine.restrictor,
+            .capacity = engine.turbo.capacity,
+            .max_power = engine.max_power,
+            .max_torque = engine.max_torque,
+            .power_scale = engine.power_scale,
+            .difficulty = engine.difficulty,
+            .drivetrain_friction_scale = engine.drivetrain_friction_scale,
+            .layout = setup.engine_layout,
+            .momentum_boost = setup.momentum_boost,
+        } }, .starter = .{ .strength = engine.starter_strength, .time_scale = engine.starter.time_scale }, .turbo = if (!turbo.enabled) null else .{
+            .inlet_volume = turbo.inlet_volume,
+            .inlet_torque = turbo.inlet_torque,
+            .inlet_pressure_cap = turbo.inlet_pressure_cap,
+            .outlet_volume = turbo.outlet_volume,
+            .outlet_torque = turbo.outlet_torque,
+            .outlet_pressure_cap = turbo.outlet_pressure_cap,
+            .inertia = turbo.inertia,
+            .inlet_rate = turbo.inlet_rate,
+            .sqr_factor = turbo.sqr_factor,
+            .outlet_input_rate = turbo.outlet_input_rate,
+            .rpm_for_boost = turbo.rpm_for_boost,
+            .spool_rpm_for_boost = turbo.spool_rpm_for_boost,
+            .spool_rpm_max = turbo.spool_rpm_max,
+            .max_boost = turbo.max_boost,
         } },
         // without the engine's tank nothing burns the fuel, so it is still full; its weight is then not in State
-        .fuel = if (e.fuel.tank)
-            .{ .capacity = e.fuel.capacity, .full_tank_weight = e.fuel.full_tank_weight, .burned = true }
+        .fuel = if (engine.fuel.tank)
+            .{ .capacity = engine.fuel.capacity, .full_tank_weight = engine.fuel.full_tank_weight, .burned = true }
         else
-            .{ .capacity = s.fuel_level, .full_tank_weight = 0, .burned = false },
+            .{ .capacity = state.fuel_level, .full_tank_weight = 0, .burned = false },
         .gearbox = .{
-            .ratios = t.ratios,
-            .top_gear = t.top_gear,
-            .clutch_torque = s.drivetrain.clutch.friction,
-            .shift_time = t.shift_time,
-            .crossover = t.crossover,
-            .clutch_rates = st.clutch,
-            .clutch_points = st.clutch_points,
-            .reverse = st.reverse,
-            .auto_gearbox = t.auto_gearbox,
-            .auto_clutch = t.auto_clutch,
-            .auto_reverse = t.auto_reverse,
-            .manual_override = t.manual_override,
-            .manual_upshift = t.manual_upshift,
-            .dual_clutch = t.dual_clutch,
+            .ratios = transmission.ratios,
+            .top_gear = transmission.top_gear,
+            .clutch_torque = state.drivetrain.clutch.friction,
+            .shift_time = transmission.shift_time,
+            .crossover = transmission.crossover,
+            .clutch_rates = setup.clutch,
+            .clutch_points = setup.clutch_points,
+            .reverse = setup.reverse,
+            .auto_gearbox = transmission.auto_gearbox,
+            .auto_clutch = transmission.auto_clutch,
+            .auto_reverse = transmission.auto_reverse,
+            .manual_override = transmission.manual_override,
+            .manual_upshift = transmission.manual_upshift,
+            .dual_clutch = transmission.dual_clutch,
         },
         .diffs = .{ .tree = .{
-            .centre = treeDiffOf(s.drivetrain.centre),
-            .front = treeDiffOf(s.drivetrain.front),
-            .rear = treeDiffOf(s.drivetrain.rear),
-            .handbrake_uses_rear_clutch = s.side.handbrake_uses_rear_clutch,
-            .clutch_on_handbrake = s.side.clutch_on_handbrake,
+            .centre = treeDiffOf(state.drivetrain.centre),
+            .front = treeDiffOf(state.drivetrain.front),
+            .rear = treeDiffOf(state.drivetrain.rear),
+            .handbrake_uses_rear_clutch = state.side.handbrake_uses_rear_clutch,
+            .clutch_on_handbrake = state.side.clutch_on_handbrake,
         } },
-        .launch = .{ .enabled = s.launch.enabled, .optimum_rpm = s.optimum_launch_rpm },
-        .handbrake_strength = st.handbrake_strength,
-        .auto_handbrake = s.auto_handbrake_enabled,
-        .abs_period = s.sys.abs_period,
-        .aids = s.aids,
-        .stability = s.stability,
-        .drift_friction_control = st.drift_friction_control,
-        .donut_damping = st.donut_damping,
-        .auto_recover = s.auto_recover,
-        .bumps = .{ .surface_factor = 0, .amplification = g.car.bump_scale }, // DR1 does not read the factor (setup+0x2e8)
-        .spring_load_scale = s.springs.load_scale,
-        .rigid_axles = s.locked_axles,
-        .tyre_heat = st.heat,
-        .tyre_wear = s.damage.wear,
-        .tyre_wear_rate = s.tyre_wear_rate,
-        .tyre_effects = s.settings,
-        .contact_mode = g.car.simulation_type,
-        .pad_lock = st.pad_lock,
-        .pad_lock_step = st.pad_lock_scale,
-        .pad_linearity = s.steering_linearity,
-        .steer_rate = .{ st.steering.low_rate, st.steering.high_rate },
-        .steer_rate_speeds = .{ st.steering.low_speed, st.steering.high_speed },
-        .track = s.ackerman.track,
-        .wheelbase = s.ackerman.wheelbase,
-        .steer_lock = s.steering_lock,
-        .pad_min_lock = s.pad_min_lock,
-        .full_lock_speed = s.lowest_speed_max_lock,
-        .lock_by_graph = st.lock_by_graph,
-        .counter_steer = st.counter_steer,
-        .steer_sensitivity = s.steering_sensitivity,
-        .pad_assists = s.pad_assists,
-        .steer_return_rates = .{ st.steering.return_centre, st.steering.return_desired },
-        .steered_wheels = s.ackerman.wheels,
-        .visual_turn_rate = s.visual_turn_rate,
-        .jump_rates = .{ st.jump[2], st.jump[0] },
-        .jump_cap = st.jump[1],
+        .launch = .{ .enabled = state.launch.enabled, .optimum_rpm = state.optimum_launch_rpm },
+        .handbrake_strength = setup.handbrake_strength,
+        .auto_handbrake = state.auto_handbrake_enabled,
+        .abs_period = state.sys.abs_period,
+        .aids = state.aids,
+        .stability = state.stability,
+        .drift_friction_control = setup.drift_friction_control,
+        .donut_damping = setup.donut_damping,
+        .auto_recover = state.auto_recover,
+        .bumps = .{ .surface_factor = 0, .amplification = ground.car.bump_scale }, // DR1 does not read the factor (setup+0x2e8)
+        .spring_load_scale = state.springs.load_scale,
+        .rigid_axles = state.locked_axles,
+        .tyre_heat = setup.heat,
+        .tyre_wear = state.damage.wear,
+        .tyre_wear_rate = state.tyre_wear_rate,
+        .tyre_effects = state.settings,
+        .contact_mode = ground.car.simulation_type,
+        .pad_lock = setup.pad_lock,
+        .pad_lock_step = setup.pad_lock_scale,
+        .pad_linearity = state.steering_linearity,
+        .steer_rate = .{ setup.steering.low_rate, setup.steering.high_rate },
+        .steer_rate_speeds = .{ setup.steering.low_speed, setup.steering.high_speed },
+        .track = state.ackerman.track,
+        .wheelbase = state.ackerman.wheelbase,
+        .steer_lock = state.steering_lock,
+        .pad_min_lock = state.pad_min_lock,
+        .full_lock_speed = state.lowest_speed_max_lock,
+        .lock_by_graph = setup.lock_by_graph,
+        .counter_steer = setup.counter_steer,
+        .steer_sensitivity = state.steering_sensitivity,
+        .pad_assists = state.pad_assists,
+        .steer_return_rates = .{ setup.steering.return_centre, setup.steering.return_desired },
+        .steered_wheels = state.ackerman.wheels,
+        .visual_turn_rate = state.visual_turn_rate,
+        .jump_rates = .{ setup.jump[2], setup.jump[0] },
+        .jump_cap = setup.jump[1],
         .wiper = .{
-            .visual_offset = s.wiper.visual_offset,
-            .hold_time = s.wiper.hold_time,
-            .sweep_time = s.wiper.sweep_time,
-            .only_when_moving = s.wiper.only_when_moving,
+            .visual_offset = state.wiper.visual_offset,
+            .hold_time = state.wiper.hold_time,
+            .sweep_time = state.wiper.sweep_time,
+            .only_when_moving = state.wiper.only_when_moving,
         },
     };
 }
 
-fn wheelOf(s: State, g: ground.Ground, i: usize) spec.Wheel {
-    const w = s.wheels[i];
-    const d = s.data[i];
-    const x: usize = if (i < 2) 1 else 0; // the axle: 0 front, 1 rear
+fn wheelOf(state: State, ground: ground_model.Ground, index: usize) spec.Wheel {
+    const wheel = state.wheels[index];
+    const data = state.data[index];
+    const axle: usize = if (index < 2) 1 else 0; // the axle: 0 front, 1 rear
     return .{
-        .rest_position = w.rest_position[0..3].*,
-        .spring_axis = d.spring_axis[0..3].*,
-        .radius = w.radius,
-        .max_radius = w.max_radius,
-        .width = w.width,
-        .side_cos = w.critical_cos,
-        .inertia = w.inertia,
-        .min_height = w.min_height,
-        .max_height = w.max_height,
-        .bump_stop_height = w.bump_stop_height,
-        .spring = .{ .two_segment = .{ .axle = s.springs.axles[x], .top_height = w.spring_top_height } },
-        .slow_bump = w.slow_bump,
-        .fast_bump = w.fast_bump,
-        .slow_rebound = w.slow_rebound,
-        .fast_rebound = w.fast_rebound,
-        .bump_zone = w.bump_zone,
-        .rebound_zone = w.rebound_zone,
-        .anti_roll = w.anti_roll,
-        .roll_centre = s.setup.roll_centre[x],
-        .toe_in = w.toe_in,
-        .toe_change = s.setup.toe[x],
-        .tyre_spring = d.base_tyre_spring,
-        .tyre_damping = d.base_tyre_damping,
-        .tyre_depth = d.maximum_depth,
-        .tan_peak_slip = d.tan_peak_slip,
-        .peak_slip_ratio = d.peak_slip_ratio,
-        .grip = w.grip_coefficient,
+        .rest_position = wheel.rest_position[0..3].*,
+        .spring_axis = data.spring_axis[0..3].*,
+        .radius = wheel.radius,
+        .max_radius = wheel.max_radius,
+        .width = wheel.width,
+        .side_cos = wheel.critical_cos,
+        .inertia = wheel.inertia,
+        .min_height = wheel.min_height,
+        .max_height = wheel.max_height,
+        .bump_stop_height = wheel.bump_stop_height,
+        .spring = .{ .two_segment = .{ .axle = state.springs.axles[axle], .top_height = wheel.spring_top_height } },
+        .slow_bump = wheel.slow_bump,
+        .fast_bump = wheel.fast_bump,
+        .slow_rebound = wheel.slow_rebound,
+        .fast_rebound = wheel.fast_rebound,
+        .bump_zone = wheel.bump_zone,
+        .rebound_zone = wheel.rebound_zone,
+        .anti_roll = wheel.anti_roll,
+        .roll_centre = state.setup.roll_centre[axle],
+        .toe_in = wheel.toe_in,
+        .toe_change = state.setup.toe[axle],
+        .tyre_spring = data.base_tyre_spring,
+        .tyre_damping = data.base_tyre_damping,
+        .tyre_depth = data.maximum_depth,
+        .tan_peak_slip = data.tan_peak_slip,
+        .peak_slip_ratio = data.peak_slip_ratio,
+        .grip = wheel.grip_coefficient,
         .tyre = .{ .graphs = .{
-            .compound = g.compounds[i][0..g.compound_lens[i]],
-            .legacy = w.tyre.legacy,
-            .camber = w.camber,
-            .dynamic_camber = s.setup.camber[x],
-            .burst_grip = w.burst_grip,
+            .compound = ground.compounds[index][0..ground.compound_lens[index]],
+            .legacy = wheel.tyre.legacy,
+            .camber = wheel.camber,
+            .dynamic_camber = state.setup.camber[axle],
+            .burst_grip = wheel.burst_grip,
         } },
-        .max_brake_torque = w.max_brake_torque,
-        .handbrake = w.handbrake,
-        .drive_proportion = w.drive_proportion,
+        .max_brake_torque = wheel.max_brake_torque,
+        .handbrake = wheel.handbrake,
+        .drive_proportion = wheel.drive_proportion,
     };
 }
 
-fn treeDiffOf(x: drivetrain.Diff) spec.TreeDiff {
+fn treeDiffOf(diff: drivetrain_model.Diff) spec.TreeDiff {
     return .{
-        .kind = x.kind,
-        .bias = x.bias,
-        .driving_bias = x.driving_bias,
-        .braking_bias = x.braking_bias,
-        .preload = x.preload,
-        .viscosity = x.viscosity,
-        .clutch_torque = x.clutch_torque,
-        .clutch_bias = x.clutch_bias,
+        .kind = diff.kind,
+        .bias = diff.bias,
+        .driving_bias = diff.driving_bias,
+        .braking_bias = diff.braking_bias,
+        .preload = diff.preload,
+        .viscosity = diff.viscosity,
+        .clutch_torque = diff.clutch_torque,
+        .clutch_bias = diff.clutch_bias,
     };
 }
 
-// the ground updateAll takes for c in state s on track; materials: by the track's material index
-pub fn groundOf(c: Car, s: State, track: *const mesh.Mesh, materials: [*]const ground.Material) ground.Ground {
-    var g: ground.Ground = .{
+// the ground updateAll takes for constants in state on track; materials: by the track's material index
+pub fn groundOf(constants: Car, state: State, track: *const mesh.Mesh, materials: [*]const ground_model.Material) ground_model.Ground {
+    var ground: ground_model.Ground = .{
         .track = track,
         .materials = materials,
         .compounds = undefined,
         .compound_lens = undefined,
         .car = .{
-            .render_offsets = s.render_offsets,
-            .detached = s.damage.detached,
-            .speed = s.speed,
-            .bump_scale = c.bumps.?.amplification,
-            .simulation_type = c.contact_mode orelse 0,
+            .render_offsets = state.render_offsets,
+            .detached = state.damage.detached,
+            .speed = state.speed,
+            .bump_scale = constants.bumps.?.amplification,
+            .simulation_type = constants.contact_mode orelse 0,
         },
     };
-    for (c.wheels, &g.compounds, &g.compound_lens) |w, *p, *n| {
-        p.* = w.tyre.graphs.compound.ptr;
-        n.* = @intCast(w.tyre.graphs.compound.len);
+    for (constants.wheels, &ground.compounds, &ground.compound_lens) |fitted, *compound, *length| {
+        compound.* = fitted.tyre.graphs.compound.ptr;
+        length.* = @intCast(fitted.tyre.graphs.compound.len);
     }
-    return g;
+    return ground;
 }
 
 // all materials, picked by the track's material codes; a code not in the list gets zeroes
-pub fn trackMaterials(gpa: std.mem.Allocator, track: *const mesh.Mesh, all: []const Material) ![]ground.Material {
-    const out = try gpa.alloc(ground.Material, track.materials.len);
-    for (out, track.materials) |*m, t| {
-        m.* = std.mem.zeroes(ground.Material);
-        for (all) |x| {
-            if (std.mem.eql(u8, &x.code(), &t.code())) m.* = groundMaterial(x);
+pub fn trackMaterials(allocator: std.mem.Allocator, track: *const mesh.Mesh, all: []const Material) ![]ground_model.Material {
+    const result = try allocator.alloc(ground_model.Material, track.materials.len);
+    for (result, track.materials) |*entry, track_material| {
+        entry.* = std.mem.zeroes(ground_model.Material);
+        for (all) |source| {
+            if (std.mem.eql(u8, &source.code(), &track_material.code())) entry.* = groundMaterial(source);
         }
     }
-    return out;
+    return result;
 }
 
 // the step's material: the name's code, the bumps by distance, the loose ground and tyre class as one Surface.
 // The step has no nulls: an absent effect becomes the value without it
-pub fn groundMaterial(m: Material) ground.Material {
+pub fn groundMaterial(material: Material) ground_model.Material {
     var simulation: suspension.Surface = undefined;
-    const loose = m.loose orelse std.mem.zeroes(material.Loose); // firm ground
-    inline for (@typeInfo(material.Loose).@"struct".field_names) |name| @field(simulation, name) = @field(loose, name);
-    simulation.tyre_code = m.tyre_class orelse 0; // the tyre's graphs off the ground
-    const none: material.Slowdown = .{ .full_speed = 1 }; // 0, without a 0/0
+    const loose = material.loose orelse std.mem.zeroes(material_model.Loose); // firm ground
+    inline for (@typeInfo(material_model.Loose).@"struct".field_names) |name| @field(simulation, name) = @field(loose, name);
+    simulation.tyre_code = material.tyre_class orelse 0; // the tyre's graphs off the ground
+    const none: material_model.Slowdown = .{ .full_speed = 1 }; // 0, without a 0/0
     return .{
-        .code = m.code(),
-        .ellipsoid = m.ellipsoid orelse false,
-        .bumps_wavelength = m.bumps.by_distance.wavelength,
-        .bumps_magnitude = m.bumps.by_distance.magnitude,
-        .depth = m.depth,
+        .code = material.code(),
+        .ellipsoid = material.ellipsoid orelse false,
+        .bumps_wavelength = material.bumps.by_distance.wavelength,
+        .bumps_magnitude = material.bumps.by_distance.magnitude,
+        .depth = material.depth,
         .simulation = simulation,
-        .slowdown = .{ slowdownTo(m.slowdown), slowdownTo(m.wall_slowdown orelse none), slowdownTo(m.edge_slowdown orelse none) },
-        .wear_multiple = m.wear orelse 1,
-        .dirt_buildup = m.dirt_buildup orelse false,
-        .roughness = m.roughness orelse 0,
+        .slowdown = .{ slowdownTo(material.slowdown), slowdownTo(material.wall_slowdown orelse none), slowdownTo(material.edge_slowdown orelse none) },
+        .wear_multiple = material.wear orelse 1,
+        .dirt_buildup = material.dirt_buildup orelse false,
+        .roughness = material.roughness orelse 0,
     };
 }
 
-// back: groundMaterial(materialOf(g)) has g's bits; grip, hardness and side drag stay null
-pub fn materialOf(g: ground.Material) Material {
-    var loose: material.Loose = undefined;
-    inline for (@typeInfo(material.Loose).@"struct".field_names) |name| @field(loose, name) = @field(g.simulation, name);
+// back: groundMaterial(materialOf(ground_material)) has its bits; grip, hardness and side drag stay null
+pub fn materialOf(ground_material: ground_model.Material) Material {
+    var loose: material_model.Loose = undefined;
+    inline for (@typeInfo(material_model.Loose).@"struct".field_names) |name| @field(loose, name) = @field(ground_material.simulation, name);
     return .{
-        .name = material.named("dr1", g.code),
-        .depth = g.depth,
-        .bumps = .{ .by_distance = .{ .wavelength = g.bumps_wavelength, .magnitude = g.bumps_magnitude } },
-        .slowdown = slowdownOf(g.slowdown[0]),
+        .name = material_model.named("dr1", ground_material.code),
+        .depth = ground_material.depth,
+        .bumps = .{ .by_distance = .{ .wavelength = ground_material.bumps_wavelength, .magnitude = ground_material.bumps_magnitude } },
+        .slowdown = slowdownOf(ground_material.slowdown[0]),
         .loose = loose,
-        .tyre_class = g.simulation.tyre_code,
-        .ellipsoid = g.ellipsoid,
-        .wall_slowdown = slowdownOf(g.slowdown[1]),
-        .edge_slowdown = slowdownOf(g.slowdown[2]),
-        .wear = g.wear_multiple,
-        .dirt_buildup = g.dirt_buildup,
-        .roughness = g.roughness,
+        .tyre_class = ground_material.simulation.tyre_code,
+        .ellipsoid = ground_material.ellipsoid,
+        .wall_slowdown = slowdownOf(ground_material.slowdown[1]),
+        .edge_slowdown = slowdownOf(ground_material.slowdown[2]),
+        .wear = ground_material.wear_multiple,
+        .dirt_buildup = ground_material.dirt_buildup,
+        .roughness = ground_material.roughness,
     };
 }
 
-fn slowdownTo(s: material.Slowdown) ground.Slowdown {
-    return .{ .factor = s.amount, .min_speed = s.from_speed, .full_speed = s.full_speed };
+fn slowdownTo(slowdown: material_model.Slowdown) ground_model.Slowdown {
+    return .{ .factor = slowdown.amount, .min_speed = slowdown.from_speed, .full_speed = slowdown.full_speed };
 }
 
-fn slowdownOf(s: ground.Slowdown) material.Slowdown {
-    return .{ .from_speed = s.min_speed, .full_speed = s.full_speed, .amount = s.factor };
+fn slowdownOf(slowdown: ground_model.Slowdown) material_model.Slowdown {
+    return .{ .from_speed = slowdown.min_speed, .full_speed = slowdown.full_speed, .amount = slowdown.factor };
 }
 
 // the files are ZON: a Car (its tyre compounds inside the wheels), and a list of Material

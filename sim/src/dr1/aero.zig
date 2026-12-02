@@ -1,8 +1,8 @@
 // Car::updateAerodynamics: drag on three body axes, rolling resistance and downforce, as forces on the body
-const body = @import("body.zig");
+const body_model = @import("body.zig");
 const math = @import("math.zig");
 
-const V4 = body.V4;
+const V4 = body_model.V4;
 
 // setup+0x14.. and the car fields the aero reads
 pub const Aero = extern struct {
@@ -36,105 +36,105 @@ pub const Aero = extern struct {
     contact: [4]bool, // Wheel+0xf0 not null
 };
 
-fn splat(x: f32) V4 {
-    return @splat(x);
+fn splat(value: f32) V4 {
+    return @splat(value);
 }
 
 // a body point at local (0, 0, z): sums ordered per call site, as the game's matrix products
-fn at(b: body.RigidBody, z: f32) [4]V4 {
-    return .{ splat(0) * @as(V4, b.rows[0]), splat(0) * @as(V4, b.rows[1]), splat(z) * @as(V4, b.rows[2]), splat(1) * @as(V4, b.rows[3]) };
+fn at(body: body_model.RigidBody, local_z: f32) [4]V4 {
+    return .{ splat(0) * @as(V4, body.rows[0]), splat(0) * @as(V4, body.rows[1]), splat(local_z) * @as(V4, body.rows[2]), splat(1) * @as(V4, body.rows[3]) };
 }
 
 // the air density relative to sea level, as the aero and the engine read it; sea_level_raw: Engine::s_seaLevel,
 // obfuscated
 pub fn airDensity(altitude: f32, sea_level_raw: u64) f32 {
     const sea: f32 = @as(f32, @floatFromInt(@as(i64, @bitCast(sea_level_raw *% 0x887e527813a1713d)))) * 0.001;
-    const alt = altitude - sea;
-    return math.exp((if (0 > alt) @as(f32, -0.0) else -alt) / 7000);
+    const height = altitude - sea;
+    return math.exp((if (0 > height) @as(f32, -0.0) else -height) / 7000);
 }
 
 // 0xf53490
-pub fn update(a: Aero, b: *body.RigidBody) void {
-    const rho = airDensity(a.altitude, a.sea_level_raw);
-    const v: V4 = b.vel;
-    const r0: V4 = b.rows[0];
-    const r1: V4 = b.rows[1];
-    const r2: V4 = b.rows[2];
-    const pos: V4 = b.rows[3];
-    const side = body.dot4(r0, v);
-    const up = body.dot4(r1, v);
-    const forward = body.dot4(r2, v);
-    const fs = a.side_drag * rho * side * @abs(side);
-    const fv = a.vertical_drag * rho * up * @abs(up);
+pub fn update(aero: Aero, body: *body_model.RigidBody) void {
+    const density = airDensity(aero.altitude, aero.sea_level_raw);
+    const velocity: V4 = body.vel;
+    const side_row: V4 = body.rows[0];
+    const up_row: V4 = body.rows[1];
+    const forward_row: V4 = body.rows[2];
+    const position: V4 = body.rows[3];
+    const side = body_model.dot4(side_row, velocity);
+    const up = body_model.dot4(up_row, velocity);
+    const forward = body_model.dot4(forward_row, velocity);
+    const side_force = aero.side_drag * density * side * @abs(side);
+    const vertical_force = aero.vertical_drag * density * up * @abs(up);
     const reverse = 0 > forward;
-    var cz = if (reverse) a.reverse_drag else a.forward_drag;
-    if (!a.legacy_downforce) {
-        const body_drag = if (reverse) a.wing_drag[1] else a.wing_drag[0];
-        const front = a.wing_drag[2];
-        const rear = a.wing_drag[3];
-        cz = cz * (((a.wing_effect[0] * front + body_drag) + a.wing_effect[1] * rear) / ((body_drag + front) + rear));
+    var drag = if (reverse) aero.reverse_drag else aero.forward_drag;
+    if (!aero.legacy_downforce) {
+        const body_drag = if (reverse) aero.wing_drag[1] else aero.wing_drag[0];
+        const front = aero.wing_drag[2];
+        const rear = aero.wing_drag[3];
+        drag = drag * (((aero.wing_effect[0] * front + body_drag) + aero.wing_effect[1] * rear) / ((body_drag + front) + rear));
     }
-    const ff = @abs(forward) * (cz * rho * forward) * a.drag_scale;
-    var rr = rolling(a, b.mass);
-    if (!(forward >= 0)) rr = -rr;
-    const fz = rr + ff;
+    const forward_force = @abs(forward) * (drag * density * forward) * aero.drag_scale;
+    var rolling_force = rolling(aero, body.mass);
+    if (!(forward >= 0)) rolling_force = -rolling_force;
+    const total_force = rolling_force + forward_force;
 
-    const zf, const zr = a.axle_z;
-    const wb = zf - zr;
-    const ps = at(b.*, a.centre_x * wb + zr);
-    const pv = at(b.*, a.centre_y * wb + zr);
-    body.applyForce(b, splat(fs) * (splat(0) - r0), ((ps[3] + ps[1]) + (ps[0] + ps[2])) - pos);
-    body.applyForce(b, (splat(0) - r1) * splat(fv), ((pv[2] + pv[0]) + (pv[3] + pv[1])) - pos);
-    b.force = (splat(0) - r2) * splat(fz) + @as(V4, b.force);
+    const front_axle_z, const rear_axle_z = aero.axle_z;
+    const wheelbase = front_axle_z - rear_axle_z;
+    const side_point = at(body.*, aero.centre_x * wheelbase + rear_axle_z);
+    const vertical_point = at(body.*, aero.centre_y * wheelbase + rear_axle_z);
+    body_model.applyForce(body, splat(side_force) * (splat(0) - side_row), ((side_point[3] + side_point[1]) + (side_point[0] + side_point[2])) - position);
+    body_model.applyForce(body, (splat(0) - up_row) * splat(vertical_force), ((vertical_point[2] + vertical_point[0]) + (vertical_point[3] + vertical_point[1])) - position);
+    body.force = (splat(0) - forward_row) * splat(total_force) + @as(V4, body.force);
 
-    if (!(a.speed > 1)) return;
-    const q = forward / a.speed;
-    if (!a.legacy_downforce) {
-        const d = if (0 > q) [3]f32{ a.downforce[0][1], a.downforce[1][1], a.downforce[2][1] } else [3]f32{ a.downforce[0][0], a.downforce[1][0], a.downforce[2][0] };
-        const wf = at(b.*, zf);
-        const wc = at(b.*, wb * a.pressure_centre + zr);
-        const wr = at(b.*, zr);
-        var dir = r1;
-        if (a.pikes_peak) {
-            const central = if (0 > q) a.downforce_central[1] else a.downforce_central[0];
-            dir = splat(forward * (-central * forward)) * r1;
+    if (!(aero.speed > 1)) return;
+    const forward_ratio = forward / aero.speed;
+    if (!aero.legacy_downforce) {
+        const coefficients = if (0 > forward_ratio) [3]f32{ aero.downforce[0][1], aero.downforce[1][1], aero.downforce[2][1] } else [3]f32{ aero.downforce[0][0], aero.downforce[1][0], aero.downforce[2][0] };
+        const front_point = at(body.*, front_axle_z);
+        const centre_point = at(body.*, wheelbase * aero.pressure_centre + rear_axle_z);
+        const rear_point = at(body.*, rear_axle_z);
+        var direction = up_row;
+        if (aero.pikes_peak) {
+            const central = if (0 > forward_ratio) aero.downforce_central[1] else aero.downforce_central[0];
+            direction = splat(forward * (-central * forward)) * up_row;
         }
-        body.applyForce(b, splat(a.wing_effect[0]) * (splat(d[1]) * dir), ((wf[2] + wf[0]) + (wf[1] + wf[3])) - pos);
-        body.applyForce(b, splat(d[0]) * dir, ((wc[0] + wc[2]) + (wc[3] + wc[1])) - pos);
-        body.applyForce(b, dir * splat(d[2]) * splat(a.wing_effect[1]), ((wr[1] + wr[3]) + (wr[2] + wr[0])) - pos);
+        body_model.applyForce(body, splat(aero.wing_effect[0]) * (splat(coefficients[1]) * direction), ((front_point[2] + front_point[0]) + (front_point[1] + front_point[3])) - position);
+        body_model.applyForce(body, splat(coefficients[0]) * direction, ((centre_point[0] + centre_point[2]) + (centre_point[3] + centre_point[1])) - position);
+        body_model.applyForce(body, direction * splat(coefficients[2]) * splat(aero.wing_effect[1]), ((rear_point[1] + rear_point[3]) + (rear_point[2] + rear_point[0])) - position);
         return;
     }
-    if (!(q > 0)) return;
-    const u = q * a.speed;
-    const centre = if (a.wheels > a.wheels_on_ground) (if (0 < up) a.pressure_centre_air else a.legacy_centre[1]) else a.legacy_centre[0];
-    const w = at(b.*, wb * centre + zr);
-    const k = u * (-rho * a.legacy_downforce_central * u);
-    body.applyForce(b, r1 * splat(k), ((w[2] + w[0]) + (w[3] + w[1])) - pos);
+    if (!(forward_ratio > 0)) return;
+    const along_speed = forward_ratio * aero.speed;
+    const centre = if (aero.wheels > aero.wheels_on_ground) (if (0 < up) aero.pressure_centre_air else aero.legacy_centre[1]) else aero.legacy_centre[0];
+    const point = at(body.*, wheelbase * centre + rear_axle_z);
+    const force_scale = along_speed * (-density * aero.legacy_downforce_central * along_speed);
+    body_model.applyForce(body, up_row * splat(force_scale), ((point[2] + point[0]) + (point[3] + point[1])) - position);
 }
 
 // the mean rolling resistance of the wheels by load (0 wheels: 0/0), or the legacy 0.07 per touching wheel
-fn rolling(a: Aero, mass: f32) f32 {
-    const n = a.wheels;
-    if (a.legacy_rolling) {
+fn rolling(aero: Aero, mass: f32) f32 {
+    const wheel_count = aero.wheels;
+    if (aero.legacy_rolling) {
         var sum: f32 = 0;
-        for (0..@min(n, 4)) |k| {
-            if (a.contact[k]) sum = sum + 0.07 / @as(f32, @floatFromInt(n));
+        for (0..@min(wheel_count, 4)) |wheel_index| {
+            if (aero.contact[wheel_index]) sum = sum + 0.07 / @as(f32, @floatFromInt(wheel_count));
         }
         return sum * (3 * mass);
     }
     var mean: f32 = undefined;
-    if (n == 0) {
+    if (wheel_count == 0) {
         const zero: f32 = 0;
         mean = zero / zero;
     } else {
         var sum: f32 = undefined;
-        for (0..@min(n, 4)) |k| {
-            const l = a.load[k];
-            const weight: f32 = if (l > 1) 1 else if (0 < l) l else 0;
-            const term = weight * a.rolling[k];
-            sum = if (k == 0) term + 0 else sum + term;
+        for (0..@min(wheel_count, 4)) |wheel_index| {
+            const wheel_load = aero.load[wheel_index];
+            const weight: f32 = if (wheel_load > 1) 1 else if (0 < wheel_load) wheel_load else 0;
+            const term = weight * aero.rolling[wheel_index];
+            sum = if (wheel_index == 0) term + 0 else sum + term;
         }
-        mean = sum / @as(f32, @floatFromInt(n));
+        mean = sum / @as(f32, @floatFromInt(wheel_count));
     }
     return 9.81 * mass * mean;
 }

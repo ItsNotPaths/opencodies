@@ -68,268 +68,268 @@ pub const Drivetrain = extern struct {
 pub const Mt19937 = extern struct { mt: [624]u32, index: u32 };
 
 // where a component's output goes
-const Out = union(enum) { gearbox, centre, rear_clutch, axle: *Diff, part: struct { diff: *Diff, i: u1 }, brake: u2, wheel: u2 };
+const Out = union(enum) { gearbox, centre, rear_clutch, axle: *Diff, part: struct { diff: *Diff, index: u1 }, brake: u2, wheel: u2 };
 
 const Tree = struct {
-    d: *Drivetrain,
-    h: f32,
+    drivetrain: *Drivetrain,
+    substep: f32,
 
-    fn outputs(t: Tree, diff: *const Diff) [2]Out {
-        if (diff == &t.d.centre) return .{ .{ .axle = &t.d.front }, .rear_clutch };
-        return if (diff == &t.d.front) .{ .{ .brake = 0 }, .{ .brake = 1 } } else .{ .{ .brake = 2 }, .{ .brake = 3 } };
+    fn outputs(tree: Tree, diff: *const Diff) [2]Out {
+        if (diff == &tree.drivetrain.centre) return .{ .{ .axle = &tree.drivetrain.front }, .rear_clutch };
+        return if (diff == &tree.drivetrain.front) .{ .{ .brake = 0 }, .{ .brake = 1 } } else .{ .{ .brake = 2 }, .{ .brake = 3 } };
     }
 
-    fn pull(t: Tree, out: Out) State {
-        return switch (out) {
-            .wheel => |i| .{ .torque = t.d.wheels[i].road_torque, .angvel = t.d.wheels[i].state.angvel, .inertia = t.d.wheels[i].state.inertia, .ignore = false },
-            .brake => |i| brakePull(t, i),
-            .gearbox => gearPull(t, t.d.gearbox, .centre),
-            .rear_clutch => gearPull(t, t.d.rear_clutch, .{ .axle = &t.d.rear }),
-            .centre => diffPull(t, &t.d.centre),
-            .axle => |x| diffPull(t, x),
-            .part => |p| t.pull(t.outputs(p.diff)[p.i]),
+    fn pull(tree: Tree, output: Out) State {
+        return switch (output) {
+            .wheel => |index| .{ .torque = tree.drivetrain.wheels[index].road_torque, .angvel = tree.drivetrain.wheels[index].state.angvel, .inertia = tree.drivetrain.wheels[index].state.inertia, .ignore = false },
+            .brake => |index| brakePull(tree, index),
+            .gearbox => gearPull(tree, tree.drivetrain.gearbox, .centre),
+            .rear_clutch => gearPull(tree, tree.drivetrain.rear_clutch, .{ .axle = &tree.drivetrain.rear }),
+            .centre => diffPull(tree, &tree.drivetrain.centre),
+            .axle => |diff| diffPull(tree, diff),
+            .part => |part| tree.pull(tree.outputs(part.diff)[part.index]),
         };
     }
 
-    fn push(t: Tree, out: Out, in: State) State {
-        return switch (out) {
-            .wheel => |i| blk: {
-                const w = &t.d.wheels[i];
-                w.driving_torque = in.torque;
-                break :blk .{ .torque = in.torque + w.road_torque, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore };
+    fn push(tree: Tree, output: Out, input: State) State {
+        return switch (output) {
+            .wheel => |index| pushed: {
+                const wheel = &tree.drivetrain.wheels[index];
+                wheel.driving_torque = input.torque;
+                break :pushed .{ .torque = input.torque + wheel.road_torque, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore };
             },
-            .brake => |i| brakePush(t, i, in),
-            .gearbox => gearPush(t, &t.d.gearbox, .centre, in),
-            .rear_clutch => gearPush(t, &t.d.rear_clutch, .{ .axle = &t.d.rear }, in),
-            .centre => diffPush(t, &t.d.centre, in),
-            .axle => |x| diffPush(t, x, in),
-            .part => |p| partPush(t, p.diff, p.i, in),
+            .brake => |index| brakePush(tree, index, input),
+            .gearbox => gearPush(tree, &tree.drivetrain.gearbox, .centre, input),
+            .rear_clutch => gearPush(tree, &tree.drivetrain.rear_clutch, .{ .axle = &tree.drivetrain.rear }, input),
+            .centre => diffPush(tree, &tree.drivetrain.centre, input),
+            .axle => |diff| diffPush(tree, diff, input),
+            .part => |part| partPush(tree, part.diff, part.index, input),
         };
     }
 };
 
 // drivetrain::Brake: stops the wheel within max + damage torque; the pull counts the road torque twice
-fn brakePull(t: Tree, i: u2) State {
-    const b = t.d.brakes[i];
-    const s = t.pull(.{ .wheel = i });
-    const stop = ((-s.inertia * s.angvel) / t.h - s.torque) - s.torque;
-    const applied = clampSym(stop, b.max_torque + b.damage_torque);
-    return .{ .torque = s.torque + applied, .angvel = s.angvel, .inertia = s.inertia, .ignore = s.ignore };
+fn brakePull(tree: Tree, brake_index: u2) State {
+    const brake = tree.drivetrain.brakes[brake_index];
+    const wheel_state = tree.pull(.{ .wheel = brake_index });
+    const stop = ((-wheel_state.inertia * wheel_state.angvel) / tree.substep - wheel_state.torque) - wheel_state.torque;
+    const applied = clampSym(stop, brake.max_torque + brake.damage_torque);
+    return .{ .torque = wheel_state.torque + applied, .angvel = wheel_state.angvel, .inertia = wheel_state.inertia, .ignore = wheel_state.ignore };
 }
 
-fn brakePush(t: Tree, i: u2, in: State) State {
-    const b = &t.d.brakes[i];
-    const s = t.pull(.{ .wheel = i });
-    const applied = clampSym((-s.inertia * s.angvel) / t.h - s.torque, b.max_torque + b.damage_torque);
-    b.applied = applied;
-    return t.push(.{ .wheel = i }, .{ .torque = applied + in.torque, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore });
+fn brakePush(tree: Tree, brake_index: u2, input: State) State {
+    const brake = &tree.drivetrain.brakes[brake_index];
+    const wheel_state = tree.pull(.{ .wheel = brake_index });
+    const applied = clampSym((-wheel_state.inertia * wheel_state.angvel) / tree.substep - wheel_state.torque, brake.max_torque + brake.damage_torque);
+    brake.applied = applied;
+    return tree.push(.{ .wheel = brake_index }, .{ .torque = applied + input.torque, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore });
 }
 
-// t limited to +-cap the way the clutches clamp: NaN cap or t gives the cap
-fn clampSym(t: f32, cap: f32) f32 {
-    if (t > 0) return math.minss(t, cap);
-    return math.maxss(t, cap * (if (t < 0) @as(f32, -1) else 0));
+// the value limited to +-limit the way the clutches clamp: NaN limit or value gives the limit
+fn clampSym(value: f32, limit: f32) f32 {
+    if (value > 0) return math.minss(value, limit);
+    return math.maxss(value, limit * (if (value < 0) @as(f32, -1) else 0));
 }
 
-fn gearPull(t: Tree, g: Gear, out: Out) State {
-    const s = t.pull(out);
-    if (g.ratio == 0) return .{ .ignore = true };
-    return .{ .torque = s.torque / g.ratio, .angvel = s.angvel * g.ratio, .inertia = s.inertia / (g.ratio * g.ratio), .ignore = s.ignore };
+fn gearPull(tree: Tree, gear: Gear, output: Out) State {
+    const below = tree.pull(output);
+    if (gear.ratio == 0) return .{ .ignore = true };
+    return .{ .torque = below.torque / gear.ratio, .angvel = below.angvel * gear.ratio, .inertia = below.inertia / (gear.ratio * gear.ratio), .ignore = below.ignore };
 }
 
-fn gearPush(t: Tree, g: *Gear, out: Out, in: State) State {
-    g.angvel_at_input = in.angvel;
-    const r = g.ratio;
-    if (r == 0) {
-        _ = t.push(out, .{});
+fn gearPush(tree: Tree, gear: *Gear, output: Out, input: State) State {
+    gear.angvel_at_input = input.angvel;
+    const ratio = gear.ratio;
+    if (ratio == 0) {
+        _ = tree.push(output, .{});
         return .{ .ignore = true };
     }
-    const q = t.push(out, .{ .torque = in.torque * r, .angvel = in.angvel / r, .inertia = r * r * in.inertia, .ignore = in.ignore });
-    const back: State = .{ .torque = q.torque / g.ratio, .angvel = q.angvel * g.ratio, .inertia = q.inertia / (g.ratio * g.ratio), .ignore = q.ignore };
-    g.angvel_at_input = t.pull(out).angvel * g.ratio;
+    const pushed = tree.push(output, .{ .torque = input.torque * ratio, .angvel = input.angvel / ratio, .inertia = ratio * ratio * input.inertia, .ignore = input.ignore });
+    const back: State = .{ .torque = pushed.torque / gear.ratio, .angvel = pushed.angvel * gear.ratio, .inertia = pushed.inertia / (gear.ratio * gear.ratio), .ignore = pushed.ignore };
+    gear.angvel_at_input = tree.pull(output).angvel * gear.ratio;
     return back;
 }
 
 // OpenDifferential::combine
-fn combine(a: State, b: State) State {
-    if (a.ignore) return if (b.ignore) .{ .ignore = true } else b;
-    if (b.ignore) return a;
-    return .{ .torque = b.torque + a.torque, .angvel = (a.angvel + b.angvel) * 0.5, .inertia = b.inertia + a.inertia, .ignore = false };
+fn combine(first: State, second: State) State {
+    if (first.ignore) return if (second.ignore) .{ .ignore = true } else second;
+    if (second.ignore) return first;
+    return .{ .torque = second.torque + first.torque, .angvel = (first.angvel + second.angvel) * 0.5, .inertia = second.inertia + first.inertia, .ignore = false };
 }
 
-fn diffPull(t: Tree, x: *Diff) State {
-    const out = t.outputs(x);
-    return switch (x.kind) {
+fn diffPull(tree: Tree, diff: *Diff) State {
+    const outputs = tree.outputs(diff);
+    return switch (diff.kind) {
         .disconnected => .{},
-        .one_way_front => t.pull(out[0]),
-        .one_way_rear => t.pull(out[1]),
-        else => combine(t.pull(out[0]), t.pull(out[1])),
+        .one_way_front => tree.pull(outputs[0]),
+        .one_way_rear => tree.pull(outputs[1]),
+        else => combine(tree.pull(outputs[0]), tree.pull(outputs[1])),
     };
 }
 
 // the inner OpenDifferential: splits by the torque bias, into the parts of a compound diff or the outputs
-fn openPush(t: Tree, x: *Diff, kids: [2]Out, in: State) State {
-    const k = x.bias;
-    const a = t.push(kids[0], .{ .torque = k * in.torque, .angvel = in.angvel, .inertia = in.inertia * k, .ignore = in.ignore });
-    const j = 1 - k;
-    const b = t.push(kids[1], .{ .torque = j * in.torque, .angvel = in.angvel, .inertia = in.inertia * j, .ignore = in.ignore });
-    return combine(a, b);
+fn openPush(tree: Tree, diff: *Diff, children: [2]Out, input: State) State {
+    const bias = diff.bias;
+    const first = tree.push(children[0], .{ .torque = bias * input.torque, .angvel = input.angvel, .inertia = input.inertia * bias, .ignore = input.ignore });
+    const remainder = 1 - bias;
+    const second = tree.push(children[1], .{ .torque = remainder * input.torque, .angvel = input.angvel, .inertia = input.inertia * remainder, .ignore = input.ignore });
+    return combine(first, second);
 }
 
-fn parts(x: *Diff) [2]Out {
-    return .{ .{ .part = .{ .diff = x, .i = 0 } }, .{ .part = .{ .diff = x, .i = 1 } } };
+fn parts(diff: *Diff) [2]Out {
+    return .{ .{ .part = .{ .diff = diff, .index = 0 } }, .{ .part = .{ .diff = diff, .index = 1 } } };
 }
 
 // the speed the joined branch reaches this substep, 0 if it would pass zero
-fn reach(s: State, in_torque: f32, h: f32) f32 {
-    const v = (s.torque + in_torque) * h / s.inertia + s.angvel;
-    return if (!(s.angvel * v < 0)) v else 0;
+fn reach(state: State, in_torque: f32, substep: f32) f32 {
+    const speed = (state.torque + in_torque) * substep / state.inertia + state.angvel;
+    return if (!(state.angvel * speed < 0)) speed else 0;
 }
 
-fn diffPush(t: Tree, x: *Diff, in: State) State {
-    const out = t.outputs(x);
-    switch (x.kind) {
-        .open => return openPush(t, x, out, in),
+fn diffPush(tree: Tree, diff: *Diff, input: State) State {
+    const outputs = tree.outputs(diff);
+    switch (diff.kind) {
+        .open => return openPush(tree, diff, outputs, input),
         .disconnected => {
-            var a = t.pull(out[0]);
-            var b = t.pull(out[1]);
-            a.torque = 0;
-            b.torque = 0;
-            _ = t.push(out[0], a);
-            _ = t.push(out[1], b);
+            var first = tree.pull(outputs[0]);
+            var second = tree.pull(outputs[1]);
+            first.torque = 0;
+            second.torque = 0;
+            _ = tree.push(outputs[0], first);
+            _ = tree.push(outputs[1], second);
             return .{};
         },
         .one_way_front, .one_way_rear => {
-            var a = t.pull(out[0]);
-            var b = t.pull(out[1]);
-            const front = x.kind == .one_way_front;
-            a.torque = if (front) in.torque else 0;
-            b.torque = if (front) 0 else in.torque;
+            var first = tree.pull(outputs[0]);
+            var second = tree.pull(outputs[1]);
+            const front = diff.kind == .one_way_front;
+            first.torque = if (front) input.torque else 0;
+            second.torque = if (front) 0 else input.torque;
             if (front) {
-                _ = t.push(out[1], b);
-                return t.push(out[0], a);
+                _ = tree.push(outputs[1], second);
+                return tree.push(outputs[0], first);
             }
-            _ = t.push(out[0], a);
-            return t.push(out[1], b);
+            _ = tree.push(outputs[0], first);
+            return tree.push(outputs[1], second);
         },
         .lsd => {
-            const s1 = t.pull(out[0]);
-            const s2 = t.pull(out[1]);
-            if (s1.ignore or s2.ignore) {
-                x.parts[0].max_torque = 0;
-                x.parts[1].max_torque = 0;
+            const first_state = tree.pull(outputs[0]);
+            const second_state = tree.pull(outputs[1]);
+            if (first_state.ignore or second_state.ignore) {
+                diff.parts[0].max_torque = 0;
+                diff.parts[1].max_torque = 0;
             } else {
-                const d = in.torque - (s1.torque + s2.torque);
-                const k = biasToLocking(if (d > 0) x.driving_bias else x.braking_bias);
-                const cap = x.override * (@abs(x.preload) + @abs(d * k));
-                const s = combine(s1, s2);
-                x.parts[0].max_torque = cap * 0.5;
-                x.parts[1].max_torque = cap * 0.5;
-                const v = reach(s, in.torque, t.h);
-                x.parts[0].target_velocity = v;
-                x.parts[1].target_velocity = v;
+                const slip_torque = input.torque - (first_state.torque + second_state.torque);
+                const locking = biasToLocking(if (slip_torque > 0) diff.driving_bias else diff.braking_bias);
+                const limit = diff.override * (@abs(diff.preload) + @abs(slip_torque * locking));
+                const joined = combine(first_state, second_state);
+                diff.parts[0].max_torque = limit * 0.5;
+                diff.parts[1].max_torque = limit * 0.5;
+                const speed = reach(joined, input.torque, tree.substep);
+                diff.parts[0].target_velocity = speed;
+                diff.parts[1].target_velocity = speed;
             }
-            return openPush(t, x, parts(x), in);
+            return openPush(tree, diff, parts(diff), input);
         },
         .viscous => {
-            const s1 = t.pull(out[0]);
-            const s2 = t.pull(out[1]);
-            const v = reach(combine(s1, s2), in.torque, t.h);
-            for (&x.parts) |*p| {
-                p.target_velocity = v;
-                p.factor = if (s1.ignore or s2.ignore) 0 else 1;
+            const first_state = tree.pull(outputs[0]);
+            const second_state = tree.pull(outputs[1]);
+            const speed = reach(combine(first_state, second_state), input.torque, tree.substep);
+            for (&diff.parts) |*part| {
+                part.target_velocity = speed;
+                part.factor = if (first_state.ignore or second_state.ignore) 0 else 1;
             }
-            return openPush(t, x, parts(x), in);
+            return openPush(tree, diff, parts(diff), input);
         },
         .crown => {
-            const s1 = t.pull(out[0]);
-            const s2 = t.pull(out[1]);
-            const b: f32, const o: f32 = if (x.clutch_bias > 1) .{ 1, 0 } else if (x.clutch_bias > 0) .{ x.clutch_bias, 1 - x.clutch_bias } else .{ 0, 1 };
-            x.clutch_bias = b;
-            x.clutch_torque = if (!(x.clutch_torque < 0)) x.clutch_torque else 0;
-            const c = x.clutch_torque * x.override;
-            x.parts[0].max_torque = b * c;
-            x.parts[1].max_torque = c * o;
-            if (s1.ignore or s2.ignore) {
-                x.parts[0].max_torque = 0;
-                x.parts[1].max_torque = 0;
+            const first_state = tree.pull(outputs[0]);
+            const second_state = tree.pull(outputs[1]);
+            const second: f32, const clutch_rest: f32 = if (diff.clutch_bias > 1) .{ 1, 0 } else if (diff.clutch_bias > 0) .{ diff.clutch_bias, 1 - diff.clutch_bias } else .{ 0, 1 };
+            diff.clutch_bias = second;
+            diff.clutch_torque = if (!(diff.clutch_torque < 0)) diff.clutch_torque else 0;
+            const clutch_limit = diff.clutch_torque * diff.override;
+            diff.parts[0].max_torque = second * clutch_limit;
+            diff.parts[1].max_torque = clutch_limit * clutch_rest;
+            if (first_state.ignore or second_state.ignore) {
+                diff.parts[0].max_torque = 0;
+                diff.parts[1].max_torque = 0;
             } else {
-                const v = reach(combine(s1, s2), in.torque, t.h);
-                x.parts[0].target_velocity = v;
-                x.parts[1].target_velocity = v;
+                const speed = reach(combine(first_state, second_state), input.torque, tree.substep);
+                diff.parts[0].target_velocity = speed;
+                diff.parts[1].target_velocity = speed;
             }
-            return openPush(t, x, parts(x), in);
+            return openPush(tree, diff, parts(diff), input);
         },
     }
 }
 
 // LimitedSlipDifferential::biasToLocking: a torque bias ratio as a locking factor
 fn biasToLocking(bias: f32) f32 {
-    const a = @abs(bias);
-    return if (1 > a) (1 - a) / (a + 1) else (a - 1) / (a + 1);
+    const magnitude = @abs(bias);
+    return if (1 > magnitude) (1 - magnitude) / (magnitude + 1) else (magnitude - 1) / (magnitude + 1);
 }
 
 // LimitedSlipClutch or ViscousBrake between the inner diff and an output
-fn partPush(t: Tree, x: *Diff, i: u1, in: State) State {
-    const p = &x.parts[i];
-    const out = t.outputs(x)[i];
-    const s = t.pull(out);
-    const v = reach(s, in.torque, t.h);
+fn partPush(tree: Tree, diff: *Diff, part_index: u1, input: State) State {
+    const part = &diff.parts[part_index];
+    const output = tree.outputs(diff)[part_index];
+    const below = tree.pull(output);
+    const speed = reach(below, input.torque, tree.substep);
     var applied: f32 = undefined;
-    if (x.kind == .viscous) {
-        const dv = v - p.target_velocity;
-        const stop = (-s.inertia * dv) / t.h;
-        const visc = -dv * p.max_torque * p.factor;
-        applied = if (visc > 0 and visc > stop) stop else if (stop > visc and 0 > visc) stop else visc;
-        p.applied = applied;
-        p.plus = in.torque + applied;
-        return t.push(out, .{ .torque = in.torque + applied, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore });
+    if (diff.kind == .viscous) {
+        const speed_error = speed - part.target_velocity;
+        const stop = (-below.inertia * speed_error) / tree.substep;
+        const viscous_torque = -speed_error * part.max_torque * part.factor;
+        applied = if (viscous_torque > 0 and viscous_torque > stop) stop else if (stop > viscous_torque and 0 > viscous_torque) stop else viscous_torque;
+        part.applied = applied;
+        part.plus = input.torque + applied;
+        return tree.push(output, .{ .torque = input.torque + applied, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore });
     }
-    applied = clampSym(s.inertia * (p.target_velocity - v) / t.h, p.max_torque);
-    p.applied = applied;
-    return t.push(out, .{ .torque = applied + in.torque, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore });
+    applied = clampSym(below.inertia * (part.target_velocity - speed) / tree.substep, part.max_torque);
+    part.applied = applied;
+    return tree.push(output, .{ .torque = applied + input.torque, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore });
 }
 
 // drivetrain::Clutch::pushState: the exact torque that equalises both sides this substep, within the load
-fn clutchPush(t: Tree, in: State) State {
-    const c = &t.d.clutch;
-    const s = t.pull(.gearbox);
-    const a = in.torque * s.inertia;
-    const both = in.inertia * s.inertia;
-    const b = s.torque * in.inertia;
-    var torque = ((in.angvel - s.angvel) * both / t.h + (a - b)) / (s.inertia + in.inertia);
-    torque = clampSym(torque, c.load * c.friction * c.damage_scale);
-    const r = t.push(.gearbox, .{ .torque = torque, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore });
-    if (r.ignore) {
-        c.power_dissipated = 0;
-        c.applied = 0;
-        return in;
+fn clutchPush(tree: Tree, input: State) State {
+    const clutch = &tree.drivetrain.clutch;
+    const below = tree.pull(.gearbox);
+    const input_term = input.torque * below.inertia;
+    const both = input.inertia * below.inertia;
+    const below_term = below.torque * input.inertia;
+    var torque = ((input.angvel - below.angvel) * both / tree.substep + (input_term - below_term)) / (below.inertia + input.inertia);
+    torque = clampSym(torque, clutch.load * clutch.friction * clutch.damage_scale);
+    const result = tree.push(.gearbox, .{ .torque = torque, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore });
+    if (result.ignore) {
+        clutch.power_dissipated = 0;
+        clutch.applied = 0;
+        return input;
     }
-    c.power_dissipated = @abs((in.angvel - s.angvel) * c.load);
-    c.applied = torque;
-    return .{ .torque = in.torque - torque, .angvel = in.angvel, .inertia = in.inertia, .ignore = in.ignore };
+    clutch.power_dissipated = @abs((input.angvel - below.angvel) * clutch.load);
+    clutch.applied = torque;
+    return .{ .torque = input.torque - torque, .angvel = input.angvel, .inertia = input.inertia, .ignore = input.ignore };
 }
 
 // NeRandom::next, MT19937 with the old Knuth seeding
-fn next(r: *Mt19937) u32 {
-    if (r.index > 623) {
-        if (r.index == 625) {
-            r.mt[0] = 4357;
-            for (1..624) |i| r.mt[i] = r.mt[i - 1] *% 69069;
+fn next(generator: *Mt19937) u32 {
+    if (generator.index > 623) {
+        if (generator.index == 625) {
+            generator.mt[0] = 4357;
+            for (1..624) |word_index| generator.mt[word_index] = generator.mt[word_index - 1] *% 69069;
         }
-        for (0..624) |i| {
-            const y = (r.mt[i] & 0x80000000) | (r.mt[(i + 1) % 624] & 0x7fffffff);
-            r.mt[i] = r.mt[(i + 397) % 624] ^ (y >> 1) ^ (if (y & 1 != 0) @as(u32, 0x9908b0df) else 0);
+        for (0..624) |word_index| {
+            const word = (generator.mt[word_index] & 0x80000000) | (generator.mt[(word_index + 1) % 624] & 0x7fffffff);
+            generator.mt[word_index] = generator.mt[(word_index + 397) % 624] ^ (word >> 1) ^ (if (word & 1 != 0) @as(u32, 0x9908b0df) else 0);
         }
-        r.index = 0;
+        generator.index = 0;
     }
-    var y = r.mt[r.index];
-    r.index += 1;
-    y ^= y >> 11;
-    y ^= (y << 7) & 0x9d2c5680;
-    y ^= (y << 15) & 0xefc60000;
-    y ^= y >> 18;
-    return y;
+    var word = generator.mt[generator.index];
+    generator.index += 1;
+    word ^= word >> 11;
+    word ^= (word << 7) & 0x9d2c5680;
+    word ^= (word << 15) & 0xefc60000;
+    word ^= word >> 18;
+    return word;
 }
 
 // what integrate reads from and writes to the car
@@ -364,72 +364,72 @@ pub const CarSide = extern struct {
 const car_wheel = [4]usize{ 2, 3, 0, 1 }; // FL FR RL RR -> the car's wheel index
 
 // the centre's input speed as its pullState gives it (Car::getTransmissionSpeed without the wheel radius)
-pub fn centreAngvel(d: *Drivetrain) f32 {
-    const t: Tree = .{ .d = d, .h = 0.001 };
-    return t.pull(.centre).angvel;
+pub fn centreAngvel(drivetrain: *Drivetrain) f32 {
+    const tree: Tree = .{ .drivetrain = drivetrain, .substep = 0.001 };
+    return tree.pull(.centre).angvel;
 }
 
 // 0xee20e0 DriveTrainIntegrator::integrate for one substep; the car side only gives its inputs (the stability
 // assist's dry run). copyBack then writes the result to the car
-pub fn integrate(d: *Drivetrain, car: *CarSide, engine_torque: f32, h: f32) void {
-    const t: Tree = .{ .d = d, .h = h };
-    for (&d.wheels, car_wheel) |*w, i| {
-        w.driving_torque = 0;
-        w.road_torque = car.traction_torque[i] + car.rolling_torque[i];
-        w.state.torque = 0;
-        w.state.angvel = car.rotation_rate[i];
+pub fn integrate(drivetrain: *Drivetrain, car: *CarSide, engine_torque: f32, substep: f32) void {
+    const tree: Tree = .{ .drivetrain = drivetrain, .substep = substep };
+    for (&drivetrain.wheels, car_wheel) |*wheel, car_index| {
+        wheel.driving_torque = 0;
+        wheel.road_torque = car.traction_torque[car_index] + car.rolling_torque[car_index];
+        wheel.state.torque = 0;
+        wheel.state.angvel = car.rotation_rate[car_index];
     }
-    for (&d.brakes, car_wheel) |*b, i| {
-        b.damage_torque = @abs(car.rotational_resistance[i] * car.max_brake_torque[i]);
-        const applied = if (car.abs_active[i]) 0 else car.braking_torque[i];
-        b.max_torque = math.maxss(b.damage_torque, @abs(applied));
-        car.applied_brake_torque[i] = applied;
+    for (&drivetrain.brakes, car_wheel) |*brake, car_index| {
+        brake.damage_torque = @abs(car.rotational_resistance[car_index] * car.max_brake_torque[car_index]);
+        const applied = if (car.abs_active[car_index]) 0 else car.braking_torque[car_index];
+        brake.max_torque = math.maxss(brake.damage_torque, @abs(applied));
+        car.applied_brake_torque[car_index] = applied;
     }
-    d.gearbox.ratio = if (car.gear_ratio == 0) 0 else 1 / car.gear_ratio;
-    handbrake(d, car.*);
+    drivetrain.gearbox.ratio = if (car.gear_ratio == 0) 0 else 1 / car.gear_ratio;
+    handbrake(drivetrain, car.*);
 
-    const w0 = math.minss(car.engine_rate, d.rev_limit);
-    d.engine.angvel = w0;
-    const start = d.rev_limit * 0;
-    const f = (w0 - start) / (d.rev_limit - start);
-    const strength = @abs(engine_torque) * (if (f > 1) 1 else math.maxss(f, 0));
-    const wobble = @as(f32, @floatFromInt(next(&d.random))) * 0x1p-32 * 0 * strength; // getFloat(0, 0)
-    if (wobble > 0) d.has_wobbled = true;
-    d.engine.torque = engine_torque - wobble;
-    const ret = clutchPush(t, d.engine);
-    d.engine.ignore = ret.ignore;
-    d.engine.torque = ret.torque;
-    d.engine.inertia = ret.inertia;
-    d.engine.angvel = step(ret.torque, ret.angvel, ret.inertia, h);
-    for (&d.wheels) |*w| {
-        w.state.torque = w.driving_torque + w.road_torque;
-        w.state.angvel = step(w.state.torque, w.state.angvel, w.state.inertia, h);
+    const engine_rate = math.minss(car.engine_rate, drivetrain.rev_limit);
+    drivetrain.engine.angvel = engine_rate;
+    const start = drivetrain.rev_limit * 0;
+    const fraction = (engine_rate - start) / (drivetrain.rev_limit - start);
+    const strength = @abs(engine_torque) * (if (fraction > 1) 1 else math.maxss(fraction, 0));
+    const wobble = @as(f32, @floatFromInt(next(&drivetrain.random))) * 0x1p-32 * 0 * strength; // getFloat(0, 0)
+    if (wobble > 0) drivetrain.has_wobbled = true;
+    drivetrain.engine.torque = engine_torque - wobble;
+    const result = clutchPush(tree, drivetrain.engine);
+    drivetrain.engine.ignore = result.ignore;
+    drivetrain.engine.torque = result.torque;
+    drivetrain.engine.inertia = result.inertia;
+    drivetrain.engine.angvel = step(result.torque, result.angvel, result.inertia, substep);
+    for (&drivetrain.wheels) |*wheel| {
+        wheel.state.torque = wheel.driving_torque + wheel.road_torque;
+        wheel.state.angvel = step(wheel.state.torque, wheel.state.angvel, wheel.state.inertia, substep);
     }
 }
 
 // the tail of 0xee20e0: the engine and wheel speeds and the transmission torque into the car side
-pub fn copyBack(d: *const Drivetrain, car: *CarSide) void {
-    const w = math.minss(d.engine.angvel, d.rev_limit);
-    car.engine_rate = if (0 > w) 0 else w;
-    car.engine_rate_sum = (if (0 > w) 0 else math.maxss(0, w)) + car.engine_rate_sum;
-    car.transmission_torque = d.gearbox.ratio * d.clutch.applied;
-    for (d.wheels, car_wheel) |wh, i| car.rotation_rate[i] = wh.state.angvel;
+pub fn copyBack(drivetrain: *const Drivetrain, car: *CarSide) void {
+    const rate = math.minss(drivetrain.engine.angvel, drivetrain.rev_limit);
+    car.engine_rate = if (0 > rate) 0 else rate;
+    car.engine_rate_sum = (if (0 > rate) 0 else math.maxss(0, rate)) + car.engine_rate_sum;
+    car.transmission_torque = drivetrain.gearbox.ratio * drivetrain.clutch.applied;
+    for (drivetrain.wheels, car_wheel) |wheel, car_index| car.rotation_rate[car_index] = wheel.state.angvel;
     const old = car.forward_velocity;
-    for (car_wheel) |i| {
-        const forward = body.dot4(body.pointVelocity(car.body, car.pos[i]), car.forward_axis[i]);
-        const n = forward - car.radius[i] * car.rotation_rate[i];
-        car.forward_velocity[i] = if (0 <= old[i] * n) n else 0;
+    for (car_wheel) |car_index| {
+        const forward = body.dot4(body.pointVelocity(car.body, car.pos[car_index]), car.forward_axis[car_index]);
+        const tyre_speed = forward - car.radius[car_index] * car.rotation_rate[car_index];
+        car.forward_velocity[car_index] = if (0 <= old[car_index] * tyre_speed) tyre_speed else 0;
     }
 }
 
 // the speed after a substep under torque, 0 instead of passing through zero
-fn step(torque: f32, w: f32, inertia: f32, h: f32) f32 {
-    const v = torque * h / inertia + w;
-    return if (w * v < 0) 0 else v;
+fn step(torque: f32, speed: f32, inertia: f32, substep: f32) f32 {
+    const next_speed = torque * substep / inertia + speed;
+    return if (speed * next_speed < 0) 0 else next_speed;
 }
 
 // the handbrake opens the centre diff or the rear clutch, depending on the setup and the centre diff type
-fn handbrake(d: *Drivetrain, car: CarSide) void {
+fn handbrake(drivetrain: *Drivetrain, car: CarSide) void {
     const pedal = 1 - car.clutch_pedal;
     var load = pedal;
     var opens_centre = false; // esi
@@ -457,24 +457,24 @@ fn handbrake(d: *Drivetrain, car: CarSide) void {
         },
         else => {},
     }
-    const e = car.clutch_effect;
-    d.clutch.load = load;
-    if (e > 1 and (plain or opens_rear and car.centre_index == 1)) {
-        d.clutch.damage_scale = 1;
-        onHandbrake(&d.centre, false);
-        d.rear_clutch.ratio = if (plain) 1 else 0;
+    const effect = car.clutch_effect;
+    drivetrain.clutch.load = load;
+    if (effect > 1 and (plain or opens_rear and car.centre_index == 1)) {
+        drivetrain.clutch.damage_scale = 1;
+        onHandbrake(&drivetrain.centre, false);
+        drivetrain.rear_clutch.ratio = if (plain) 1 else 0;
         return;
     }
-    d.clutch.damage_scale = if (e > 1) 1 else math.maxss(e, 0);
-    onHandbrake(&d.centre, opens_centre);
-    d.rear_clutch.ratio = if (opens_rear) 0 else 1;
+    drivetrain.clutch.damage_scale = if (effect > 1) 1 else math.maxss(effect, 0);
+    onHandbrake(&drivetrain.centre, opens_centre);
+    drivetrain.rear_clutch.ratio = if (opens_rear) 0 else 1;
 }
 
-fn onHandbrake(x: *Diff, on: bool) void {
-    switch (x.kind) {
-        .lsd, .crown => x.override = if (on) 0 else 1,
-        .viscous => for (&x.parts) |*p| {
-            p.max_torque = if (on) 0 else @abs(x.viscosity);
+fn onHandbrake(diff: *Diff, on: bool) void {
+    switch (diff.kind) {
+        .lsd, .crown => diff.override = if (on) 0 else 1,
+        .viscous => for (&diff.parts) |*part| {
+            part.max_torque = if (on) 0 else @abs(diff.viscosity);
         },
         else => {},
     }

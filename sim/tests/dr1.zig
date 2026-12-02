@@ -5,17 +5,17 @@ const data = @import("data");
 
 const testing = std.testing;
 const expect = testing.expect;
-const approx = testing.expectApproxEqAbs;
-const gpa = testing.allocator;
+const expectApproxEqAbs = testing.expectApproxEqAbs;
+const allocator = testing.allocator;
 const V3 = @Vector(3, f32);
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 test "a tyre curve peaks at its peak slip and falls toward the sliding level" {
-    const g: dr1.tyre.Graph = .{ .peak_x1 = 0.2, .peak_x4 = 0.25, .peak_y1 = 1, .peak_y4 = 0, .end_y1 = 0.8, .shape_1 = 2, .shape_4 = 2, .preshape_1 = 0.25, .preshape_4 = 0.25 };
-    const l = dr1.tyre.loadGraph(g, 1, 1);
-    try approx(@as(f32, 1), dr1.tyre.sample(l, 0.2), 1e-4);
-    try expect(dr1.tyre.sample(l, 0.1) < 1 and dr1.tyre.sample(l, 0.5) < 1);
-    try expect(dr1.tyre.sample(l, 50) < 0.9);
+    const graph: dr1.tyre.Graph = .{ .peak_x1 = 0.2, .peak_x4 = 0.25, .peak_y1 = 1, .peak_y4 = 0, .end_y1 = 0.8, .shape_1 = 2, .shape_4 = 2, .preshape_1 = 0.25, .preshape_4 = 0.25 };
+    const load_graph = dr1.tyre.loadGraph(graph, 1, 1);
+    try expectApproxEqAbs(@as(f32, 1), dr1.tyre.sample(load_graph, 0.2), 1e-4);
+    try expect(dr1.tyre.sample(load_graph, 0.1) < 1 and dr1.tyre.sample(load_graph, 0.5) < 1);
+    try expect(dr1.tyre.sample(load_graph, 50) < 0.9);
 }
 
 test "the sea level goes to the air density as whole mm" {
@@ -24,113 +24,113 @@ test "the sea level goes to the air density as whole mm" {
 }
 
 test "a contact on an undamaged lattice point gives 15 body masses per strength per metre" {
-    const p: dr1.softness.Point = .{ .pos = .{ 0, 0, 0, 1 }, .velocity = @splat(0), .min = .{ -0.1, -0.1, -0.1, 1 }, .max = .{ 0.1, 0.1, 0.1, 2 } };
-    const a = dr1.softness.absorbed(1200, &.{p}, 0.45, .{ 0, 0, 0, 1 }, .{ 0, 1, 0, 0 }, 0.05);
-    try testing.expectEqual(@as(f32, 15 * 1200 / 2), a.all);
-    try testing.expectEqual(a.all, a.directional.?);
+    const point: dr1.softness.Point = .{ .pos = .{ 0, 0, 0, 1 }, .velocity = @splat(0), .min = .{ -0.1, -0.1, -0.1, 1 }, .max = .{ 0.1, 0.1, 0.1, 2 } };
+    const absorbed = dr1.softness.absorbed(1200, &.{point}, 0.45, .{ 0, 0, 0, 1 }, .{ 0, 1, 0, 0 }, 0.05);
+    try testing.expectEqual(@as(f32, 15 * 1200 / 2), absorbed.all);
+    try testing.expectEqual(absorbed.all, absorbed.directional.?);
 }
 
 test "a harder impact scales the contact softness up; past the table the last entry holds" {
     const table = [_]f32{ 0.1, 0.2, 0.3, 0.5 }; // in 10 mph steps
-    const s = dr1.softness.speedScale;
-    try expect(s(&table, 2) < s(&table, 8));
-    try approx(@as(f32, 0.25), s(&table, 15.0 / 2.232), 1e-5); // half way between the 10 and 20 mph entries
-    try testing.expectEqual(s(&table, 40), s(&table, 200));
-    try testing.expectEqual(@as(f32, 0.5), s(&table, 200));
+    const speedScale = dr1.softness.speedScale;
+    try expect(speedScale(&table, 2) < speedScale(&table, 8));
+    try expectApproxEqAbs(@as(f32, 0.25), speedScale(&table, 15.0 / 2.232), 1e-5); // half way between the 10 and 20 mph entries
+    try testing.expectEqual(speedScale(&table, 40), speedScale(&table, 200));
+    try testing.expectEqual(@as(f32, 0.5), speedScale(&table, 200));
 }
 
 test "the world moves the body by its end velocity" {
-    var p: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 10, 20, 30, 1 } }, .vel = .{ 6, -3, 12, 0 }, .angvel = @splat(0) };
-    dr1.body.integrateInWorld(&p, 0.5);
-    try testing.expectEqual([4]f32{ 13, 18.5, 36, 1 }, p.rows[3]);
-    p.angvel = .{ 0, 2, 0, 0 };
-    dr1.body.integrateInWorld(&p, 0.25);
-    const forward: V3 = .{ p.rows[2][0], p.rows[2][1], p.rows[2][2] };
-    try approx(@sin(@as(f32, 0.5)), forward[0], 1e-5); // half a radian of yaw
-    try approx(1, @reduce(.Add, forward * forward), 1e-5);
+    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 10, 20, 30, 1 } }, .vel = .{ 6, -3, 12, 0 }, .angvel = @splat(0) };
+    dr1.body.integrateInWorld(&pose, 0.5);
+    try testing.expectEqual([4]f32{ 13, 18.5, 36, 1 }, pose.rows[3]);
+    pose.angvel = .{ 0, 2, 0, 0 };
+    dr1.body.integrateInWorld(&pose, 0.25);
+    const forward: V3 = .{ pose.rows[2][0], pose.rows[2][1], pose.rows[2][2] };
+    try expectApproxEqAbs(@sin(@as(f32, 0.5)), forward[0], 1e-5); // half a radian of yaw
+    try expectApproxEqAbs(1, @reduce(.Add, forward * forward), 1e-5);
 }
 
 fn coupe() !dr1.Car {
-    return dr1.zon.parse(dr1.Car, gpa, files.allocator(), data.coupe);
+    return dr1.zon.parse(dr1.Car, allocator, files.allocator(), data.coupe);
 }
 
 test "the hull pushes a car sunk into the ground out, and stops its fall" {
-    const c = try coupe();
-    var track = try dr1.mesh.Mesh.testQuad(gpa);
+    const car = try coupe();
+    var track = try dr1.mesh.Mesh.testQuad(allocator);
     defer track.deinit();
-    var p: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .vel = .{ 0, -3, 0, 0 }, .angvel = @splat(0) };
-    dr1.world.collide(c.rigid(), c.hull.?, &p, &track, 1.0 / 60.0);
-    try expect(p.vel[1] > 0);
-    try expect(p.rows[3][1] > 0.1);
+    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .vel = .{ 0, -3, 0, 0 }, .angvel = @splat(0) };
+    dr1.world.collide(car.rigid(), car.hull.?, &pose, &track, 1.0 / 60.0);
+    try expect(pose.vel[1] > 0);
+    try expect(pose.rows[3][1] > 0.1);
 }
 
 // the coupe at rest on 100 m of made-up tarmac, through the sim as sim_load_dr1_car puts it
-fn onTarmac(c: dr1.Car) !dr1.sim.Sim {
-    const all = try dr1.zon.parse([]dr1.material.Material, gpa, files.allocator(), data.materials);
+fn onTarmac(car: dr1.Car) !dr1.sim.Sim {
+    const all = try dr1.zon.parse([]dr1.material.Material, allocator, files.allocator(), data.materials);
     const quad = [2]dr1.mesh.Triangle{
         .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
         .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
     };
-    var s: dr1.sim.Sim = .{ .car = c };
-    try s.world.setTrack(try dr1.mesh.Mesh.init(dr1.sim.allocator, &quad, all[dr1.material.find(all, "TSD*".*).?..][0..1]));
+    var sim: dr1.sim.Sim = .{ .car = car };
+    try sim.world.setTrack(try dr1.mesh.Mesh.init(dr1.sim.allocator, &quad, all[dr1.material.find(all, "TSD*".*).?..][0..1]));
     const pose = [4][4]f32{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.45, -40, 1 } };
-    s.game = .{ .dr1 = .{ .state = dr1.spec.init(c, pose, dr1.spec.seaLevelRaw(0), dr1.spec.undamaged) } };
-    try expect(s.fitLevel());
-    return s;
+    sim.game = .{ .dr1 = .{ .state = dr1.spec.init(car, pose, dr1.spec.seaLevelRaw(0), dr1.spec.undamaged) } };
+    try expect(sim.fitLevel());
+    return sim;
 }
 
-fn run(s: *dr1.sim.Sim, in: dr1.sim.Input, seconds: f32) void {
-    for (0..@intFromFloat(seconds * 60)) |_| dr1.sim.sim_step(s, &in, dr1.sim.dr1_dt);
+fn run(sim: *dr1.sim.Sim, input: dr1.sim.Input, seconds: f32) void {
+    for (0..@intFromFloat(seconds * 60)) |_| dr1.sim.sim_step(sim, &input, dr1.sim.dr1_dt);
 }
 
-fn height(s: *const dr1.sim.Sim) f32 {
-    return s.game.dr1.state.body.rows[3][1];
+fn height(sim: *const dr1.sim.Sim) f32 {
+    return sim.game.dr1.state.body.rows[3][1];
 }
 
 test "the coupe settles on its two-segment springs" {
-    const c = try coupe();
-    var s = try onTarmac(c);
-    defer s.world.deinit();
-    defer dr1.sim.allocator.free(s.game.dr1.track_materials);
-    run(&s, .{}, 3);
-    const h = height(&s);
-    run(&s, .{}, 1);
-    try approx(h, height(&s), 1e-3);
-    try expect(h > 0.25 and h < 0.45); // on its wheels: hubs 0.05 m under the body, radius 0.31 m
+    const car = try coupe();
+    var sim = try onTarmac(car);
+    defer sim.world.deinit();
+    defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
+    run(&sim, .{}, 3);
+    const settled_height = height(&sim);
+    run(&sim, .{}, 1);
+    try expectApproxEqAbs(settled_height, height(&sim), 1e-3);
+    try expect(settled_height > 0.25 and settled_height < 0.45); // on its wheels: hubs 0.05 m under the body, radius 0.31 m
 }
 
 test "the coupe drives forward in first and stops on the brake" {
-    const c = try coupe();
-    var s = try onTarmac(c);
-    defer s.world.deinit();
-    defer dr1.sim.allocator.free(s.game.dr1.track_materials);
-    run(&s, .{}, 2);
-    run(&s, .{ .throttle = 1, .gear = 1 }, 2);
-    const v = s.game.dr1.state.body.vel;
-    try expect(v[2] > 5 and @abs(v[0]) < 0.05 * v[2]);
-    run(&s, .{ .brake = 1, .gear = 1 }, 4);
-    try approx(0, s.game.dr1.state.body.vel[2], 0.3);
+    const car = try coupe();
+    var sim = try onTarmac(car);
+    defer sim.world.deinit();
+    defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
+    run(&sim, .{}, 2);
+    run(&sim, .{ .throttle = 1, .gear = 1 }, 2);
+    const velocity = sim.game.dr1.state.body.vel;
+    try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.05 * velocity[2]);
+    run(&sim, .{ .brake = 1, .gear = 1 }, 4);
+    try expectApproxEqAbs(0, sim.game.dr1.state.body.vel[2], 0.3);
 }
 
 test "a saved car file loads back the same, over an older and longer file" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const c = try coupe();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const car = try coupe();
     const old: [64 << 10]u8 = @splat('x');
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "car.zon", .data = &old });
+    try temporary.dir.writeFile(testing.io, .{ .sub_path = "car.zon", .data = &old });
     var buffer: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/car.zon", .{tmp.sub_path});
-    try dr1.zon.save(path, c);
-    try testing.expectEqualDeep(c, try dr1.zon.load(dr1.Car, gpa, files.allocator(), path));
+    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/car.zon", .{temporary.sub_path});
+    try dr1.zon.save(path, car);
+    try testing.expectEqualDeep(car, try dr1.zon.load(dr1.Car, allocator, files.allocator(), path));
 }
 
 // the DR1 gear request that an ABI gear makes, the box in gear now, top gear 5
 fn gearRequest(now: i32, gear: i32) i32 {
-    var s = std.mem.zeroes(dr1.car.State);
-    s.transmission.top_gear = 5;
-    s.transmission.gear = now;
-    dr1.input.apply(&s, .{ .gear = gear });
-    return @bitCast(s.controls[@backingInt(dr1.controls.Control.gear)]);
+    var state = std.mem.zeroes(dr1.car.State);
+    state.transmission.top_gear = 5;
+    state.transmission.gear = now;
+    dr1.input.apply(&state, .{ .gear = gear });
+    return @bitCast(state.controls[@backingInt(dr1.controls.Control.gear)]);
 }
 
 test "the ABI gear as a DR1 request" {
@@ -151,19 +151,19 @@ const two_materials = "\x00BXML\x00" ++
     "\x00\x00\x00\x00\x01MATERIAL\x00name\x00TSD*\x00\x00\x04\x05\x00\x00\x00\x00\x04\x05\x00\x00\x00\x00";
 
 test "a two-material surface file" {
-    const codes = try dr1.surface.codes(gpa, two_materials);
-    defer gpa.free(codes);
+    const codes = try dr1.surface.codes(allocator, two_materials);
+    defer allocator.free(codes);
     try testing.expectEqualSlices([4]u8, &.{ "DRT*".*, "TSD*".* }, codes);
 }
 
 test "a broken surface file is an error, never a crash" {
-    try testing.expectError(error.NotBxml, dr1.surface.codes(gpa, ""));
-    try testing.expectError(error.NotBxml, dr1.surface.codes(gpa, "<xml>"));
-    for (7..two_materials.len - 12) |n| { // every cut inside an element
-        if (dr1.surface.codes(gpa, two_materials[0..n])) |codes| gpa.free(codes) else |_| {}
+    try testing.expectError(error.NotBxml, dr1.surface.codes(allocator, ""));
+    try testing.expectError(error.NotBxml, dr1.surface.codes(allocator, "<xml>"));
+    for (7..two_materials.len - 12) |cut_length| { // every cut inside an element
+        if (dr1.surface.codes(allocator, two_materials[0..cut_length])) |codes| allocator.free(codes) else |_| {}
     }
     const no_code = "\x00BXML\x00\x00\x00\x00\x00\x00MATERIAL\x00\x00";
-    try testing.expectError(error.NoCode, dr1.surface.codes(gpa, no_code));
+    try testing.expectError(error.NoCode, dr1.surface.codes(allocator, no_code));
     const long_code = "\x00BXML\x00\x00\x00\x00\x00\x01MATERIAL\x00name\x00TOOLONG\x00\x00";
-    try testing.expectError(error.BadCode, dr1.surface.codes(gpa, long_code));
+    try testing.expectError(error.BadCode, dr1.surface.codes(allocator, long_code));
 }

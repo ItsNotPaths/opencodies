@@ -2,20 +2,20 @@
 // the suspension, engine and drivetrain keep their own structs inside it
 const body = @import("body.zig");
 const math = @import("math.zig");
-const aero = @import("aero.zig");
-const engine = @import("engine.zig");
+const aero_model = @import("aero.zig");
+const engine_model = @import("engine.zig");
 const drivetrain = @import("drivetrain.zig");
-const ground = @import("ground.zig");
+const ground_model = @import("ground.zig");
 const suspension = @import("suspension.zig");
-const wheel = @import("wheel.zig");
+const wheel_model = @import("wheel.zig");
 const wiper = @import("wiper.zig");
 const controls = @import("controls.zig");
 
 const V4 = body.V4;
 const dot4 = body.dot4;
 
-fn splat(x: f32) V4 {
-    return @splat(x);
+fn splat(value: f32) V4 {
+    return @splat(value);
 }
 
 // ClutchRates (setup+0x238 standard, +0x254 manual sequential)
@@ -63,7 +63,7 @@ pub const Setup = extern struct {
     toe: [2]suspension.DynamicCamber, // +0x3b8 front, +0x40c rear
     camber: [2]suspension.DynamicCamber, // +0x39c front, +0x3f0 rear
     roll_centre: [2][3]f32, // +0x11c front, +0x128 rear
-    heat: wheel.Heat,
+    heat: wheel_model.Heat,
     reverse: Reverse,
     handbrake_strength: f32, // +0x46c
 };
@@ -89,7 +89,7 @@ pub const Damage = extern struct {
     brake_scale: [4]f32, // +0x11f24 + 0x20 i
     detached: [4]bool, // +0x11fd4
     burst: [4]bool, // +0x11fd0
-    wear: wheel.Wear, // +0x11e98
+    wear: wheel_model.Wear, // +0x11e98
 };
 
 // Car m_launch*
@@ -123,7 +123,7 @@ pub const Transmission = extern struct {
 };
 
 // the car's view of SurfaceSpec slowdowns, per wheel; null: none
-pub const Slowdowns = [4]?ground.Slowdown;
+pub const Slowdowns = [4]?ground_model.Slowdown;
 
 pub const State = extern struct {
     body: body.RigidBody, // car+0x6590
@@ -132,10 +132,10 @@ pub const State = extern struct {
     wheels: [4]suspension.Wheel, // car+0x7100
     drivetrain: drivetrain.Drivetrain, // *(T+0x840)
     side: drivetrain.CarSide,
-    engine: engine.Engine, // car+0x6e00; engine.random is the car's generator (car+0x6db4)
+    engine: engine_model.Engine, // car+0x6e00; engine.random is the car's generator (car+0x6db4)
     transmission: Transmission,
     wiper: wiper.Wiper, // car+0x5b4
-    solver: wheel.Solver, // *(car+0x210), CarJob's stack: kept from frame to frame
+    solver: wheel_model.Solver, // *(car+0x210), CarJob's stack: kept from frame to frame
 
     start: suspension.Frame, // car+0xe80
     acceleration: [4]f32, // car+0x2a0, smoothed
@@ -189,12 +189,12 @@ pub const State = extern struct {
     aids: Aids,
     damage: Damage,
     springs: suspension.Springs,
-    aero: aero.Aero, // the setup part; updateAll fills the rest
+    aero: aero_model.Aero, // the setup part; updateAll fills the rest
     ackerman: extern struct { wheels: [2]u32, track: f32, wheelbase: f32 }, // car+0x8290: the steered wheels, outer when turning right first
     recorder: controls.Recorder,
-    wall_material: u16, // car+0x82b0 m_wallRidingContactMaterial (the physics world sets it), ground.none: none
+    wall_material: u16, // car+0x82b0 m_wallRidingContactMaterial (the physics world sets it), ground_model.none: none
     locked_axles: u32, // car+0x82a8 nLockedAxlesFlag: 1 rear, 2 front
-    settings: u32, // car+0xe70 SimulationSettings flags, see wheel.settings_*
+    settings: u32, // car+0xe70 SimulationSettings flags, see wheel_model.settings_*
     wheel_geometry: [4]bool, // car+0x17d0: the wheel has a physics geometry, for the visual transform
     render_offsets: [4][4]f32, // car+0x60
     fuel_level: f32, // car+0x8228
@@ -212,430 +212,430 @@ const surface_blend: f32 = 0.95; // .data 0x32ec58c
 
 // 0xf6f5e0 Car::updateAll. Not ported: Car::updateAutoRecovery (needs the physics world's ray casts; skipped),
 // updateAutoSpoiler and updateVisualOffsetMatrix (visual, nothing in the step reads them)
-pub fn updateAll(s: *State, dt: f32, g: ground.Ground) void {
-    const v: V4 = s.body.vel;
-    s.acceleration = (splat(1 / dt) * (v - @as(V4, s.start.vel)) + @as(V4, s.acceleration)) * splat(0.5);
-    s.start = .{ .rows = s.body.rows, .vel = s.body.vel, .angvel = s.body.angvel };
-    s.speed = @sqrt(dot4(v, v));
-    s.time_steps[@intCast(s.next_time_step)] = dt;
-    s.internal_clock = s.internal_clock + dt;
-    s.next_time_step = @rem(s.next_time_step + 1, 5);
-    s.controller_clock = s.controller_clock + dt;
-    s.since_gear_up = s.since_gear_up + dt;
-    s.since_gear_down = s.since_gear_down + dt;
-    s.transmission.since_change = s.transmission.since_change + dt;
-    s.render_clock = s.render_clock + dt;
-    controls.update(s, dt);
+pub fn updateAll(state: *State, dt: f32, ground: ground_model.Ground) void {
+    const velocity: V4 = state.body.vel;
+    state.acceleration = (splat(1 / dt) * (velocity - @as(V4, state.start.vel)) + @as(V4, state.acceleration)) * splat(0.5);
+    state.start = .{ .rows = state.body.rows, .vel = state.body.vel, .angvel = state.body.angvel };
+    state.speed = @sqrt(dot4(velocity, velocity));
+    state.time_steps[@intCast(state.next_time_step)] = dt;
+    state.internal_clock = state.internal_clock + dt;
+    state.next_time_step = @rem(state.next_time_step + 1, 5);
+    state.controller_clock = state.controller_clock + dt;
+    state.since_gear_up = state.since_gear_up + dt;
+    state.since_gear_down = state.since_gear_down + dt;
+    state.transmission.since_change = state.transmission.since_change + dt;
+    state.render_clock = state.render_clock + dt;
+    controls.update(state, dt);
 
-    driftAngle(s);
-    if (s.setup.drift_friction_control) driftFriction(s);
-    if (s.setup.donut_damping) donutDamping(s, dt);
-    jumpAssist(s, dt);
-    s.body.force = V4{ 0, -9.81 * s.body.mass, 0, 0 } + @as(V4, s.body.force);
-    aero.update(aeroOf(s.*), &s.body);
-    wiper.update(&s.wiper, &s.engine.random, dt, s.speed);
-    reactionTorque(s);
+    driftAngle(state);
+    if (state.setup.drift_friction_control) driftFriction(state);
+    if (state.setup.donut_damping) donutDamping(state, dt);
+    jumpAssist(state, dt);
+    state.body.force = V4{ 0, -9.81 * state.body.mass, 0, 0 } + @as(V4, state.body.force);
+    aero_model.update(aeroOf(state.*), &state.body);
+    wiper.update(&state.wiper, &state.engine.random, dt, state.speed);
+    reactionTorque(state);
 
-    const n = s.wheel_count;
-    wheel.precalculate(&s.solver, s.wheels[0..n], s.body.rows);
-    for (&s.wheels, 0..) |*w, i| wheel.patchPoints(w, s.solver, i, s.body.rows[3], dt);
+    const count = state.wheel_count;
+    wheel_model.precalculate(&state.solver, state.wheels[0..count], state.body.rows);
+    for (&state.wheels, 0..) |*wheel, wheel_index| wheel_model.patchPoints(wheel, state.solver, wheel_index, state.body.rows[3], dt);
     var params: Slowdowns = undefined;
-    for (s.wheels[0..n], params[0..n]) |w, *p| p.* = material(g, w.contacted[w.outermost_contacted], 2);
-    slowDown(s, dt, soft_edge_blend, params);
-    if (s.wall_material != ground.none) {
-        const p = g.materials[s.wall_material].slowdown[2];
-        if (p.factor != 0) slowDown(s, dt, wall_blend, .{ p, p, p, p });
-        s.wall_material = ground.none;
+    for (state.wheels[0..count], params[0..count]) |wheel, *slowdown| slowdown.* = material(ground, wheel.contacted[wheel.outermost_contacted], 2);
+    slowDown(state, dt, soft_edge_blend, params);
+    if (state.wall_material != ground_model.none) {
+        const slowdown = ground.materials[state.wall_material].slowdown[2];
+        if (slowdown.factor != 0) slowDown(state, dt, wall_blend, .{ slowdown, slowdown, slowdown, slowdown });
+        state.wall_material = ground_model.none;
     }
-    suspensionAndIntegration(s, dt, g);
-    stallTimer(s, dt);
-    for (s.wheels[0..n], params[0..n]) |w, *p| p.* = if (w.contact) material(g, w.contact_surface, 0) else null;
-    slowDown(s, dt, surface_blend, params);
-    surfaceEffects(s, dt, g);
-    if (n != 0) {
-        smoothSkidding(s.wheels[0..n], dt);
-        for (s.wheels[0..n]) |*w| turnWheel(w, dt);
+    suspensionAndIntegration(state, dt, ground);
+    stallTimer(state, dt);
+    for (state.wheels[0..count], params[0..count]) |wheel, *slowdown| slowdown.* = if (wheel.contact) material(ground, wheel.contact_surface, 0) else null;
+    slowDown(state, dt, surface_blend, params);
+    surfaceEffects(state, dt, ground);
+    if (count != 0) {
+        smoothSkidding(state.wheels[0..count], dt);
+        for (state.wheels[0..count]) |*wheel| turnWheel(wheel, dt);
     }
-    lockedAxles(s);
-    wheel.brakeTemperatures(s.wheels[0..n], s.body.inverse_mass, s.speed, s.brake, dt);
-    for (s.wheels[0..n]) |*w| w.visual_skid = 0;
+    lockedAxles(state);
+    wheel_model.brakeTemperatures(state.wheels[0..count], state.body.inverse_mass, state.speed, state.brake, dt);
+    for (state.wheels[0..count]) |*wheel| wheel.visual_skid = 0;
 
-    s.speed = @sqrt(dot4(s.body.vel, s.body.vel));
-    const k: usize = @intCast(s.next_speed);
-    s.recent_speeds[0][k] = s.speed;
-    s.recent_speeds[1][k] = s.speed;
-    s.next_speed = @rem(s.next_speed + 1, 10);
-    for (s.wheels[0..n]) |*w| w.cos_up = if (w.contact) cosUp(w.surface_normal, s.body.rows) else 1;
-    for (s.wheels[0..n]) |*w| w.damper_bump_multiple = 1;
-    syncSide(s);
+    state.speed = @sqrt(dot4(state.body.vel, state.body.vel));
+    const speed_index: usize = @intCast(state.next_speed);
+    state.recent_speeds[0][speed_index] = state.speed;
+    state.recent_speeds[1][speed_index] = state.speed;
+    state.next_speed = @rem(state.next_speed + 1, 10);
+    for (state.wheels[0..count]) |*wheel| wheel.cos_up = if (wheel.contact) cosUp(wheel.surface_normal, state.body.rows) else 1;
+    for (state.wheels[0..count]) |*wheel| wheel.damper_bump_multiple = 1;
+    syncSide(state);
 }
 
 // One frame of the car as Car::updateAllCars (0xf75f70) runs it, with the physics world stubbed: no contacts, and the
 // world body ends each frame where the car is. CarJob::doJob (0xf75e60) runs pre_update, updateAll and post_update.
 // Not ported: the bump stop contacts (updateAllCars adds a world contact for a wheel past W+0x9c), small objects,
 // the recorder, the damage model and the visual parts of pre_update, post_update and updateBodyState.
-pub fn frame(s: *State, dt: f32, g: ground.Ground) void {
-    preUpdate(s);
-    if (dt > 0) updateAll(s, dt, g);
-    postUpdate(s);
-    endFrame(s);
+pub fn frame(state: *State, dt: f32, ground: ground_model.Ground) void {
+    preUpdate(state);
+    if (dt > 0) updateAll(state, dt, ground);
+    postUpdate(state);
+    endFrame(state);
 }
 
 const at_rest: f32 = @bitCast(@as(u32, 0x29e12e13)); // 1e-13, .rodata 0x2736234
 
 // 0xef6ec0 Car::pre_update: the velocities back from the world body; a speed below 1e-13 on every axis is 0
-pub fn preUpdate(s: *State) void {
-    s.body.vel = s.world_body.vel;
-    s.body.angvel = s.world_body.angvel;
-    if (resting(s.body.vel)) s.body.vel = .{ 0, 0, 0, 0 };
-    if (resting(s.body.angvel)) s.body.angvel = .{ 0, 0, 0, s.body.angvel[3] };
+pub fn preUpdate(state: *State) void {
+    state.body.vel = state.world_body.vel;
+    state.body.angvel = state.world_body.angvel;
+    if (resting(state.body.vel)) state.body.vel = .{ 0, 0, 0, 0 };
+    if (resting(state.body.angvel)) state.body.angvel = .{ 0, 0, 0, state.body.angvel[3] };
 }
 
-fn resting(v: [4]f32) bool {
-    return at_rest > @abs(v[0]) and at_rest > @abs(v[1]) and at_rest > @abs(v[2]);
+fn resting(velocity: [4]f32) bool {
+    return at_rest > @abs(velocity[0]) and at_rest > @abs(velocity[1]) and at_rest > @abs(velocity[2]);
 }
 
 // 0xf2c880 Car::post_update: the velocities to the world body, angular w cleared
-pub fn postUpdate(s: *State) void {
-    s.body.angvel[3] = 0;
-    s.world_body.vel = s.body.vel;
-    s.world_body.angvel = s.body.angvel;
+pub fn postUpdate(state: *State) void {
+    state.body.angvel[3] = 0;
+    state.world_body.vel = state.body.vel;
+    state.world_body.angvel = state.body.angvel;
 }
 
 // the rest of updateAllCars for the car: the pose made orthonormal, then Car::updateBodyState (0xeeabf0) keeps the
 // end frame (setupForFrame expects the next frame to start there) and the render frame. Stubs: the render frame is
 // interpolated at 1 (the renderer's value, .data 0x32ec0d0), so its height (the altitude) and wheel angles are the
 // newest; the world body moves with the car, and CarSide.body is a view of it.
-pub fn endFrame(s: *State) void {
-    s.body.rows = body.orthonormal(s.body.rows);
-    s.end = .{ .rows = s.body.rows, .vel = s.body.vel, .angvel = s.body.angvel };
-    s.altitude = s.end.rows[3][1];
-    s.aero.altitude = s.altitude;
-    for (s.wheels[0..s.wheel_count]) |*w| renderAngle(w);
-    s.world_body.com = s.body.rows[3];
-    s.side.body = s.world_body;
+pub fn endFrame(state: *State) void {
+    state.body.rows = body.orthonormal(state.body.rows);
+    state.end = .{ .rows = state.body.rows, .vel = state.body.vel, .angvel = state.body.angvel };
+    state.altitude = state.end.rows[3][1];
+    state.aero.altitude = state.altitude;
+    for (state.wheels[0..state.wheel_count]) |*wheel| renderAngle(wheel);
+    state.world_body.com = state.body.rows[3];
+    state.side.body = state.world_body;
 }
 
 // a wheel's render angle from the last one to the newest, the short way round, then on in the direction it spins
-fn renderAngle(w: *suspension.Wheel) void {
+fn renderAngle(wheel: *suspension.Wheel) void {
     const turn: f32 = 6.2831855;
-    const last = w.rotation_angle[2];
-    var d = @rem(w.rotation_angle[0] - last, turn); // fmodf
-    if (3.1415927 < d) d -= turn;
-    var to = d + last;
-    if (w.rotation_rate <= 0) {
-        while (last < to) to -= turn;
+    const last = wheel.rotation_angle[2];
+    var difference = @rem(wheel.rotation_angle[0] - last, turn); // fmodf
+    if (3.1415927 < difference) difference -= turn;
+    var target = difference + last;
+    if (wheel.rotation_rate <= 0) {
+        while (last < target) target -= turn;
     } else {
-        while (to < last) to += turn;
+        while (target < last) target += turn;
     }
-    w.rotation_angle[1] = (to - last) * 1 + last; // interpolated at 1
+    wheel.rotation_angle[1] = (target - last) * 1 + last; // interpolated at 1
 }
 
 // the drivetrain's CarSide is a view of fields the car owns (the same memory in the game): copied over by hand
-pub fn syncSide(s: *State) void {
-    const c = &s.side;
-    for (s.data, s.wheels, 0..) |d, w, i| {
-        c.traction_torque[i], c.rolling_torque[i] = d.torque;
-        c.rotation_rate[i] = d.rotation_rate;
-        c.forward_velocity[i] = d.forward_velocity;
-        c.abs_active[i] = d.abs.active;
-        c.pos[i] = d.pos;
-        c.forward_axis[i] = d.forward_axis;
-        c.radius[i] = w.radius;
-        c.max_brake_torque[i] = w.max_brake_torque;
-        c.applied_brake_torque[i] = w.applied_brake_torque;
+pub fn syncSide(state: *State) void {
+    const side = &state.side;
+    for (state.data, state.wheels, 0..) |data, wheel, wheel_index| {
+        side.traction_torque[wheel_index], side.rolling_torque[wheel_index] = data.torque;
+        side.rotation_rate[wheel_index] = data.rotation_rate;
+        side.forward_velocity[wheel_index] = data.forward_velocity;
+        side.abs_active[wheel_index] = data.abs.active;
+        side.pos[wheel_index] = data.pos;
+        side.forward_axis[wheel_index] = data.forward_axis;
+        side.radius[wheel_index] = wheel.radius;
+        side.max_brake_torque[wheel_index] = wheel.max_brake_torque;
+        side.applied_brake_torque[wheel_index] = wheel.applied_brake_torque;
     }
-    c.braking_torque = s.sys.braking_torque;
-    c.gear_ratio = s.sys.gear_ratio;
-    c.handbrake = controls.get(s, .handbrake);
-    c.clutch_pedal = controls.get(s, .final_clutch);
-    c.auto_clutch = s.transmission.auto_clutch;
-    c.engine_rate_sum = s.engine.rate;
-    c.since_rev_cut = s.engine.since_rev_cut;
+    side.braking_torque = state.sys.braking_torque;
+    side.gear_ratio = state.sys.gear_ratio;
+    side.handbrake = controls.get(state, .handbrake);
+    side.clutch_pedal = controls.get(state, .final_clutch);
+    side.auto_clutch = state.transmission.auto_clutch;
+    side.engine_rate_sum = state.engine.rate;
+    side.since_rev_cut = state.engine.since_rev_cut;
 }
 
-fn material(g: ground.Ground, m: u16, k: usize) ?ground.Slowdown {
-    return if (m == ground.none) null else g.materials[m].slowdown[k];
+fn material(ground: ground_model.Ground, material_index: u16, slowdown_index: usize) ?ground_model.Slowdown {
+    return if (material_index == ground_model.none) null else ground.materials[material_index].slowdown[slowdown_index];
 }
 
 // the body slip angle: velocity against the forward axis, over 1 m/s
-fn driftAngle(s: *State) void {
-    const v: V4 = .{ s.body.vel[0], s.body.vel[1], s.body.vel[2], 0 };
-    const q = (v[0] * v[0] + v[1] * v[1]) + v[2] * v[2];
-    if (!(q > 1)) {
-        s.drift_angle = 0;
+fn driftAngle(state: *State) void {
+    const velocity: V4 = .{ state.body.vel[0], state.body.vel[1], state.body.vel[2], 0 };
+    const squared_speed = (velocity[0] * velocity[0] + velocity[1] * velocity[1]) + velocity[2] * velocity[2];
+    if (!(squared_speed > 1)) {
+        state.drift_angle = 0;
         return;
     }
-    var u = body.normalize4(v, q);
-    u[3] = 0;
-    s.drift_angle = math.atan2(dot4(s.body.rows[0], u), dot4(s.body.rows[2], u));
+    var direction = body.normalize4(velocity, squared_speed);
+    direction[3] = 0;
+    state.drift_angle = math.atan2(dot4(state.body.rows[0], direction), dot4(state.body.rows[2], direction));
 }
 
 // with the drift friction control: the engine braking follows the brake while the free wheels outrun the driven
-fn driftFriction(s: *State) void {
-    s.engine.drift_friction[1] = 1;
-    const gear = s.transmission.gear;
-    if (gear == 10 or gear == 0 or s.wheel_count == 0) return;
+fn driftFriction(state: *State) void {
+    state.engine.drift_friction[1] = 1;
+    const gear = state.transmission.gear;
+    if (gear == 10 or gear == 0 or state.wheel_count == 0) return;
     var driven: f32 = 0;
     var free: f32 = 0;
-    var nd: i32 = 0;
-    var nf: i32 = 0;
-    for (s.wheels[0..s.wheel_count]) |w| {
-        const x = w.rotation_rate * w.radius;
-        if (w.drive_proportion > 0) {
-            driven = driven + x;
-            nd += 1;
+    var driven_count: i32 = 0;
+    var free_count: i32 = 0;
+    for (state.wheels[0..state.wheel_count]) |wheel| {
+        const rim_speed = wheel.rotation_rate * wheel.radius;
+        if (wheel.drive_proportion > 0) {
+            driven = driven + rim_speed;
+            driven_count += 1;
         } else {
-            free = free + x;
-            nf += 1;
+            free = free + rim_speed;
+            free_count += 1;
         }
     }
-    if (nf > 0 and nd > 0 and free / @as(f32, @floatFromInt(nf)) - 0.2 > driven / @as(f32, @floatFromInt(nd))) s.engine.drift_friction[1] = s.brake;
+    if (free_count > 0 and driven_count > 0 and free / @as(f32, @floatFromInt(free_count)) - 0.2 > driven / @as(f32, @floatFromInt(driven_count))) state.engine.drift_friction[1] = state.brake;
 }
 
 // m_donutDamping: below 12 m/s a fast yaw is damped
-fn donutDamping(s: *State, dt: f32) void {
-    const x = (12 - s.speed) * 0.25;
-    if (!(x > 0)) return;
-    const a = if (x > 1) 1 else x;
-    const y = (@abs(s.body.angvel[1]) - 3) / 3;
-    const b = if (y > 1) 1 else math.maxss(y, 0);
-    const d = a * (b * dt);
-    s.body.angvel = @as(V4, s.body.angvel) * splat(1 - (d + d));
+fn donutDamping(state: *State, dt: f32) void {
+    const speed_ramp = (12 - state.speed) * 0.25;
+    if (!(speed_ramp > 0)) return;
+    const speed_limited = if (speed_ramp > 1) 1 else speed_ramp;
+    const yaw_ramp = (@abs(state.body.angvel[1]) - 3) / 3;
+    const yaw_limited = if (yaw_ramp > 1) 1 else math.maxss(yaw_ramp, 0);
+    const damping = speed_limited * (yaw_limited * dt);
+    state.body.angvel = @as(V4, state.body.angvel) * splat(1 - (damping + damping));
 }
 
 // the jump assist's tyre inertia: rises in the air above 8 m/s, falls back to 1 on the ground
-fn jumpAssist(s: *State, dt: f32) void {
-    const grounded = s.sys.wheels_on_ground != 0;
-    const a = if (grounded) s.air_factor - dt else s.air_factor + dt;
-    s.air_factor = if (a > 2) 2 else if (0 < a) a else 0;
-    const fall, const cap, const rise = s.setup.jump;
-    if (grounded or 8 > s.speed) {
-        const j = s.jump_inertia - fall * dt;
-        s.jump_inertia = if (j < 1) 1 else j;
+fn jumpAssist(state: *State, dt: f32) void {
+    const grounded = state.sys.wheels_on_ground != 0;
+    const next_air_factor = if (grounded) state.air_factor - dt else state.air_factor + dt;
+    state.air_factor = if (next_air_factor > 2) 2 else if (0 < next_air_factor) next_air_factor else 0;
+    const fall, const limit, const rise = state.setup.jump;
+    if (grounded or 8 > state.speed) {
+        const inertia = state.jump_inertia - fall * dt;
+        state.jump_inertia = if (inertia < 1) 1 else inertia;
     } else {
-        const j = rise * dt + s.jump_inertia;
-        s.jump_inertia = if (j > cap) cap else j;
+        const inertia = rise * dt + state.jump_inertia;
+        state.jump_inertia = if (inertia > limit) limit else inertia;
     }
 }
 
 // the crank's change of speed turns the body the other way, more at low speed; only with every wheel on a geometry
-fn reactionTorque(s: *State) void {
-    for (s.wheels[0..s.wheel_count]) |w| if (!w.has_geometry) return;
-    const prev = s.momentum_rate;
-    s.momentum_rate = s.engine.rate;
-    const d = (s.engine.rate - prev) * s.engine.inertia;
-    const axis: usize = if (s.setup.engine_layout == 2 or s.setup.engine_layout == 4) 2 else 0;
-    const sp = s.speed / 25;
-    const k: f32 = if (sp > 1) 0 else if (sp > 0) 1 - sp else 1;
-    const boost = s.setup.momentum_boost * k + 1;
-    const w = d / s.body.inertia[axis];
-    s.body.angvel = splat(w) * (@as(V4, s.body.rows[axis]) * splat(boost)) + @as(V4, s.body.angvel);
+fn reactionTorque(state: *State) void {
+    for (state.wheels[0..state.wheel_count]) |wheel| if (!wheel.has_geometry) return;
+    const previous = state.momentum_rate;
+    state.momentum_rate = state.engine.rate;
+    const change = (state.engine.rate - previous) * state.engine.inertia;
+    const axis: usize = if (state.setup.engine_layout == 2 or state.setup.engine_layout == 4) 2 else 0;
+    const speed_fraction = state.speed / 25;
+    const falloff: f32 = if (speed_fraction > 1) 0 else if (speed_fraction > 0) 1 - speed_fraction else 1;
+    const boost = state.setup.momentum_boost * falloff + 1;
+    const wheel = change / state.body.inertia[axis];
+    state.body.angvel = splat(wheel) * (@as(V4, state.body.rows[axis]) * splat(boost)) + @as(V4, state.body.angvel);
 }
 
-fn aeroOf(s: State) aero.Aero {
-    var a = s.aero;
-    a.wheels = s.wheel_count;
-    a.wheels_on_ground = s.sys.wheels_on_ground;
-    a.speed = s.speed;
-    for (s.wheels, 0..) |w, i| {
-        a.rolling[i] = if (w.tyre.has_record) w.tyre.rolling_resistance else 0;
-        a.load[i] = w.load_multiple;
-        a.contact[i] = w.contact;
+fn aeroOf(state: State) aero_model.Aero {
+    var aero = state.aero;
+    aero.wheels = state.wheel_count;
+    aero.wheels_on_ground = state.sys.wheels_on_ground;
+    aero.speed = state.speed;
+    for (state.wheels, 0..) |wheel, wheel_index| {
+        aero.rolling[wheel_index] = if (wheel.tyre.has_record) wheel.tyre.rolling_resistance else 0;
+        aero.load[wheel_index] = wheel.load_multiple;
+        aero.contact[wheel_index] = wheel.contact;
     }
-    return a;
+    return aero;
 }
 
 // 0xf52150 Car::updateSlowDown: a soft surface drags each wheel's hub by the slowdown factor (from its minimum
 // speed, in full at its full speed), blended toward the mean over the wheels, and brakes the wheel's spin
-pub fn slowDown(s: *State, dt: f32, blend: f32, params: Slowdowns) void {
-    const n = s.wheel_count;
-    if (n == 0) return;
-    var f: [4]f32 = undefined;
+pub fn slowDown(state: *State, dt: f32, blend: f32, params: Slowdowns) void {
+    const count = state.wheel_count;
+    if (count == 0) return;
+    var factors: [4]f32 = undefined;
     var sum: f32 = 0;
-    for (params[0..n], f[0..n]) |p, *x| {
-        x.* = if (p) |q| unit((s.speed - q.min_speed) / (q.full_speed - q.min_speed)) * q.factor else 0;
-        sum = sum + x.*;
+    for (params[0..count], factors[0..count]) |slowdown_entry, *factor| {
+        factor.* = if (slowdown_entry) |slowdown| unit((state.speed - slowdown.min_speed) / (slowdown.full_speed - slowdown.min_speed)) * slowdown.factor else 0;
+        sum = sum + factor.*;
     }
-    const share = blend * (sum / @as(f32, @floatFromInt(n)));
-    for (f[0..n]) |*x| x.* = x.* * (1 - blend) + share;
-    for (f[0..n], s.wheels[0..n], 0..) |x, *w, i| {
-        if (!(x > 0)) continue;
-        const r: V4 = s.solver.rel_pos[i];
-        const v = body.cross(s.body.angvel, r) + @as(V4, s.body.vel);
-        const q = dot4(v, v);
-        if (!(q > 0.01)) continue;
-        body.applyForce(&s.body, v / splat(@sqrt(q)) * splat(-x * s.body.mass), r);
-        const rr = w.rotation_rate - x * dt / w.radius;
-        w.rotation_rate = if (0 <= w.rotation_rate * rr) rr else 0;
-        s.data[i].rotation_rate = w.rotation_rate;
+    const share = blend * (sum / @as(f32, @floatFromInt(count)));
+    for (factors[0..count]) |*factor| factor.* = factor.* * (1 - blend) + share;
+    for (factors[0..count], state.wheels[0..count], 0..) |factor, *wheel, wheel_index| {
+        if (!(factor > 0)) continue;
+        const offset: V4 = state.solver.rel_pos[wheel_index];
+        const velocity = body.cross(state.body.angvel, offset) + @as(V4, state.body.vel);
+        const squared_speed = dot4(velocity, velocity);
+        if (!(squared_speed > 0.01)) continue;
+        body.applyForce(&state.body, velocity / splat(@sqrt(squared_speed)) * splat(-factor * state.body.mass), offset);
+        const new_rotation_rate = wheel.rotation_rate - factor * dt / wheel.radius;
+        wheel.rotation_rate = if (0 <= wheel.rotation_rate * new_rotation_rate) new_rotation_rate else 0;
+        state.data[wheel_index].rotation_rate = wheel.rotation_rate;
     }
 }
 
-fn unit(x: f32) f32 {
-    return if (x > 1) 1 else if (0 < x) x else 0;
+fn unit(value: f32) f32 {
+    return if (value > 1) 1 else if (0 < value) value else 0;
 }
 
 // 0xf664e0 Car::updateSuspensionAndIntegration: the grip each wheel's tyre state leaves, SuspensionSystem::update,
 // then the wheels' wear, dirt and temperatures
-pub fn suspensionAndIntegration(s: *State, dt: f32, g: ground.Ground) void {
-    const n = s.wheel_count;
+pub fn suspensionAndIntegration(state: *State, dt: f32, ground: ground_model.Ground) void {
+    const count = state.wheel_count;
     var heights: [4]f32 = undefined;
-    for (s.wheels[0..n], s.data[0..n], heights[0..n], s.damage.burst[0..n]) |w, *d, *h, burst| {
-        h.* = w.height;
-        d.external_grip = wheel.externalGrip(w, s.damage.wear, s.settings, burst);
+    for (state.wheels[0..count], state.data[0..count], heights[0..count], state.damage.burst[0..count]) |wheel, *data, *height, burst| {
+        height.* = wheel.height;
+        data.external_grip = wheel_model.externalGrip(wheel, state.damage.wear, state.settings, burst);
     }
-    s.normal_inertia = s.body.inertia;
-    syncSide(s);
-    var gr = g;
-    gr.car.speed = s.speed;
-    gr.car.detached = s.damage.detached;
-    suspension.update(&s.sys, vehicle(s), &s.data, &s.wheels, dt, gr);
+    state.normal_inertia = state.body.inertia;
+    syncSide(state);
+    var ground_with_car = ground;
+    ground_with_car.car.speed = state.speed;
+    ground_with_car.car.detached = state.damage.detached;
+    suspension.update(&state.sys, vehicle(state), &state.data, &state.wheels, dt, ground_with_car);
 
-    for (s.wheels[0..n], s.data[0..n]) |*w, d| {
-        w.grip_available = if (w.contact) w.upward_force[0] * w.grip_coefficient * w.grip_for_ai[0] * d.external_grip else 0;
+    for (state.wheels[0..count], state.data[0..count]) |*wheel, data| {
+        wheel.grip_available = if (wheel.contact) wheel.upward_force[0] * wheel.grip_coefficient * wheel.grip_for_ai[0] * data.external_grip else 0;
     }
-    for (s.wheels[0..n], s.data[0..n], heights[0..n], s.render_offsets[0..n], s.wheel_geometry[0..n], &s.wheel_transform) |w, d, h, off, has, *t| {
-        if (!has) continue;
-        t.* = splat(math.maxss(h, w.height)) * @as(V4, d.spring_axis) + (@as(V4, off) + @as(V4, w.rest_position));
-        t[3] = 1;
+    for (state.wheels[0..count], state.data[0..count], heights[0..count], state.render_offsets[0..count], state.wheel_geometry[0..count], &state.wheel_transform) |wheel, data, saved_height, render_offset, has_geometry, *transform| {
+        if (!has_geometry) continue;
+        transform.* = splat(math.maxss(saved_height, wheel.height)) * @as(V4, data.spring_axis) + (@as(V4, render_offset) + @as(V4, wheel.rest_position));
+        transform[3] = 1;
     }
-    const rate = if (s.settings & wheel.settings_wear != 0) s.tyre_wear_rate else 0;
+    const rate = if (state.settings & wheel_model.settings_wear != 0) state.tyre_wear_rate else 0;
     var landed = false;
-    for (s.wheels[0..n], s.damage.detached[0..n]) |*w, off| {
-        if (off) continue;
-        const c: ?wheel.Contact = if (w.contact) .{ .wear_multiple = g.materials[w.contact_surface].wear_multiple, .dirt_buildup = g.materials[w.contact_surface].dirt_buildup } else null;
-        if (wheel.suspensionNew(w, c, s.damage.wear, s.speed, s.setup.heat, s.body.rows, dt, rate)) landed = true;
+    for (state.wheels[0..count], state.damage.detached[0..count]) |*wheel, detached| {
+        if (detached) continue;
+        const contact: ?wheel_model.Contact = if (wheel.contact) .{ .wear_multiple = ground.materials[wheel.contact_surface].wear_multiple, .dirt_buildup = ground.materials[wheel.contact_surface].dirt_buildup } else null;
+        if (wheel_model.suspensionNew(wheel, contact, state.damage.wear, state.speed, state.setup.heat, state.body.rows, dt, rate)) landed = true;
     }
-    if (landed) s.landed = 1;
+    if (landed) state.landed = 1;
 }
 
 // everything SuspensionSystem::update reads outside the suspension
-fn vehicle(s: *State) suspension.Vehicle {
-    const t = s.transmission;
-    const c = s.setup.clutch;
+fn vehicle(state: *State) suspension.Vehicle {
+    const transmission = state.transmission;
+    const clutch = state.setup.clutch;
     return .{
-        .body = &s.body,
+        .body = &state.body,
         .car = .{
-            .mass = s.body.mass,
-            .speed = s.speed,
-            .up = s.body.rows[1],
-            .body = s.world_body,
-            .assists = .{ .brake = s.brake, .handbrake = controls.get(s, .handbrake), .abs_control = s.aids.abs_control, .abs_level = s.aids.abs_level, .abs_strength = s.aids.abs_strength },
-            .camber = s.setup.camber,
-            .start_velocity = s.start.vel,
+            .mass = state.body.mass,
+            .speed = state.speed,
+            .up = state.body.rows[1],
+            .body = state.world_body,
+            .assists = .{ .brake = state.brake, .handbrake = controls.get(state, .handbrake), .abs_control = state.aids.abs_control, .abs_level = state.aids.abs_level, .abs_strength = state.aids.abs_strength },
+            .camber = state.setup.camber,
+            .start_velocity = state.start.vel,
         },
-        .springs = s.springs,
+        .springs = state.springs,
         .traction = .{
-            .auto_gearbox = t.auto_gearbox,
-            .upshift_cut = .{ c[0].off_throttle_up, c[1].off_throttle_up },
-            .upshift_ramp = .{ c[0].on_throttle_atc, c[1].on_throttle_atc },
-            .since_upshift = s.since_gear_up,
-            .manual_clutch = controls.get(s, .manual_clutch),
-            .final_clutch = controls.get(s, .final_clutch),
-            .strength = s.aids.atc_strength,
-            .control = s.aids.atc_control,
+            .auto_gearbox = transmission.auto_gearbox,
+            .upshift_cut = .{ clutch[0].off_throttle_up, clutch[1].off_throttle_up },
+            .upshift_ramp = .{ clutch[0].on_throttle_atc, clutch[1].on_throttle_atc },
+            .since_upshift = state.since_gear_up,
+            .manual_clutch = controls.get(state, .manual_clutch),
+            .final_clutch = controls.get(state, .final_clutch),
+            .strength = state.aids.atc_strength,
+            .control = state.aids.atc_control,
         },
         .controls = .{
-            .brake = s.brake,
-            .handbrake = controls.get(s, .handbrake),
-            .steering = s.steering,
-            .clutch = controls.get(s, .final_clutch),
-            .handbrake_strength = s.setup.handbrake_strength,
-            .stability = s.stability,
-            .esp_strength = s.aids.esp_strength,
-            .brake_scale = s.damage.brake_scale,
-            .altitude = s.altitude,
-            .sea_level_raw = s.sea_level_raw,
+            .brake = state.brake,
+            .handbrake = controls.get(state, .handbrake),
+            .steering = state.steering,
+            .clutch = controls.get(state, .final_clutch),
+            .handbrake_strength = state.setup.handbrake_strength,
+            .stability = state.stability,
+            .esp_strength = state.aids.esp_strength,
+            .brake_scale = state.damage.brake_scale,
+            .altitude = state.altitude,
+            .sea_level_raw = state.sea_level_raw,
         },
         .gearbox = .{
-            .ratios = t.ratios,
-            .previous = t.previous,
-            .gear = t.gear,
-            .auto_clutch = t.auto_clutch,
-            .seamless = t.seamless,
-            .since_change = t.since_change,
-            .shift_time = t.shift_time,
-            .clutch_delay = .{ c[0].clutch_delay, c[1].clutch_delay },
+            .ratios = transmission.ratios,
+            .previous = transmission.previous,
+            .gear = transmission.gear,
+            .auto_clutch = transmission.auto_clutch,
+            .seamless = transmission.seamless,
+            .since_change = transmission.since_change,
+            .shift_time = transmission.shift_time,
+            .clutch_delay = .{ clutch[0].clutch_delay, clutch[1].clutch_delay },
         },
-        .start = s.start,
-        .end = s.end,
-        .tyre_burst = s.damage.burst,
-        .roll_centre = s.setup.roll_centre,
-        .drivetrain = &s.drivetrain,
-        .side = &s.side,
-        .engine = &s.engine,
-        .motion = .{ .up = s.body.rows[1], .forward = s.body.rows[2], .velocity = s.start.vel, .gear = t.gear },
+        .start = state.start,
+        .end = state.end,
+        .tyre_burst = state.damage.burst,
+        .roll_centre = state.setup.roll_centre,
+        .drivetrain = &state.drivetrain,
+        .side = &state.side,
+        .engine = &state.engine,
+        .motion = .{ .up = state.body.rows[1], .forward = state.body.rows[2], .velocity = state.start.vel, .gear = transmission.gear },
     };
 }
 
 // car+0x4c: counts up while the engine runs below 0.8 idle, down otherwise
-fn stallTimer(s: *State, dt: f32) void {
-    const e = s.engine;
-    const x = (if (0.8 * e.idle > math.minss(e.rate, 1.1 * e.rev_limit)) dt else -dt) + s.stall_timer;
-    s.stall_timer = if (x > 2) 2 else math.maxss(x, 0);
+fn stallTimer(state: *State, dt: f32) void {
+    const engine = state.engine;
+    const timer = (if (0.8 * engine.idle > math.minss(engine.rate, 1.1 * engine.rev_limit)) dt else -dt) + state.stall_timer;
+    state.stall_timer = if (timer > 2) 2 else math.maxss(timer, 0);
 }
 
 // 0xefa360 Car::updateSurfaceEffects: a rough surface kicks the body's spin at random above 8 m/s
-pub fn surfaceEffects(s: *State, dt: f32, g: ground.Ground) void {
-    const n = s.wheel_count;
-    if (n == 0) return;
+pub fn surfaceEffects(state: *State, dt: f32, ground: ground_model.Ground) void {
+    const count = state.wheel_count;
+    if (count == 0) return;
     var rough: f32 = 0;
-    for (s.wheels[0..n]) |w| {
-        if (w.contact) rough = rough + g.materials[w.contact_surface].roughness;
+    for (state.wheels[0..count]) |wheel| {
+        if (wheel.contact) rough = rough + ground.materials[wheel.contact_surface].roughness;
     }
-    if (!(rough > 0) or !(s.speed > 8)) return;
-    const f = rough / @as(f32, @floatFromInt(n)) * ((s.speed - 8) / 12);
-    const chance = math.truncate((dt * 6 + dt * 6) * f * 256);
-    if (chance <= @as(i32, @intCast(engine.random(&s.engine.random) & 0xff))) return;
-    for (0..3) |k| {
-        const r: f32 = @floatFromInt(engine.random(&s.engine.random) & 0xff);
-        s.body.angvel[k] = (r - 128) * 0.0078125 * 0.05 * f + s.body.angvel[k];
+    if (!(rough > 0) or !(state.speed > 8)) return;
+    const roughness_factor = rough / @as(f32, @floatFromInt(count)) * ((state.speed - 8) / 12);
+    const chance = math.truncate((dt * 6 + dt * 6) * roughness_factor * 256);
+    if (chance <= @as(i32, @intCast(engine_model.random(&state.engine.random) & 0xff))) return;
+    for (0..3) |axis| {
+        const random_byte: f32 = @floatFromInt(engine_model.random(&state.engine.random) & 0xff);
+        state.body.angvel[axis] = (random_byte - 128) * 0.0078125 * 0.05 * roughness_factor + state.body.angvel[axis];
     }
 }
 
 // the smoothed skidding (sound and marks) toward the skidding
 fn smoothSkidding(wheels: []suspension.Wheel, dt: f32) void {
-    const k = 10 * dt;
-    const f = if (k < 1) k else 1;
-    const keep: f32 = if (1 > k) 1 - k else 0;
-    for (wheels) |*w| {
-        w.smoothed_amount = w.smoothed_amount * keep + w.skidding[2] * f;
-        w.smoothed_skidding[0] = w.smoothed_skidding[0] * keep + w.skidding[0] * f;
-        w.smoothed_skidding[1] = w.smoothed_skidding[1] * keep + w.skidding[1] * f;
+    const rate = 10 * dt;
+    const blend = if (rate < 1) rate else 1;
+    const keep: f32 = if (1 > rate) 1 - rate else 0;
+    for (wheels) |*wheel| {
+        wheel.smoothed_amount = wheel.smoothed_amount * keep + wheel.skidding[2] * blend;
+        wheel.smoothed_skidding[0] = wheel.smoothed_skidding[0] * keep + wheel.skidding[0] * blend;
+        wheel.smoothed_skidding[1] = wheel.smoothed_skidding[1] * keep + wheel.skidding[1] * blend;
     }
 }
 
 // the wheel's rotation angle, wrapped to +-4 pi
-fn turnWheel(w: *suspension.Wheel, dt: f32) void {
-    const a0 = w.rotation_angle[0];
-    w.rotation_angle = .{ a0, a0, a0 };
-    var a = w.rotation_rate * dt + a0;
-    if (a > 12.566371) {
-        a = a - 25.132742;
-    } else if (-12.566371 > a) {
-        a = a + 25.132742;
+fn turnWheel(wheel: *suspension.Wheel, dt: f32) void {
+    const start = wheel.rotation_angle[0];
+    wheel.rotation_angle = .{ start, start, start };
+    var angle = wheel.rotation_rate * dt + start;
+    if (angle > 12.566371) {
+        angle = angle - 25.132742;
+    } else if (-12.566371 > angle) {
+        angle = angle + 25.132742;
     }
-    w.rotation_angle[0] = a;
+    wheel.rotation_angle[0] = angle;
 }
 
 // on a rigid axle the two wheels lean with their height difference
-fn lockedAxles(s: *State) void {
-    for ([2]usize{ 0, 2 }, [2]u32{ 1, 2 }) |i, bit| {
-        if (s.locked_axles & bit == 0) continue;
-        const a, const b = .{ &s.wheels[i], &s.wheels[i + 1] };
-        const lean = math.atan((a.height - b.height) / (a.rest_position[0] - b.rest_position[0]));
-        b.camber = lean;
-        a.camber = -lean;
+fn lockedAxles(state: *State) void {
+    for ([2]usize{ 0, 2 }, [2]u32{ 1, 2 }) |wheel_index, bit| {
+        if (state.locked_axles & bit == 0) continue;
+        const first, const second = .{ &state.wheels[wheel_index], &state.wheels[wheel_index + 1] };
+        const lean = math.atan((first.height - second.height) / (first.rest_position[0] - second.rest_position[0]));
+        second.camber = lean;
+        first.camber = -lean;
     }
 }
 
 // W+0x18c: the ground normal's lean toward the car's up, within the up-forward plane
-fn cosUp(n: [4]f32, rows: [4][4]f32) f32 {
+fn cosUp(normal: [4]f32, rows: [4][4]f32) f32 {
     const up: V4 = rows[1];
     const forward: V4 = rows[2];
-    const a = dot4(up, n);
-    const p = splat(a) * up + splat(dot4(n, forward)) * forward;
-    const c = a / @sqrt(dot4(p, p));
-    return if (c > 1) 1 else math.maxss(c, 0);
+    const along_up = dot4(up, normal);
+    const projection = splat(along_up) * up + splat(dot4(normal, forward)) * forward;
+    const cosine = along_up / @sqrt(dot4(projection, projection));
+    return if (cosine > 1) 1 else math.maxss(cosine, 0);
 }

@@ -1,62 +1,62 @@
 // glibc's float libm as the emulator runs it: in f64, rounded once to f32
 const std = @import("std");
 
-// SSE maxss: a unless b is larger; NaN in either gives b
-pub fn maxss(a: f32, b: f32) f32 {
-    return if (a > b) a else b;
+// SSE maxss: first unless second is larger; NaN in either gives b
+pub fn maxss(first: f32, second: f32) f32 {
+    return if (first > second) first else second;
 }
 
 // 1, -1 or 0 (also for NaN), as the game's mask code builds it
-pub fn sign(x: f32) f32 {
-    return if (x > 0) 1 else if (x < 0) -1 else 0;
+pub fn sign(value: f32) f32 {
+    return if (value > 0) 1 else if (value < 0) -1 else 0;
 }
 
-pub fn pow(x: f32, y: f32) f32 {
-    return @floatCast(std.math.pow(f64, x, y));
+pub fn pow(base: f32, exponent: f32) f32 {
+    return @floatCast(std.math.pow(f64, base, exponent));
 }
 
-pub fn log(x: f32) f32 {
-    return @floatCast(@log(@as(f64, x)));
+pub fn log(value: f32) f32 {
+    return @floatCast(@log(@as(f64, value)));
 }
 
-pub fn atan(x: f32) f32 {
-    return @floatCast(std.math.atan(@as(f64, x)));
+pub fn atan(value: f32) f32 {
+    return @floatCast(std.math.atan(@as(f64, value)));
 }
 
-pub fn atan2(y: f32, x: f32) f32 {
-    return @floatCast(std.math.atan2(@as(f64, y), @as(f64, x)));
+pub fn atan2(opposite: f32, adjacent: f32) f32 {
+    return @floatCast(std.math.atan2(@as(f64, opposite), @as(f64, adjacent)));
 }
 
-pub fn cos(x: f32) f32 {
-    return @floatCast(@cos(@as(f64, x)));
+pub fn cos(value: f32) f32 {
+    return @floatCast(@cos(@as(f64, value)));
 }
 
-pub fn sin(x: f32) f32 {
-    return @floatCast(@sin(@as(f64, x)));
+pub fn sin(value: f32) f32 {
+    return @floatCast(@sin(@as(f64, value)));
 }
 
-pub fn tan(x: f32) f32 {
-    return @floatCast(@tan(@as(f64, x)));
+pub fn tan(value: f32) f32 {
+    return @floatCast(@tan(@as(f64, value)));
 }
 
-pub fn asin(x: f32) f32 {
-    return @floatCast(std.math.asin(@as(f64, x)));
+pub fn asin(value: f32) f32 {
+    return @floatCast(std.math.asin(@as(f64, value)));
 }
 
-pub fn acos(x: f32) f32 {
-    return @floatCast(std.math.acos(@as(f64, x)));
+pub fn acos(value: f32) f32 {
+    return @floatCast(std.math.acos(@as(f64, value)));
 }
 
-// SSE minss: a unless b is smaller; NaN in either gives b
-pub fn minss(a: f32, b: f32) f32 {
-    return if (a < b) a else b;
+// SSE minss: first unless second is smaller; NaN in either gives b
+pub fn minss(first: f32, second: f32) f32 {
+    return if (first < second) first else second;
 }
 
-pub fn exp(x: f32) f32 {
-    return @floatCast(@exp(@as(f64, x)));
+pub fn exp(value: f32) f32 {
+    return @floatCast(@exp(@as(f64, value)));
 }
 
 // cvttss2si: NaN and out of range give 0x80000000
-pub fn truncate(x: f32) i32 {
-    return if (x > -0x1p31 and x < 0x1p31) @intFromFloat(x) else std.math.minInt(i32);
+pub fn truncate(value: f32) i32 {
+    return if (value > -0x1p31 and value < 0x1p31) @intFromFloat(value) else std.math.minInt(i32);
 }
