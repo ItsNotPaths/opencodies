@@ -1,0 +1,95 @@
+# Scene standard (draft, 2026-12-02)
+
+One way to store and draw a game's world, shared by rb-rowser, openwavu and opencodies (gravl.party).
+It has three parts:
+
+1. **Asset files**: what an importer writes. glTF 2.0 and DDS.
+2. **Level**: what a sim reads. Triangles, surface codes and markers.
+3. **Frame scene**: what a presenter sends to a renderer each frame. Plain data, the whole scene every time.
+
+The renderer keeps no game state: only loaded assets, and the last two scenes for blending. The same
+frame scene drives the native host (openwavu, the raylib demo) and the web host (three.js).
+
+## 1. Asset files
+
+- `.glb`, glTF 2.0. Metres, Y up, right handed. A car faces +Z.
+- Code finds a glb node by its **name**, never by its index. Names are unique in a file. Re-exports
+  keep names, so code keeps working.
+- Textures are `textures/<owner>/<name>.dds`: the game's bytes as stored. A material points at its DDS
+  through `MSFT_texture_dds` with a relative uri (as openwavu does now). The web build adds a KTX2 copy
+  of each through `KHR_texture_basisu`; the importer never writes KTX2.
+- Texture sets (RBR's dry, damp and wet): `KHR_materials_variants`. One variant per set, by name.
+- Vertex colours: `COLOR_0`; values can pass 1. Lightmap or second UV: `TEXCOORD_1`.
+- Objects that repeat (trees, poles, stones): `EXT_mesh_gpu_instancing`.
+- Nodes that start hidden (broken props, alternates): `KHR_node_visibility`. This replaces openwavu's
+  `_DRWOFF_` name rule.
+- Game data the standard has no field for: `extras.<game>` on the node or material
+  (openwavu's `extras.tk5_passes` fits this).
+- The same input gives the same bytes.
+
+### Car
+
+One glb per car. The root is `car`. The sim's view drives these nodes by name:
+
+| node | moved by |
+| --- | --- |
+| `body` | the car's pose (the root) |
+| `wheel_front_left`, `wheel_front_right`, `wheel_rear_left`, `wheel_rear_right` | wheel travel, steer, spin |
+| `steering_wheel` | steering |
+| hinged and loose parts (doors, bonnet, bumpers) | damage; names from the game |
+
+### Stage
+
+A stage is too big for one file (RBR's `.lbs` is about 26 MB). It is split the way the game splits it,
+one glb per piece, with an index that lists the pieces and their bounds:
+
+```
+stages/<stage>/index.json        pieces: name, file, bounds; markers
+stages/<stage>/<piece>.glb
+stages/<stage>/collision.glb     the level (below)
+```
+
+## 2. Level
+
+What a sim needs from a stage. The sim never reads files: the host reads the level and hands the sim
+plain arrays (`load_level(corners, codes)`, as opencodies' `sim_load_mesh`).
+
+- `collision.glb`: triangles only. Each primitive's material name is a 4 byte surface code (`GRVL`),
+  the same codes as opencodies.
+- Markers are nodes with `extras.marker`: `start`, `split`, `finish`, `driveline`.
+- Surfaces: one table per game, code to parameters. The sim reads it with the car.
+
+## 3. Frame scene
+
+Plain data in one block (`scene/scene.odin`). It builds on openwavu's `ow_scene.h` (version 2), with three changes:
+it uses glTF's names and units, it finds parts by name, and no 0 or empty value stands for something else.
+
+- **Header**: version, then the size of each struct as the sender built it. Fields are only ever added at
+  the end of a struct, so a renderer reads old and new senders alike.
+- **Camera**: a transform (it looks down its -Z, as a glTF camera node), vertical field of view, near and
+  far distance.
+- **Lights**: `KHR_lights_punctual` kinds: directional, point, spot. Colour, intensity, a range kind
+  (unlimited or limited) and a range.
+- **Fog**: a kind (none or linear), colour, start, end.
+- **Nodes**: an identifier that matches the node across frames, an asset, a transform, a variant
+  (the asset's default or a named one), a pose (rest or bones), a clip (none or playing, with its time),
+  flags and a class (gameplay or scenery).
+- **Part overrides**: per node, a list of (glb node name, visibility, transform). The visibility is the
+  asset's default, shown or hidden. The transform is the asset's default or a local one. Wheels, doors
+  and broken props use these.
+
+Assets come and go with their own verbs: `asset_load(path) -> identifier`, `asset_release(identifier)`,
+`asset_state(identifier) -> loading | ready | failed`. A node whose asset is not ready draws nothing.
+
+Blending (openwavu's rule): the renderer blends the newest two scenes by node identifier. Transforms,
+bones, camera and clip times blend. A node with the `No_Blend` flag snaps.
+
+Not in version 1, added when openwavu moves over: material overrides (tint, texture swap, shader) and
+effects. Both come over from `ow_scene.h` as they are.
+
+## Open questions
+
+- Does three.js load `KHR_node_visibility` and `KHR_materials_variants` from a glb, or do we add the plugin?
+- How RBR splits a stage inside `.lbs` and `.trk`. That split decides the pieces.
+- The surface table's file format. openwavu keeps numbers in SQLite, opencodies in ZON. JSON reads
+  everywhere (Odin, JS, Zig).
