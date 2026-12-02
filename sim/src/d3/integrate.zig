@@ -1,8 +1,8 @@
 const std = @import("std");
-const body = @import("../shared/body.zig");
+const body_model = @import("../shared/body.zig");
 const vec = @import("../shared/vec.zig");
-const Body = body.Body;
-const State = body.State;
+const Body = body_model.Body;
+const State = body_model.State;
 const V3 = vec.V3;
 const splat = vec.splat;
 const dot = vec.dot;
@@ -30,25 +30,25 @@ pub const Forces = struct {
 const ImpulseSum = std.meta.FieldEnum(Impulse);
 
 // 0x7f56d0: the pose from the weighted sums, the velocity from the full sums
-pub fn step(b: Body, s: State, f: Forces, dt: f32) State {
-    const moved = body.advance(withImpulses(b, s, f, .weighted), dt);
-    var out = withImpulses(b, s, f, .full);
-    out.pos = moved.pos + splat(dt) * f.accel * splat(dt * 0.5);
-    out.axes = moved.axes;
-    out.vel += splat(dt) * f.accel;
-    out.angvel += splat(dt) * f.ang_accel; // no rotation term for alpha
-    return out;
+pub fn step(body: Body, state: State, forces: Forces, dt: f32) State {
+    const moved = body_model.advance(withImpulses(body, state, forces, .weighted), dt);
+    var result = withImpulses(body, state, forces, .full);
+    result.pos = moved.pos + splat(dt) * forces.accel * splat(dt * 0.5);
+    result.axes = moved.axes;
+    result.vel += splat(dt) * forces.accel;
+    result.angvel += splat(dt) * forces.ang_accel; // no rotation term for alpha
+    return result;
 }
 
-fn withImpulses(b: Body, s: State, f: Forces, comptime sum: ImpulseSum) State {
-    const tyre: Body = .{ .mass = b.mass, .inertia = f.tyre_inertia };
-    var out = s;
-    for (f.contacts) |c| {
-        const arm = c.point - s.pos;
-        body.applyImpulse(&out, b, @field(c.suspension, @tagName(sum)), arm);
-        body.applyImpulse(&out, tyre, @field(c.lateral, @tagName(sum)), arm);
-        body.applyImpulse(&out, tyre, @field(c.longitudinal, @tagName(sum)), arm);
-        body.applyImpulse(&out, b, @field(c.across, @tagName(sum)), arm);
+fn withImpulses(body: Body, state: State, forces: Forces, comptime sum: ImpulseSum) State {
+    const tyre: Body = .{ .mass = body.mass, .inertia = forces.tyre_inertia };
+    var result = state;
+    for (forces.contacts) |contact| {
+        const arm = contact.point - state.pos;
+        body_model.applyImpulse(&result, body, @field(contact.suspension, @tagName(sum)), arm);
+        body_model.applyImpulse(&result, tyre, @field(contact.lateral, @tagName(sum)), arm);
+        body_model.applyImpulse(&result, tyre, @field(contact.longitudinal, @tagName(sum)), arm);
+        body_model.applyImpulse(&result, body, @field(contact.across, @tagName(sum)), arm);
     }
-    return out;
+    return result;
 }

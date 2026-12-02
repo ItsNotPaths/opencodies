@@ -14,106 +14,106 @@ const hub_mass: f32 = 30; // 0xe7683c
 pub const Geometry = struct { mount: V3, axis: V3, lat: V3, lon: V3 };
 
 // 0x7e61f0; the mount is the bottom of the wheel at travel 0
-pub fn geometry(s: body.State, p: Wheel, steer: f32) Geometry {
-    const c = @sqrt(1 - steer * steer);
-    const a = s.axes;
-    const local = p.rest_position - V3{ 0, p.radius, 0 };
+pub fn geometry(state: body.State, fitted: Wheel, steer: f32) Geometry {
+    const cosine = @sqrt(1 - steer * steer);
+    const axes = state.axes;
+    const local = fitted.rest_position - V3{ 0, fitted.radius, 0 };
     return .{
-        .mount = (s.pos + a[1] * splat(local[1])) + (a[2] * splat(local[2]) + a[0] * splat(local[0])),
-        .axis = vec.toWorld(a, p.spring_axis),
-        .lat = vec.toWorld(a, .{ c, 0, -steer }),
-        .lon = vec.toWorld(a, .{ steer, 0, c }),
+        .mount = (state.pos + axes[1] * splat(local[1])) + (axes[2] * splat(local[2]) + axes[0] * splat(local[0])),
+        .axis = vec.toWorld(axes, fitted.spring_axis),
+        .lat = vec.toWorld(axes, .{ cosine, 0, -steer }),
+        .lon = vec.toWorld(axes, .{ steer, 0, cosine }),
     };
 }
 
-pub fn contactPoint(g: Geometry, travel: f32) V3 {
-    return g.mount + g.axis * splat(travel);
+pub fn contactPoint(wheel_geometry: Geometry, travel: f32) V3 {
+    return wheel_geometry.mount + wheel_geometry.axis * splat(travel);
 }
 
 // 0x7fc7d0: fast/slow rebound past the zone, softened by edamp while the body lifts off a drooping wheel
-pub fn reboundRatio(car: Car, p: Wheel, grounded: bool, axis_speed: f32, travel_rate: f32) f32 {
-    const f = if (grounded and axis_speed > 0.25 and travel_rate <= -p.rebound_zone.?) 1 - (car.rebound_relief orelse 0) else 1;
-    return ((1 - f) * p.slow_rebound + p.fast_rebound.? * f) / p.slow_rebound;
+pub fn reboundRatio(car: Car, fitted: Wheel, grounded: bool, axis_speed: f32, travel_rate: f32) f32 {
+    const factor = if (grounded and axis_speed > 0.25 and travel_rate <= -fitted.rebound_zone.?) 1 - (car.rebound_relief orelse 0) else 1;
+    return ((1 - factor) * fitted.slow_rebound + fitted.fast_rebound.? * factor) / fitted.slow_rebound;
 }
 
 pub const Impulses = struct { suspension: [4]f32, tyre: [4]f32 };
 
 // 0x7e64a0 D-H: external acceleration, spring, damper, anti-roll, travel limits, tyre contact
-pub fn substep(car: Car, ws: *[4]WheelStep, h: f32, frac: f32) Impulses {
-    const axle_mean = [2]f32{ (ws[0].travel + ws[1].travel) * 0.5, (ws[2].travel + ws[3].travel) * 0.5 };
-    var out: Impulses = undefined;
-    for (ws, car.wheels, 0..) |*w, p, i| {
-        w.axis_speed += w.axis_accel * h;
-        w.travel_rate = w.travel_rate - w.axis_accel * h - 9.81 * w.axis[1] * h;
-        out.suspension[i] = strutForce(p, w.*, axle_mean[i / 2]) * h;
+pub fn substep(car: Car, wheel_steps: *[4]WheelStep, substep_length: f32, frac: f32) Impulses {
+    const axle_mean = [2]f32{ (wheel_steps[0].travel + wheel_steps[1].travel) * 0.5, (wheel_steps[2].travel + wheel_steps[3].travel) * 0.5 };
+    var result: Impulses = undefined;
+    for (wheel_steps, car.wheels, 0..) |*wheel_step, fitted, wheel_index| {
+        wheel_step.axis_speed += wheel_step.axis_accel * substep_length;
+        wheel_step.travel_rate = wheel_step.travel_rate - wheel_step.axis_accel * substep_length - 9.81 * wheel_step.axis[1] * substep_length;
+        result.suspension[wheel_index] = strutForce(fitted, wheel_step.*, axle_mean[wheel_index / 2]) * substep_length;
     }
-    for (ws) |*w| w.travel += h * w.travel_rate;
-    for (out.suspension, 0..) |j, i| {
-        ws[i].suspension.add(j, frac);
-        push(ws, i, j);
-        ws[i].travel_rate -= j / hub_mass;
+    for (wheel_steps) |*wheel_step| wheel_step.travel += substep_length * wheel_step.travel_rate;
+    for (result.suspension, 0..) |impulse, wheel_index| {
+        wheel_steps[wheel_index].suspension.add(impulse, frac);
+        push(wheel_steps, wheel_index, impulse);
+        wheel_steps[wheel_index].travel_rate -= impulse / hub_mass;
     }
-    for (0..ws.len) |i| out.tyre[i] = tyreContact(car, ws, i, h, frac);
-    return out;
+    for (0..wheel_steps.len) |wheel_index| result.tyre[wheel_index] = tyreContact(car, wheel_steps, wheel_index, substep_length, frac);
+    return result;
 }
 
-pub fn strutForce(p: Wheel, w: WheelStep, axle_mean: f32) f32 {
-    const v = w.travel_rate;
-    const post_zone = p.fast_bump.? / p.slow_bump;
-    const damper = if (v <= 0)
-        p.slow_rebound * (if (p.rebound_zone.? < -v) w.rebound_ratio - (p.rebound_zone.? / v) * (1 - w.rebound_ratio) else 1)
+pub fn strutForce(fitted: Wheel, wheel_step: WheelStep, axle_mean: f32) f32 {
+    const rate = wheel_step.travel_rate;
+    const post_zone = fitted.fast_bump.? / fitted.slow_bump;
+    const damper = if (rate <= 0)
+        fitted.slow_rebound * (if (fitted.rebound_zone.? < -rate) wheel_step.rebound_ratio - (fitted.rebound_zone.? / rate) * (1 - wheel_step.rebound_ratio) else 1)
     else
-        p.slow_bump * (if (p.bump_zone.? < v) (p.bump_zone.? / v) * (1 - post_zone) + post_zone else 1);
-    const s = p.spring.linear;
-    const spring = @max(0, s.rate * (w.travel - s.preload));
-    return (w.travel - axle_mean) * p.anti_roll + (damper * v + spring);
+        fitted.slow_bump * (if (fitted.bump_zone.? < rate) (fitted.bump_zone.? / rate) * (1 - post_zone) + post_zone else 1);
+    const linear = fitted.spring.linear;
+    const spring = @max(0, linear.rate * (wheel_step.travel - linear.preload));
+    return (wheel_step.travel - axle_mean) * fitted.anti_roll + (damper * rate + spring);
 }
 
 // impulse j along the axis of wheel i, seen by the body at every wheel
-fn push(ws: *[4]WheelStep, i: usize, j: f32) void {
-    for (ws, ws[i].rows(.axis).axis) |*w, g| {
-        w.axis_speed += j * g;
-        w.travel_rate -= j * g;
+fn push(wheel_steps: *[4]WheelStep, wheel_index: usize, impulse: f32) void {
+    for (wheel_steps, wheel_steps[wheel_index].rows(.axis).axis) |*wheel_step, response| {
+        wheel_step.axis_speed += impulse * response;
+        wheel_step.travel_rate -= impulse * response;
     }
 }
 
-fn tyreContact(car: Car, ws: *[4]WheelStep, i: usize, h: f32, frac: f32) f32 {
-    const p = car.wheels[i];
-    const w = &ws[i];
-    w.ground = (w.ground - w.axis_speed * h) + w.ground_rate * h;
-    limitTravel(ws, i, p.bump_stop_height, 1, frac);
-    limitTravel(ws, i, p.min_height, -1, frac);
-    const pen = w.ground - w.travel;
-    if (pen < 0) return 0;
-    w.touched = true;
-    const inv_mass = 1 / hub_mass;
-    const cap = car.mass * 9.81 * h * 7.5; // 0xefe53c
-    const closing = (w.ground_rate - w.axis_speed) - w.travel_rate;
-    var j = std.math.clamp((p.tyre_damping.? * closing + p.tyre_spring.? * pen) * h, 0, cap);
-    w.travel_rate += inv_mass * j;
-    if (p.tyre_depth.? < pen) {
-        w.travel = w.ground - p.tyre_depth.?;
-        var rigid = if (closing > 0) closing / (inv_mass + w.bottoming[i]) else 0;
-        if (cap < j + rigid) rigid = cap - j;
+fn tyreContact(car: Car, wheel_steps: *[4]WheelStep, wheel_index: usize, substep_length: f32, frac: f32) f32 {
+    const fitted = car.wheels[wheel_index];
+    const wheel_step = &wheel_steps[wheel_index];
+    wheel_step.ground = (wheel_step.ground - wheel_step.axis_speed * substep_length) + wheel_step.ground_rate * substep_length;
+    limitTravel(wheel_steps, wheel_index, fitted.bump_stop_height, 1, frac);
+    limitTravel(wheel_steps, wheel_index, fitted.min_height, -1, frac);
+    const penetration = wheel_step.ground - wheel_step.travel;
+    if (penetration < 0) return 0;
+    wheel_step.touched = true;
+    const inverse_mass = 1 / hub_mass;
+    const impulse_limit = car.mass * 9.81 * substep_length * 7.5; // 0xefe53c
+    const closing = (wheel_step.ground_rate - wheel_step.axis_speed) - wheel_step.travel_rate;
+    var impulse = std.math.clamp((fitted.tyre_damping.? * closing + fitted.tyre_spring.? * penetration) * substep_length, 0, impulse_limit);
+    wheel_step.travel_rate += inverse_mass * impulse;
+    if (fitted.tyre_depth.? < penetration) {
+        wheel_step.travel = wheel_step.ground - fitted.tyre_depth.?;
+        var rigid = if (closing > 0) closing / (inverse_mass + wheel_step.bottoming[wheel_index]) else 0;
+        if (impulse_limit < impulse + rigid) rigid = impulse_limit - impulse;
         if (rigid > 0) {
-            w.travel_rate += rigid * inv_mass;
-            for (ws, w.bottoming) |*o, g| o.ground_rate -= g * rigid;
-            j += rigid;
-            w.tyre_normal.add(rigid, frac); // counted twice in the full sum, like D3
+            wheel_step.travel_rate += rigid * inverse_mass;
+            for (wheel_steps, wheel_step.bottoming) |*other, response| other.ground_rate -= response * rigid;
+            impulse += rigid;
+            wheel_step.tyre_normal.add(rigid, frac); // counted twice in the full sum, like D3
         }
     }
-    w.tyre_normal.full += j;
-    return j;
+    wheel_step.tyre_normal.full += impulse;
+    return impulse;
 }
 
 // bump stop: clamp the travel and stop the hub with a rigid impulse
-fn limitTravel(ws: *[4]WheelStep, i: usize, limit: f32, side: f32, frac: f32) void {
-    const w = &ws[i];
-    if ((w.travel - limit) * side <= 0) return;
-    w.travel = limit;
-    if (w.travel_rate * side <= 0) return;
-    const j = w.travel_rate / (1 / hub_mass + w.rows(.axis).axis[i]);
-    w.suspension.add(j, frac);
-    push(ws, i, j);
-    w.travel_rate = 0;
+fn limitTravel(wheel_steps: *[4]WheelStep, wheel_index: usize, limit: f32, side: f32, frac: f32) void {
+    const wheel_step = &wheel_steps[wheel_index];
+    if ((wheel_step.travel - limit) * side <= 0) return;
+    wheel_step.travel = limit;
+    if (wheel_step.travel_rate * side <= 0) return;
+    const impulse = wheel_step.travel_rate / (1 / hub_mass + wheel_step.rows(.axis).axis[wheel_index]);
+    wheel_step.suspension.add(impulse, frac);
+    push(wheel_steps, wheel_index, impulse);
+    wheel_step.travel_rate = 0;
 }

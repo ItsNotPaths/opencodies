@@ -24,15 +24,15 @@ pub const Car = struct {
 pub const Fit = extern struct { idle_rate: f32, eta: f32, drag: f32, rolling: f32, friction_torque: f32, friction_per_rate: f32, brake_torque: f32 };
 
 // the first 14 samples of a power curve; the curve holds its last value
-pub fn of(c: Dataset, fit: Fit) Car {
-    const curve = c.engine.curve.power;
+pub fn of(dataset: Dataset, fit: Fit) Car {
+    const curve = dataset.engine.curve.power;
     return .{
-        .mass = c.mass,
-        .wheel_radius = c.wheels[0].radius,
-        .wheel_inertia = 2 * (c.wheels[2].inertia + c.wheels[0].inertia),
-        .engine_inertia = c.engine.inertia,
+        .mass = dataset.mass,
+        .wheel_radius = dataset.wheels[0].radius,
+        .wheel_inertia = 2 * (dataset.wheels[2].inertia + dataset.wheels[0].inertia),
+        .engine_inertia = dataset.engine.inertia,
         .idle_rate = fit.idle_rate,
-        .gear_ratios = c.gearbox.ratios[1..6].*,
+        .gear_ratios = dataset.gearbox.ratios[1..6].*,
         .power_step = curve.step,
         .power = curve.table[0..14].*,
         .eta = fit.eta,
@@ -50,7 +50,7 @@ pub fn step(car: Car, input: Input, speed: f32, dt: f32) f32 {
 
 pub fn accel(car: Car, input: Input, speed: f32) f32 {
     const gear_radius = gearRadius(car, input.gear);
-    const engine = if (gear_radius) |gr| engineForce(car, input.throttle, speed, gr) else 0;
+    const engine = if (gear_radius) |radius| engineForce(car, input.throttle, speed, radius) else 0;
     const brake = input.brake * car.brake_torque / car.wheel_radius;
     const resistance = car.drag * speed * speed + car.rolling;
     return (engine - brake - resistance) / effectiveMass(car, gear_radius);
@@ -71,7 +71,7 @@ fn engineForce(car: Car, throttle: f32, speed: f32, gear_radius: f32) f32 {
 
 fn effectiveMass(car: Car, gear_radius: ?f32) f32 {
     const wheels = car.wheel_inertia / (car.wheel_radius * car.wheel_radius);
-    const engine = if (gear_radius) |gr| car.engine_inertia / (gr * gr) else 0;
+    const engine = if (gear_radius) |radius| car.engine_inertia / (radius * radius) else 0;
     return car.mass + wheels + engine;
 }
 

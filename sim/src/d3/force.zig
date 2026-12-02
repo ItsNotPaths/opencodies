@@ -10,7 +10,7 @@ const integrate = @import("integrate.zig");
 const ground = @import("../shared/ground.zig");
 const slowdown = @import("slowdown.zig");
 const steering = @import("steering.zig");
-const material = @import("../material.zig");
+const material_model = @import("../material.zig");
 const suspension = @import("suspension.zig");
 const tyre = @import("tyre.zig");
 const Input = @import("../sim.zig").Input;
@@ -65,9 +65,9 @@ pub const Sum = extern struct {
     full: f32 = 0,
     weighted: f32 = 0, // each substep impulse times the share of the step left after it
 
-    pub fn add(s: *Sum, j: f32, frac: f32) void {
-        s.full += j;
-        s.weighted += j * frac;
+    pub fn add(sum: *Sum, impulse: f32, frac: f32) void {
+        sum.full += impulse;
+        sum.weighted += impulse * frac;
     }
 };
 
@@ -95,8 +95,8 @@ pub const WheelStep = struct { // one wheel block of T = car+0x690
     anchor_rate: [2]f32,
     normal: V3, // ground
     softness: f32, // scales the slip angle at the peak
-    drag: material.Drag,
-    slowdown: material.Slowdown,
+    drag: material_model.Drag,
+    slowdown: material_model.Slowdown,
     spin_sum: f32,
     rebound_ratio: f32,
     mu: f32,
@@ -109,13 +109,13 @@ pub const WheelStep = struct { // one wheel block of T = car+0x690
     tyre_lon: Sum,
     visual_bump: f32, // the part of the bumps that moves only the drawn wheel
 
-    pub fn rows(w: WheelStep, dir: Dir) Response {
-        return w.response[@backingInt(dir)];
+    pub fn rows(wheel_step: WheelStep, dir: Dir) Response {
+        return wheel_step.response[@backingInt(dir)];
     }
 
-    pub fn turn(w: *WheelStep, dw: f32, radius: f32) void {
-        w.spin += dw;
-        w.lon_slip -= radius * dw;
+    pub fn turn(wheel_step: *WheelStep, spin_change: f32, radius: f32) void {
+        wheel_step.spin += spin_change;
+        wheel_step.lon_slip -= radius * spin_change;
     }
 };
 
@@ -135,179 +135,179 @@ pub const Step = struct {
 };
 
 // anchors under the contact patches, as after a reset
-pub fn rest(car: Car, s: *State) void {
-    for (&s.wheels, car.wheels) |*w, p| w.anchor = tyre.patchPoint(p, w.travel, s.body);
+pub fn rest(car: Car, state: *State) void {
+    for (&state.wheels, car.wheels) |*wheel, fitted| wheel.anchor = tyre.patchPoint(fitted, wheel.travel, state.body);
 }
 
 // 0x8007b0
-pub fn step(car: Car, s: *State, input: Input, g: ground.Ground, dt: f32) void {
-    const speed = vec.length(s.body.vel); // car+0x2404
-    s.time += dt;
-    s.air_yaw = tyre.airYaw(car, s.air_yaw, airborne(s.wheels), speed, dt);
-    steering.update(car, &s.wheels, input.steer, speed, dt);
-    var moved = s.body;
-    aero.apply(car, &moved, s.wheels, dt);
-    engine.react(car, &moved, &s.engine, s.wheels);
-    anchor(car, s, dt);
-    const n = @max(1, @as(usize, @intFromFloat(dt * 999.99994)));
-    const share = 1 / @as(f32, @floatFromInt(n));
-    const h = share * dt;
-    var st = setup(car, s, moved, input, g, speed, h, dt);
+pub fn step(car: Car, state: *State, input: Input, surface: ground.Ground, dt: f32) void {
+    const speed = vec.length(state.body.vel); // car+0x2404
+    state.time += dt;
+    state.air_yaw = tyre.airYaw(car, state.air_yaw, airborne(state.wheels), speed, dt);
+    steering.update(car, &state.wheels, input.steer, speed, dt);
+    var moved = state.body;
+    aero.apply(car, &moved, state.wheels, dt);
+    engine.react(car, &moved, &state.engine, state.wheels);
+    anchor(car, state, dt);
+    const count = @max(1, @as(usize, @intFromFloat(dt * 999.99994)));
+    const share = 1 / @as(f32, @floatFromInt(count));
+    const substep_length = share * dt;
+    var step_state = setup(car, state, moved, input, surface, speed, substep_length, dt);
     var frac: f32 = 1;
     const lengths = car.substep_jitter orelse &even;
-    for (0..n) |_| {
-        s.jitter = (s.jitter + 1) % @as(u32, @intCast(lengths.len));
-        substep(car, &st, lengths[s.jitter] * h, frac);
+    for (0..count) |_| {
+        state.jitter = (state.jitter + 1) % @as(u32, @intCast(lengths.len));
+        substep(car, &step_state, lengths[state.jitter] * substep_length, frac);
         frac -= share;
     }
-    finish(car, s, st, share, speed, dt);
+    finish(car, state, step_state, share, speed, dt);
 }
 
 // 0x928b30, the wheel draw update: once per frame, after the steps of the frame
-pub fn drawWheels(car: Car, s: *State) void {
-    for (&s.wheels, car.wheels) |*w, p| w.contact_offset = tyre.contactOffset(p, @min(w.lift + w.travel, 0.1)); // car+0x2560
+pub fn drawWheels(car: Car, state: *State) void {
+    for (&state.wheels, car.wheels) |*wheel, fitted| wheel.contact_offset = tyre.contactOffset(fitted, @min(wheel.lift + wheel.travel, 0.1)); // car+0x2560
 }
 
-pub fn anchor(car: Car, s: *State, dt: f32) void {
-    for (&s.wheels, car.wheels) |*w, p| tyre.anchor(p, w, s.body, dt);
+pub fn anchor(car: Car, state: *State, dt: f32) void {
+    for (&state.wheels, car.wheels) |*wheel, fitted| tyre.anchor(fitted, wheel, state.body, dt);
 }
 
 fn airborne(wheels: [4]Wheel) bool {
-    for (wheels) |w| if (w.contact) return false;
+    for (wheels) |wheel| if (wheel.contact) return false;
     return true;
 }
 
 // 0x7fd240 up to the substeps; s.body is the state before the force code, moved after it
-pub fn setup(car: Car, s: *State, moved: body.State, input: Input, g: ground.Ground, speed: f32, h: f32, dt: f32) Step {
-    const now = s.body;
+pub fn setup(car: Car, state: *State, moved: body.State, input: Input, surface: ground.Ground, speed: f32, substep_length: f32, dt: f32) Step {
+    const now = state.body;
     const predicted = body.advance(now, dt);
-    var st: Step = .{
+    var step_state: Step = .{
         .wheels = undefined,
         .accel = (moved.vel - now.vel) * splat(1 / dt),
         .ang_accel = (moved.angvel - now.angvel) * splat(1 / dt),
-        .tyre_inertia = tyre.inertia(car, speed, s.air_yaw),
-        .engine_torque = engine.torque(car, s.engine.mean, input.throttle, input.gear == 1 and dot(now.axes[2], now.vel) < 0),
-        .ratio = drivetrain.shift(car, &s.shift, input.gear, dt),
+        .tyre_inertia = tyre.inertia(car, speed, state.air_yaw),
+        .engine_torque = engine.torque(car, state.engine.mean, input.throttle, input.gear == 1 and dot(now.axes[2], now.vel) < 0),
+        .ratio = drivetrain.shift(car, &state.shift, input.gear, dt),
         .clutch_cap = drivetrain.clutchCap(car, input.gear, input.clutch),
         .clutch = input.clutch,
         .diff_throttle = drivetrain.diffThrottle(car, input.throttle),
-        .engine_rate = s.engine.rate,
+        .engine_rate = state.engine.rate,
         .engine_sum = 0,
         .handbrake = input.handbrake,
     };
-    for (&st.wheels, &s.wheels, car.wheels, 0..) |*w, *state, p, i| {
-        const geo = suspension.geometry(now, p, state.steer);
-        const point = suspension.contactPoint(geo, state.travel);
-        const axis_speed = dot(body.pointVelocity(moved, point), geo.axis);
-        const camber = tyre.camberGrip(p, now.axes, state.normal, state.contact);
-        const handbrake = input.handbrake and p.handbrake;
-        state.air = std.math.clamp(if (state.contact) state.air - dt else state.air + 2 * dt, 0, 1);
-        const next = suspension.geometry(predicted, p, state.steer);
-        const probe: ground.Probe = .{ .mount = next.mount, .axes = predicted.axes, .axis = next.axis, .air = state.air, .last = state.ground_reached, .ray_offset = state.ray_offset, .contact_offset = state.contact_offset };
-        const ahead = ground.query(car_.groundWheel(car, i), car.bumps.?, g, i, probe, s.time, speed);
-        if (ahead.material) |m| {
-            if (m.hardness) |hardness| state.softness = 1 / hardness;
+    for (&step_state.wheels, &state.wheels, car.wheels, 0..) |*wheel_step, *wheel_state, fitted, wheel_index| {
+        const geometry = suspension.geometry(now, fitted, wheel_state.steer);
+        const point = suspension.contactPoint(geometry, wheel_state.travel);
+        const axis_speed = dot(body.pointVelocity(moved, point), geometry.axis);
+        const camber = tyre.camberGrip(fitted, now.axes, wheel_state.normal, wheel_state.contact);
+        const handbrake = input.handbrake and fitted.handbrake;
+        wheel_state.air = std.math.clamp(if (wheel_state.contact) wheel_state.air - dt else wheel_state.air + 2 * dt, 0, 1);
+        const next = suspension.geometry(predicted, fitted, wheel_state.steer);
+        const probe: ground.Probe = .{ .mount = next.mount, .axes = predicted.axes, .axis = next.axis, .air = wheel_state.air, .last = wheel_state.ground_reached, .ray_offset = wheel_state.ray_offset, .contact_offset = wheel_state.contact_offset };
+        const ahead = ground.query(car_.groundWheel(car, wheel_index), car.bumps.?, surface, wheel_index, probe, state.time, speed);
+        if (ahead.material) |material| {
+            if (material.hardness) |hardness| wheel_state.softness = 1 / hardness;
         }
-        w.* = std.mem.zeroInit(WheelStep, .{
+        wheel_step.* = std.mem.zeroInit(WheelStep, .{
             .point = point,
-            .axis = geo.axis,
-            .lat = geo.lat,
-            .lon = geo.lon,
-            .travel = state.travel,
-            .travel_rate = state.travel_rate,
-            .axis_accel = (axis_speed - dot(body.pointVelocity(now, point), geo.axis)) * (1 / dt),
-            .ground = state.ground,
-            .spin = state.spin,
-            .carcass = state.carcass,
-            .anchor_rate = state.anchor_rate,
+            .axis = geometry.axis,
+            .lat = geometry.lat,
+            .lon = geometry.lon,
+            .travel = wheel_state.travel,
+            .travel_rate = wheel_state.travel_rate,
+            .axis_accel = (axis_speed - dot(body.pointVelocity(now, point), geometry.axis)) * (1 / dt),
+            .ground = wheel_state.ground,
+            .spin = wheel_state.spin,
+            .carcass = wheel_state.carcass,
+            .anchor_rate = wheel_state.anchor_rate,
             .normal = ahead.normal,
-            .softness = state.softness,
-            .drag = (if (ahead.material) |m| m.side_drag else null) orelse material.Drag{},
-            .slowdown = if (ahead.material) |m| m.slowdown else material.Slowdown{},
-            .rebound_ratio = suspension.reboundRatio(car, p, state.contact, axis_speed, state.travel_rate),
-            .mu = if (ahead.material) |m| mu(car, p, m.*, camber, ahead.normal, handbrake, speed) else 0,
-            .brake = ((if (handbrake) car_.handbrakeTorque(car) else 0) + p.max_brake_torque * input.brake) * h / p.inertia,
-            .abs = state.abs,
-            .visual_bump = if (ahead.material) |m| (1 - m.bumps.by_time.contact_share) * bumps.height(car.bumps.?, m.bumps.by_time, i, s.time, speed) else 0,
+            .softness = wheel_state.softness,
+            .drag = (if (ahead.material) |material| material.side_drag else null) orelse material_model.Drag{},
+            .slowdown = if (ahead.material) |material| material.slowdown else material_model.Slowdown{},
+            .rebound_ratio = suspension.reboundRatio(car, fitted, wheel_state.contact, axis_speed, wheel_state.travel_rate),
+            .mu = if (ahead.material) |material| gripCoefficient(car, fitted, material.*, camber, ahead.normal, handbrake, speed) else 0,
+            .brake = ((if (handbrake) car_.handbrakeTorque(car) else 0) + fitted.max_brake_torque * input.brake) * substep_length / fitted.inertia,
+            .abs = wheel_state.abs,
+            .visual_bump = if (ahead.material) |material| (1 - material.bumps.by_time.contact_share) * bumps.height(car.bumps.?, material.bumps.by_time, wheel_index, state.time, speed) else 0,
         });
-        state.ground = ahead.height;
-        state.normal = ahead.normal;
+        wheel_state.ground = ahead.height;
+        wheel_state.normal = ahead.normal;
     }
-    couple(car, now, &st.wheels);
-    for (&st.wheels, s.wheels) |*w, state| {
-        const tracked = w.ground != ground.none and state.ground != ground.none;
-        w.ground_rate = if (tracked) ((state.ground - w.ground) + w.axis_speed * dt) * (1 / dt) else 0;
+    couple(car, now, &step_state.wheels);
+    for (&step_state.wheels, state.wheels) |*wheel_step, wheel_state| {
+        const tracked = wheel_step.ground != ground.none and wheel_state.ground != ground.none;
+        wheel_step.ground_rate = if (tracked) ((wheel_state.ground - wheel_step.ground) + wheel_step.axis_speed * dt) * (1 / dt) else 0;
     }
-    return st;
+    return step_state;
 }
 
 // the coupling rows into the wheel blocks
-pub fn couple(car: Car, s: body.State, ws: *[4]WheelStep) void {
+pub fn couple(car: Car, state: body.State, wheel_steps: *[4]WheelStep) void {
     var frames: [4]coupling.Frame = undefined;
-    for (&frames, ws, car.wheels) |*f, w, p| f.* = .{ .point = w.point, .axis = w.axis, .lat = w.lat, .lon = w.lon, .normal = w.normal, .rolling = p.radius * w.spin };
-    for (ws, coupling.rows(car.rigid(), s, frames)) |*w, r| {
-        w.axis_speed = r.axis_speed;
-        w.lat_speed = r.lat_speed;
-        w.lon_slip = r.lon_slip;
-        w.response = r.response;
-        w.bottoming = r.bottoming;
+    for (&frames, wheel_steps, car.wheels) |*frame, wheel_step, fitted| frame.* = .{ .point = wheel_step.point, .axis = wheel_step.axis, .lat = wheel_step.lat, .lon = wheel_step.lon, .normal = wheel_step.normal, .rolling = fitted.radius * wheel_step.spin };
+    for (wheel_steps, coupling.rows(car.rigid(), state, frames)) |*wheel_step, row| {
+        wheel_step.axis_speed = row.axis_speed;
+        wheel_step.lat_speed = row.lat_speed;
+        wheel_step.lon_slip = row.lon_slip;
+        wheel_step.response = row.response;
+        wheel_step.bottoming = row.bottoming;
     }
 }
 
-fn mu(car: Car, p: CarWheel, m: material.Material, camber: f32, normal: V3, handbrake: bool, speed: f32) f32 {
+fn gripCoefficient(car: Car, fitted: CarWheel, material: material_model.Material, camber: f32, normal: V3, handbrake: bool, speed: f32) f32 {
     const held = if (handbrake) 1 - (car.handbrake_grip_loss orelse 0) else 1;
-    return p.grip.? * (m.grip orelse 1) * held * ground.slopeGrip(m, normal, speed) * camber;
+    return fitted.grip.? * (material.grip orelse 1) * held * ground.slopeGrip(material, normal, speed) * camber;
 }
 
 // 0x7e64a0
-pub fn substep(car: Car, st: *Step, h: f32, frac: f32) void {
-    drivetrain.clutch(car, st, h);
-    drivetrain.diffs(car, st, h);
-    drivetrain.brakes(car, st);
-    const j = suspension.substep(car, &st.wheels, h, frac);
-    tyre.substep(car, &st.wheels, j, st.handbrake, h, frac);
-    st.engine_sum += st.engine_rate;
+pub fn substep(car: Car, step_state: *Step, substep_length: f32, frac: f32) void {
+    drivetrain.clutch(car, step_state, substep_length);
+    drivetrain.diffs(car, step_state, substep_length);
+    drivetrain.brakes(car, step_state);
+    const impulses = suspension.substep(car, &step_state.wheels, substep_length, frac);
+    tyre.substep(car, &step_state.wheels, impulses, step_state.handbrake, substep_length, frac);
+    step_state.engine_sum += step_state.engine_rate;
 }
 
 // after the substeps, then 0x7f56d0 and 0x7ebe30
-pub fn finish(car: Car, s: *State, st: Step, share: f32, speed: f32, dt: f32) void {
+pub fn finish(car: Car, state: *State, step_state: Step, share: f32, speed: f32, dt: f32) void {
     var arms: [4]V3 = undefined; // 0x7d5480, from the pose and travel before the step
-    var surfaces: [4]material.Slowdown = undefined;
-    for (&arms, &surfaces, s.wheels, st.wheels, car.wheels) |*a, *sd, state, w, p| {
-        a.* = tyre.patchArm(p, state.travel, s.body.axes);
-        sd.* = w.slowdown;
+    var surfaces: [4]material_model.Slowdown = undefined;
+    for (&arms, &surfaces, state.wheels, step_state.wheels, car.wheels) |*arm, *surface, wheel_state, wheel_step, fitted| {
+        arm.* = tyre.patchArm(fitted, wheel_state.travel, state.body.axes);
+        surface.* = wheel_step.slowdown;
     }
-    s.engine.rate = st.engine_rate;
-    s.engine.mean = share * st.engine_sum;
+    state.engine.rate = step_state.engine_rate;
+    state.engine.mean = share * step_state.engine_sum;
     var contacts: [4]integrate.Contact = undefined;
-    for (st.wheels, &s.wheels, &contacts, car.wheels) |w, *state, *c, p| {
-        state.travel = w.travel;
-        state.travel_rate = w.travel_rate;
-        state.spin = w.spin;
-        state.mean_spin = share * w.spin_sum;
-        state.carcass = w.carcass;
-        state.ground_reached = w.ground;
-        state.abs = w.abs;
-        state.contact = w.touched and state.ground != ground.none; // 0x7f56d0
-        state.lift = tyre.visualLift(p, w.travel, w.ground, w.visual_bump);
-        c.* = contact(w);
+    for (step_state.wheels, &state.wheels, &contacts, car.wheels) |wheel_step, *wheel_state, *wheel_contact, fitted| {
+        wheel_state.travel = wheel_step.travel;
+        wheel_state.travel_rate = wheel_step.travel_rate;
+        wheel_state.spin = wheel_step.spin;
+        wheel_state.mean_spin = share * wheel_step.spin_sum;
+        wheel_state.carcass = wheel_step.carcass;
+        wheel_state.ground_reached = wheel_step.ground;
+        wheel_state.abs = wheel_step.abs;
+        wheel_state.contact = wheel_step.touched and wheel_state.ground != ground.none; // 0x7f56d0
+        wheel_state.lift = tyre.visualLift(fitted, wheel_step.travel, wheel_step.ground, wheel_step.visual_bump);
+        wheel_contact.* = contact(wheel_step);
     }
-    s.body = integrate.step(car.rigid(), s.body, .{
-        .accel = st.accel,
-        .ang_accel = st.ang_accel,
-        .tyre_inertia = st.tyre_inertia,
+    state.body = integrate.step(car.rigid(), state.body, .{
+        .accel = step_state.accel,
+        .ang_accel = step_state.ang_accel,
+        .tyre_inertia = step_state.tyre_inertia,
         .contacts = &contacts,
     }, dt);
-    slowdown.apply(car, s, surfaces, arms, speed, dt);
+    slowdown.apply(car, state, surfaces, arms, speed, dt);
 }
 
-fn contact(w: WheelStep) integrate.Contact {
+fn contact(wheel_step: WheelStep) integrate.Contact {
     return .{
-        .point = w.point,
-        .suspension = directed(w.axis, w.suspension),
-        .lateral = directed(w.lat, w.tyre_lat),
-        .longitudinal = directed(w.lon, w.tyre_lon),
-        .across = .{ .full = across(w.tyre_normal.full, w.axis, w.normal), .weighted = across(w.tyre_normal.weighted, w.axis, w.normal) },
+        .point = wheel_step.point,
+        .suspension = directed(wheel_step.axis, wheel_step.suspension),
+        .lateral = directed(wheel_step.lat, wheel_step.tyre_lat),
+        .longitudinal = directed(wheel_step.lon, wheel_step.tyre_lon),
+        .across = .{ .full = across(wheel_step.tyre_normal.full, wheel_step.axis, wheel_step.normal), .weighted = across(wheel_step.tyre_normal.weighted, wheel_step.axis, wheel_step.normal) },
     };
 }
 
@@ -315,8 +315,8 @@ fn directed(dir: V3, sum: Sum) integrate.Impulse {
     return .{ .full = splat(sum.full) * dir, .weighted = splat(sum.weighted) * dir };
 }
 
-// 0x7e7bd0: the part of a ground normal impulse j across the suspension axis
-fn across(j: f32, axis: V3, n: V3) V3 {
-    const along = dot(n, axis);
-    return (n - axis * splat(along)) * splat(j / along);
+// 0x7e7bd0: the part of a ground normal impulse across the suspension axis
+fn across(impulse: f32, axis: V3, normal: V3) V3 {
+    const along = dot(normal, axis);
+    return (normal - axis * splat(along)) * splat(impulse / along);
 }

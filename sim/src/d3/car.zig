@@ -12,19 +12,19 @@ pub fn handbrakeTorque(car: Car) f32 {
     return rear / (front + rear) * car.handbrake_strength * (front + rear);
 }
 
-pub fn pressureZ(car: Car, p: f32) f32 {
-    return p * car.wheels[2].rest_position[2] + (1 - p) * car.wheels[0].rest_position[2];
+pub fn pressureZ(car: Car, pressure: f32) f32 {
+    return pressure * car.wheels[2].rest_position[2] + (1 - pressure) * car.wheels[0].rest_position[2];
 }
 
-pub fn groundWheel(car: Car, i: usize) ground.Wheel {
-    const p = car.wheels[i];
-    return .{ .x = p.rest_position[0], .ray_top = p.max_height, .travel_min = p.min_height };
+pub fn groundWheel(car: Car, index: usize) ground.Wheel {
+    const fitted = car.wheels[index];
+    return .{ .x = fitted.rest_position[0], .ray_top = fitted.max_height, .travel_min = fitted.min_height };
 }
 
 // piecewise linear over x = 0, 1, 2, ..; clamped at both ends
-pub fn sample(table: []const f32, x: f32) f32 {
+pub fn sample(table: []const f32, position: f32) f32 {
     const last: f32 = @floatFromInt(table.len - 1);
-    const t = std.math.clamp(x, 0, last);
-    const i: usize = @intFromFloat(@min(t, last - 1));
-    return (table[i + 1] - table[i]) * (t - @as(f32, @floatFromInt(i))) + table[i]; // no fused multiply-add, like D3
+    const clamped = std.math.clamp(position, 0, last);
+    const index: usize = @intFromFloat(@min(clamped, last - 1));
+    return (table[index + 1] - table[index]) * (clamped - @as(f32, @floatFromInt(index))) + table[index]; // no fused multiply-add, like D3
 }

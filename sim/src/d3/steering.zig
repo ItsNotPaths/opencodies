@@ -9,9 +9,9 @@ const clamp = std.math.clamp;
 // 0x7e55c0 in pad mode: Ackermann sines for the front wheels, rate limited; rears stay straight
 pub fn update(car: Car, wheels: *[4]Wheel, steer: f32, speed: f32, dt: f32) void {
     const target = ackermann(car, centreAngle(car, clamp(steer, -1, 1), speed));
-    const k = clamp((speed - car.steer_rate_speeds.?[0]) / (car.steer_rate_speeds.?[1] - car.steer_rate_speeds.?[0]), 0, 1);
-    const step = ((car.steer_rate.?[1] - car.steer_rate.?[0]) * k + car.steer_rate.?[0]) * dt;
-    for (wheels[2..], target) |*w, t| w.steer = clamp(t, w.steer - step, w.steer + step);
+    const fraction = clamp((speed - car.steer_rate_speeds.?[0]) / (car.steer_rate_speeds.?[1] - car.steer_rate_speeds.?[0]), 0, 1);
+    const step = ((car.steer_rate.?[1] - car.steer_rate.?[0]) * fraction + car.steer_rate.?[0]) * dt;
+    for (wheels[2..], target) |*wheel, target_steer| wheel.steer = clamp(target_steer, wheel.steer - step, wheel.steer + step);
 }
 
 fn centreAngle(car: Car, steer: f32, speed: f32) f32 {
@@ -32,6 +32,6 @@ fn ackermann(car: Car, angle: f32) [2]f32 {
 }
 
 fn wheelSin(car: Car, radius: f32) f32 {
-    const x = radius * (1 / car.wheelbase);
-    return -1 / std.math.copysign(@sqrt(x * x + 1), x);
+    const ratio = radius * (1 / car.wheelbase);
+    return -1 / std.math.copysign(@sqrt(ratio * ratio + 1), ratio);
 }
