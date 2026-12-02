@@ -3,7 +3,7 @@ package sim
 import "core:math"
 import "core:math/linalg"
 
-// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) slip curves, the two regimes, stick and slip, and force ported; heat, wear, pressure, the contact patch and the soil model still to port; ledger: ledger/tyre.txt
+// (hole tyre :tags (physics chassis) :sev unchecked :needs (math surface)) slip curves, regimes, stick and slip, force, grip, heat, wear and pressure ported; the contact patch, the soil model and the update order still to port; ledger: ledger/tyre.txt
 
 // the axis every load curve is sampled on, N
 TYRE_LOAD_AXIS :: [8]f32{0, 2000, 3000, 4000, 5000, 6000, 9000, 20000}
@@ -19,7 +19,35 @@ Tyre :: struct {
 	reference_friction:    f32, // 1 in every shipped car
 	lateral_stiffness:     f32, // N/m, the carcass holding the patch sideways
 	torsional_stiffness:   f32, // N m/rad, the carcass holding the patch from turning about the axle
+	pressure_stiffness:    [4]f32, // factor on both carcass stiffnesses and the slip stiffness, over pressure
+	rubber_grip:           [8]f32, // factor on grip, over rubber temperature
+	rubber_wear:           [8]f32, // wear rate, over rubber temperature
+	surface_grip:          [Surface_Kind]f32, // the tyre's grip on each kind of surface, dry
+	wet_slope:             [Surface_Kind]f32, // change in grip per unit of wetness away from what the tyre is for
+	worn_grip:             [Surface_Kind]f32, // grip of a fully worn tread, as a factor
+	wetness_design:        f32, // 0 dry tyre, 1 full wet
+	worn_wet_grip:         f32, // grip of a fully worn tread on a wet road, as a factor
+	tread_width:           f32, // m
+	carcass_radius:        f32, // m
+	tread_rubber:          Thermal_Mass, // one of the eight tread zones
+	carcass:               Thermal_Mass,
+	rim:                   Thermal_Mass,
 }
+
+// a lump the tyre's heat model moves heat in and out of
+Thermal_Mass :: struct {
+	mass:          f32, // kg
+	specific_heat: f32, // J/(kg K)
+	coupling:      f32, // how well it passes heat on, as a factor
+}
+
+TYRE_TEMPERATURE_AXIS :: [8]f32{273, 323, 353, 383, 403, 418, 453, 523} // K
+TYRE_PRESSURE_AXIS :: [4]f32{0, 150000, 300000, 500000} // Pa
+CONTACT_PRESSURE_AXIS :: [6]f32{50000, 80000, 100000, 130000, 150000, 200000} // Pa
+// how fast a hot tread loses heat to the road, by how hard it presses on it
+ROAD_COOLING :: [6]f32{0.5, 0.8, 0.93, 1.05, 1.1, 1.2}
+ROAD_TEMPERATURE :: 303.0 // K; the air is cooler, a road in the sun warmer
+AIR_TEMPERATURE :: 298.15 // K
 
 // One direction of the tyre's slip curve at the current load.
 Slip_Curve :: struct {
@@ -125,6 +153,10 @@ Tyre_Contact :: struct {
 	radius:             f32, // m, rolling
 	hub_height:         f32, // m above the ground
 	rolling_resistance: f32, // of the surface
+	water:              f32, // of the surface, 0 dry to 1
+	pressure:           f32, // Pa, the tread on the road
+	tread_area:         f32, // m2 of tread on the road
+	zone:               int, // which of the eight tread zones touches, by wheel angle
 }
 
 // The two directions' slip curves at this contact.
@@ -231,18 +263,25 @@ side_of :: proc(value: f32) -> f32 {
 
 // What the tyre keeps between steps.
 Tyre_State :: struct {
-	deflection:   [2]f32, // the patch held by the carcass: m sideways, rad about the axle
-	sliding:      bool, // the stopped patch has broken away
-	in_contact:   bool, // touched the ground last step
-	held_forward: [3]f32, // the road direction a stopped tyre keeps
+	deflection:          [2]f32, // the patch held by the carcass: m sideways, rad about the axle
+	sliding:             bool, // the stopped patch has broken away
+	in_contact:          bool, // touched the ground last step
+	held_forward:        [3]f32, // the road direction a stopped tyre keeps
+	tread_temperature:   [8]f32, // K, one per zone around the tyre
+	carcass_temperature: f32, // K
+	rim_temperature:     f32, // K
+	wear:                [8]f32, // 0 new to 1 bald, one per zone
+	air:                 Gas, // the air inside: its pressure sets the stiffness
+	cooling_turn:        u32, // which zone cools this step, in turn
 }
 
 // What the tyre gives the wheel, in its contact frame.
 Tyre_Output :: struct {
 	force:        [3]f32, // N: lateral, forward, normal
 	torque:       [3]f32, // N m: about lateral, forward, normal
-	spin_torque:  f32, // N m on the wheel's spin: the patch's twist and rolling resistance
-	slip_used:    f32, // largest of the slip shares, 0 to 2, for wear
+	spin_torque:    f32, // N m on the wheel's spin: the patch's twist and rolling resistance
+	rolling_torque: f32, // N m, the rolling resistance part of it
+	slip_used:      f32, // largest of the slip shares, 0 to 2, for wear
 }
 
 // The patch's forces this step. Below 1 m/s the static model holds the car, above 2 m/s the slip model drives it,
@@ -299,6 +338,7 @@ tyre_forces :: proc(tyre: Tyre, state: ^Tyre_State, frame: Tyre_Frame, motion: T
 		force = {lateral, forward, contact.load},
 		torque = {twist, -contact.radius * frame.camber_cosine * lateral + contact.radius * frame.camber * contact.load, about_normal},
 		spin_torque = twist + rolling,
+		rolling_torque = rolling,
 		slip_used = slipping * slip_used + holding * held_used,
 	}
 }
@@ -379,4 +419,86 @@ sign_of :: proc(value: f32) -> f32 {
 	if value > 0 do return 1
 	if value < 0 do return -1
 	return 0
+}
+
+// The tyre's grip on one kind of surface: wetness away from what the tyre is made for and tread wear take some away.
+surface_grip :: proc(tyre: Tyre, kind: Surface_Kind, water, wear: f32) -> f32 {
+	grip := tyre.surface_grip[kind] + tyre.wet_slope[kind] * abs(tyre.wetness_design - water)
+	return grip * ((tyre.worn_grip[kind] - 1) * wear + 1)
+}
+
+// How much of the surface's grip the rubber gives at its temperature, mostly the touching zone's; a worn tread
+// gives less on a wet road. Static and kinetic grip each take this once: the original took it twice on static
+// grip and never on kinetic, so a cold tyre lost peak grip squared and slid as well as a warm one.
+rubber_grip :: proc(tyre: Tyre, state: Tyre_State, zone: int, water: f32) -> f32 {
+	tread := sample_curve(TYRE_TEMPERATURE_AXIS, tyre.rubber_grip, state.tread_temperature[zone])
+	carcass := sample_curve(TYRE_TEMPERATURE_AXIS, tyre.rubber_grip, state.carcass_temperature)
+	grip := 0.6 * tread + 0.4 * carcass
+	if water > 0 do grip *= (tyre.worn_wet_grip - 1) * water * state.wear[zone] + 1
+	return grip
+}
+
+// the air pressure's factor on the tyre's stiffnesses
+pressure_stiffness :: proc(tyre: Tyre, state: Tyre_State) -> f32 {
+	return sample_curve(TYRE_PRESSURE_AXIS, tyre.pressure_stiffness, state.air.pressure)
+}
+
+// The work of slipping heats the touching tread zone, the carcass and the rim; the tread loses heat to the road
+// and wears while it slides past its peak.
+heat_and_wear :: proc(tyre: Tyre, state: ^Tyre_State, motion: Tyre_Motion, contact: Tyre_Contact, output: Tyre_Output, step: f32) {
+	slip_speed := motion.forward + contact.radius * motion.spin
+	zone := contact.zone
+	tread := state.tread_temperature[zone]
+
+	// wear only past the peak and while sliding faster than 0.63 m/s; on the temperature before this step's heat
+	sliding := motion.lateral * motion.lateral + slip_speed * slip_speed
+	if sliding > 0.4 {
+		rate := contact.pressure * clamp(output.slip_used - 1, 0, 1) * sample_curve(TYRE_TEMPERATURE_AXIS, tyre.rubber_wear, tread)
+		state.wear[zone] = min(state.wear[zone] + rate * math.sqrt(sliding) * step * 1.8e-8, 1)
+	}
+
+	power := abs(motion.lateral * output.force.x) + abs(output.force.y * slip_speed) + 0.5 * abs(output.rolling_torque * motion.spin)
+	energy := power * step
+	patch := 0.7 * energy
+	to_carcass := 0.1 * patch
+	// a hot or wet tread passes less of its heat on; the rest goes into the road
+	wet := 3 * contact.water
+	hot := clamp(((state.carcass_temperature + tread) * 0.5 - 273.15 - 60) * 0.0125, 0, 1)
+	kept := 1 / ((wet + 2) / tyre.tread_rubber.coupling + 1)
+	road_cooling := (wet + 1) * (hot * 4500 + 1500) * sample_curve(CONTACT_PRESSURE_AXIS, ROAD_COOLING, contact.pressure)
+	to_road := (tread - ROAD_TEMPERATURE) * road_cooling * contact.tread_area
+
+	tread_heat := (1 - 0.6 * hot) * kept * (patch - to_carcass) + 0.2 * to_carcass - to_road * step
+	add_heat(&state.tread_temperature[zone], tyre.tread_rubber, tread_heat)
+	add_heat(&state.carcass_temperature, tyre.carcass, 0.8 * to_carcass + 0.6 * (energy - patch))
+	add_heat(&state.rim_temperature, tyre.rim, 0.4 * (energy - patch))
+}
+
+// Every step, touching or not: the rim warms the carcass, the air inside and the air outside; one tread zone in
+// turn trades heat with the carcass and cools in the air, eight steps' worth at once.
+cool_tyre :: proc(tyre: Tyre, state: ^Tyre_State, speed, step: f32) {
+	side_area := tyre.tread_width * tyre.carcass_radius * 2 * math.PI
+	to_carcass := (state.rim_temperature - state.carcass_temperature) * 100 * tyre.carcass.coupling * side_area
+	to_inside := (state.rim_temperature - state.air.temperature) * 30 * 0.54
+	to_outside := (state.rim_temperature - AIR_TEMPERATURE) * 20 * 0.54
+	add_heat(&state.carcass_temperature, tyre.carcass, to_carcass * step)
+	add_heat(&state.rim_temperature, tyre.rim, (-to_carcass - to_inside - to_outside) * step)
+	// the original gives the air inside the heat capacity of a kilogram of air, about thirty times what a tyre
+	// holds, so its pressure follows the rim slowly; kept until the tyre's air setup is read
+	heat_gas(&state.air, to_inside * step, 742.857, 287)
+
+	zone := state.cooling_turn & 7
+	turn_step := 8 * step
+	tread := state.tread_temperature[zone]
+	breeze := min(speed * 0.1, 1) * 0.5 + 1
+	to_air := (tread - AIR_TEMPERATURE) * breeze * 30 * 0.0562
+	from_carcass := (state.carcass_temperature - tread) * 1000 * tyre.tread_rubber.coupling * 0.0562
+	add_heat(&state.tread_temperature[zone], tyre.tread_rubber, (from_carcass - to_air) * turn_step)
+	add_heat(&state.carcass_temperature, tyre.carcass, -from_carcass * turn_step)
+	state.cooling_turn += 1
+}
+
+@(private = "file")
+add_heat :: proc(temperature: ^f32, lump: Thermal_Mass, heat: f32) {
+	temperature^ += heat / (lump.mass * lump.specific_heat)
 }

@@ -182,3 +182,86 @@ rolling_tyre_resists_and_lifts_clean :: proc(test: ^testing.T) {
 	sim.lift_tyre(&state)
 	testing.expect(test, state.deflection == {} && !state.in_contact)
 }
+
+warm_tyre :: proc() -> sim.Tyre {
+	tyre := TARMAC_CARCASS()
+	tyre.pressure_stiffness = {0.5, 0.9, 1.1, 1.5}
+	tyre.rubber_grip = {0.65, 0.97, 0.993, 1.0, 0.9, 0.78, 0.7, 0.65}
+	tyre.rubber_wear = {0.5, 1, 2, 3, 5, 7, 9, 10}
+	tyre.surface_grip = {.Rough = 0.8, .Gravel = 0.7, .Tarmac = 1.0, .Snow = 0.3, .Dirt = 0.75, .Grass = 0.6}
+	tyre.wet_slope = {.Rough = 0, .Gravel = 0, .Tarmac = -0.4, .Snow = 0, .Dirt = 0, .Grass = 0}
+	tyre.worn_grip = {.Rough = 0.9, .Gravel = 0.9, .Tarmac = 0.9, .Snow = 0.9, .Dirt = 0.9, .Grass = 0.9}
+	tyre.worn_wet_grip = 0.85
+	tyre.tread_width = 0.2
+	tyre.carcass_radius = 0.3
+	tyre.tread_rubber = {0.02, 2000, 1}
+	tyre.carcass = {1.5, 2000, 2}
+	tyre.rim = {9, 2000, 2}
+	return tyre
+}
+
+at_temperature :: proc(kelvin: f32) -> sim.Tyre_State {
+	state := sim.Tyre_State{carcass_temperature = kelvin, rim_temperature = kelvin}
+	state.tread_temperature = kelvin
+	state.air = {mass = 0.03, temperature = kelvin, volume = 0.03}
+	state.air.pressure = sim.gas_pressure(state.air, 287)
+	return state
+}
+
+// a dry tyre on a dry road has its full grip; water away from its design and a worn tread take some away
+@(test)
+surface_grip_follows_wet_and_wear :: proc(test: ^testing.T) {
+	tyre := warm_tyre()
+	testing.expect_value(test, sim.surface_grip(tyre, .Tarmac, 0, 0), 1)
+	testing.expect(test, abs(sim.surface_grip(tyre, .Tarmac, 0.5, 0) - 0.8) < 1e-6)
+	testing.expect(test, abs(sim.surface_grip(tyre, .Tarmac, 0, 1) - 0.9) < 1e-6)
+}
+
+// rubber grips best at its working temperature; cold rubber and a worn tread in the wet give less
+@(test)
+rubber_grip_by_temperature :: proc(test: ^testing.T) {
+	tyre := warm_tyre()
+	warm := sim.rubber_grip(tyre, at_temperature(383), 0, 0)
+	cold := sim.rubber_grip(tyre, at_temperature(283), 0, 0)
+	testing.expect(test, abs(warm - 1) < 1e-6 && cold < 0.8)
+	worn := at_temperature(383)
+	worn.wear = 1
+	testing.expect(test, abs(sim.rubber_grip(tyre, worn, 0, 1) - 0.85) < 1e-6)
+}
+
+// sliding past the peak heats the touching zone most and wears it; gripping does not wear
+@(test)
+sliding_heats_and_wears_the_touching_zone :: proc(test: ^testing.T) {
+	tyre := warm_tyre()
+	state := at_temperature(320)
+	contact := parked()
+	contact.zone = 3
+	contact.pressure = 100000
+	contact.tread_area = 0.02
+	sliding := sim.Tyre_Motion{lateral = 6, forward = 20, speed = 21, spin = -20 / 0.3}
+	output := sim.Tyre_Output{force = {-5000, 0, 4000}, slip_used = 1.8}
+	for _ in 0 ..< 100 do sim.heat_and_wear(tyre, &state, sliding, contact, output, 1.0 / 400)
+	testing.expect(test, state.tread_temperature[3] > state.carcass_temperature && state.carcass_temperature > 320)
+	testing.expect(test, state.tread_temperature[2] == 320 && state.wear[2] == 0, "a zone off the road changed")
+	testing.expect(test, state.wear[3] > 0, "sliding past the peak did not wear")
+
+	gripping := at_temperature(320)
+	output.slip_used = 0.8
+	sim.heat_and_wear(tyre, &gripping, sliding, contact, output, 1.0 / 400)
+	testing.expect_value(test, gripping.wear[3], 0)
+}
+
+// a hot tyre left alone cools toward the air, every zone gets its turn, and the air inside follows the rim
+@(test)
+hot_tyre_cools_and_air_follows :: proc(test: ^testing.T) {
+	tyre := warm_tyre()
+	state := at_temperature(380)
+	state.air.temperature = 300
+	state.air.pressure = sim.gas_pressure(state.air, 287)
+	before := state.air.pressure
+	for _ in 0 ..< 4000 do sim.cool_tyre(tyre, &state, 20, 1.0 / 400)
+	for zone in 0 ..< 8 do testing.expect(test, state.tread_temperature[zone] < 380, "a zone never cooled")
+	testing.expect(test, state.rim_temperature < 380 && state.rim_temperature > sim.AIR_TEMPERATURE)
+	testing.expect(test, state.air.pressure > before, "air inside did not warm from the rim")
+	testing.expect(test, abs(sim.pressure_stiffness(tyre, at_temperature(298)) - 0.9) < 0.3)
+}

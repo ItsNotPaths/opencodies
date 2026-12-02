@@ -27,3 +27,13 @@ Give :: struct {
 	stiffness:   f32, // N/m
 	force_limit: f32, // N
 }
+
+// what a surface is, for the tyre's per-kind grip, wetness and wear numbers
+Surface_Kind :: enum u8 {
+	Rough,
+	Gravel,
+	Tarmac,
+	Snow,
+	Dirt,
+	Grass,
+}
