@@ -39,7 +39,7 @@ pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const 
     const target = world orelse return false;
     const path = car_path orelse return false;
     const start = pose orelse return false;
-    if (slot >= max_slots or target.slots[slot] != .open) return false;
+    if (slot >= max_slots or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     const car = zon.load(Car, allocator, files.allocator(), std.mem.span(path)) catch {
         files.deinit();
@@ -56,7 +56,7 @@ pub export fn world_add_dr1_car(world: ?*World, slot: u32, car_path: ?[*:0]const
     const car_file = car_path orelse return false;
     const materials_file = materials_path orelse return false;
     const start = pose orelse return false;
-    if (slot >= max_slots or target.slots[slot] != .open) return false;
+    if (slot >= max_slots or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     addDr1(target, slot, &files, car_file, materials_file, start.*) catch {
         files.deinit();
@@ -79,11 +79,13 @@ pub export fn world_remove(world: ?*World, slot: u32) bool {
     return true;
 }
 
-// inputs: one per slot, count world_slots(); an open slot's is not read
+// inputs: one per slot, count world_slots(); an open slot's is not read. false: dt out of (0, sim max_dt], or a taken
+// slot's input not finite
 pub export fn world_step(world: ?*World, inputs: ?[*]const sim_model.Input, count: u32, dt: f32) bool {
     const target = world orelse return false;
     const list = inputs orelse return false;
-    if (count != max_slots or !(dt > 0)) return false;
+    if (count != max_slots or !sim_model.validDt(dt)) return false;
+    for (target.slots, list[0..max_slots]) |slot, input| if (slot != .open and !sim_model.validInput(input)) return false;
     target.step(list[0..max_slots], dt);
     return true;
 }

@@ -49,3 +49,43 @@ pub fn packedSize(comptime T: type) u32 {
         else => @sizeOf(T),
     };
 }
+
+// bytes as move loads them into a T: false when an enum's bytes name no tag of it
+pub fn fits(comptime T: type, cursor: *[*]const u8) bool {
+    if (!hasEnum(T)) {
+        cursor.* += packedSize(T);
+        return true;
+    }
+    switch (@typeInfo(T)) {
+        .@"struct" => |struct_info| inline for (struct_info.field_types) |Type| if (!fits(Type, cursor)) return false,
+        .array => |array_info| for (0..array_info.len) |_| if (!fits(array_info.child, cursor)) return false,
+        .@"enum" => |enum_info| {
+            var value: enum_info.tag_type = undefined;
+            move(&value, cursor, .load);
+            return std.enums.fromInt(T, value) != null;
+        },
+        else => unreachable, // hasEnum
+    }
+    return true;
+}
+
+fn hasEnum(comptime T: type) bool {
+    @setEvalBranchQuota(100_000);
+    return switch (@typeInfo(T)) {
+        .@"struct" => |struct_info| inline for (struct_info.field_types) |Type| {
+            if (hasEnum(Type)) break true;
+        } else false,
+        .array => |array_info| hasEnum(array_info.child),
+        .@"enum" => true,
+        else => false,
+    };
+}
+
+// false, and target unchanged: an enum's bytes name no tag
+pub fn load(target: anytype, source: [*]const u8) bool {
+    var check = source;
+    if (!fits(@TypeOf(target.*), &check)) return false;
+    var cursor = source;
+    move(target, &cursor, .load);
+    return true;
+}

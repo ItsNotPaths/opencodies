@@ -14,10 +14,10 @@ const hatch = sim.default_car;
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
 // on flat made-up tarmac
-fn settled() sim.Sim {
+fn settled() !sim.Sim {
     var state: sim.Sim = .{};
     state.level.plane_material = tarmac();
-    for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
+    for (0..100) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
     return state;
 }
 
@@ -27,9 +27,9 @@ fn tarmac() d3.material.Material {
 }
 
 test "the car settles on its springs" {
-    var state = settled();
+    var state = try settled();
     const height = state.game.d3.body.position[1];
-    for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
+    for (0..25) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
     const body = state.game.d3.body;
     try expectApproxEqAbs(height, body.position[1], 1e-3);
     try expectApproxEqAbs(0, body.velocity[1], 5e-3); // the tyre springs keep a small beat
@@ -41,13 +41,13 @@ test "uneven substeps settle the car at the same height as even ones" {
     var even: sim.Sim = .{};
     even.level.plane_material = tarmac();
     even.car.substep_jitter = null;
-    for (0..100) |_| sim.sim_step(&even, &.{}, sim.d3_dt);
-    try expectApproxEqAbs(settled().game.d3.body.position[1], even.game.d3.body.position[1], 1e-4);
+    for (0..100) |_| try expect(sim.sim_step(&even, &.{}, sim.d3_dt));
+    try expectApproxEqAbs((try settled()).game.d3.body.position[1], even.game.d3.body.position[1], 1e-4);
 }
 
 test "full throttle in 1st drives forward" {
-    var state = settled();
-    for (0..50) |_| sim.sim_step(&state, &.{ .throttle = 1, .gear = 1 }, sim.d3_dt);
+    var state = try settled();
+    for (0..50) |_| try expect(sim.sim_step(&state, &.{ .throttle = 1, .gear = 1 }, sim.d3_dt));
     const velocity = state.game.d3.body.velocity;
     try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.03 * velocity[2]);
 }
@@ -56,8 +56,8 @@ test "the car rests on a mesh and reports its surface" {
     var state: sim.Sim = .{};
     state.level.track = try d3.mesh.Mesh.testQuad(allocator);
     defer state.level.track.?.deinit();
-    const flat = settled().game.d3.body.position[1];
-    for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
+    const flat = (try settled()).game.d3.body.position[1];
+    for (0..100) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
     try expectApproxEqAbs(flat, state.game.d3.body.position[1], 5e-3);
 }
 
@@ -140,7 +140,7 @@ test "a car that backs hard into a thin tall box keeps a finite state" {
     state.level.track = try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6);
     defer state.level.track.?.deinit();
     for (0..300) |_| {
-        sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt);
+        try expect(sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt));
         const body = state.game.d3.body;
         for ([_]V3{ body.position, body.velocity, body.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
     }
@@ -180,11 +180,11 @@ fn coastInto(materials: []const d3.material.Material, posts: []const [2]f32, wid
     defer state.level.track.?.deinit();
     state.game.d3.body.position = .{ offset, 0.39, -8 };
     d3.force.rest(state.car, &state.game.d3);
-    for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
+    for (0..25) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
     state.game.d3.body.velocity = state.game.d3.body.axes[2] * @as(V3, @splat(speed));
     var result: Coast = .{ .deepest = -std.math.inf(f32), .passed = false };
     for (0..150) |_| {
-        sim.sim_step(&state, &.{}, sim.d3_dt);
+        try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
         const body = state.game.d3.body;
         for ([_]V3{ body.position, body.velocity, body.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
         for (posts) |post| {

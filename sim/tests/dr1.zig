@@ -79,8 +79,8 @@ fn onTarmac(car: dr1.Car) !dr1.sim.Sim {
     return sim;
 }
 
-fn run(sim: *dr1.sim.Sim, input: dr1.sim.Input, seconds: f32) void {
-    for (0..@intFromFloat(seconds * 60)) |_| dr1.sim.sim_step(sim, &input, dr1.sim.dr1_dt);
+fn run(sim: *dr1.sim.Sim, input: dr1.sim.Input, seconds: f32) !void {
+    for (0..@intFromFloat(seconds * 60)) |_| try expect(dr1.sim.sim_step(sim, &input, dr1.sim.dr1_dt));
 }
 
 fn height(sim: *const dr1.sim.Sim) f32 {
@@ -92,9 +92,9 @@ test "the coupe settles on its two-segment springs" {
     var sim = try onTarmac(car);
     defer sim.level.deinit();
     defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
-    run(&sim, .{}, 3);
+    try run(&sim, .{}, 3);
     const settled_height = height(&sim);
-    run(&sim, .{}, 1);
+    try run(&sim, .{}, 1);
     try expectApproxEqAbs(settled_height, height(&sim), 1e-3);
     try expect(settled_height > 0.25 and settled_height < 0.45); // on its wheels: hubs 0.05 m under the body, radius 0.31 m
 }
@@ -104,11 +104,11 @@ test "the coupe drives forward in first and stops on the brake" {
     var sim = try onTarmac(car);
     defer sim.level.deinit();
     defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
-    run(&sim, .{}, 2);
-    run(&sim, .{ .throttle = 1, .gear = 1 }, 2);
+    try run(&sim, .{}, 2);
+    try run(&sim, .{ .throttle = 1, .gear = 1 }, 2);
     const velocity = sim.game.dr1.state.body.velocity;
     try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.05 * velocity[2]);
-    run(&sim, .{ .brake = 1, .gear = 1 }, 4);
+    try run(&sim, .{ .brake = 1, .gear = 1 }, 4);
     try expectApproxEqAbs(0, sim.game.dr1.state.body.velocity[2], 0.3);
 }
 

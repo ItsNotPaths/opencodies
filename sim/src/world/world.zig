@@ -193,6 +193,13 @@ pub const World = struct {
         var at: usize = 0;
         for (world.slots) |slot| {
             if (source[at] != @backingInt(std.meta.activeTag(slot))) return false;
+            var cursor = source.ptr + at + 1;
+            const fits = switch (slot) {
+                .open => true,
+                .d3 => pack.fits(force.State, &cursor),
+                .dr1 => pack.fits(dr1_car.State, &cursor),
+            };
+            if (!fits) return false; // an enum's bytes name no tag
             at += 1 + stateSize(slot);
         }
         var cursor = source.ptr;

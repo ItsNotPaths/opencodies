@@ -83,15 +83,16 @@ test "the world runs the same bits as one Sim per car and sim_collide_cars, thro
     for (0..steps) |step| {
         const all = inputs(step);
         world.step(&all, dt);
-        for (&sims, 0..) |*one, car| sim.sim_step(one, &input(step, car), dt);
-        root.fork.sim_collide_cars(&[_]*sim.Sim{ &sims[0], &sims[1] }, 2, dt);
+        for (&sims, 0..) |*one, car| try expect(sim.sim_step(one, &input(step, car), dt));
+        try expect(root.fork.sim_collide_cars(&[_]?*sim.Sim{ &sims[0], &sims[1] }, 2, dt));
         for (&sims, taken) |*one, slot| {
             var expected: [sim.d3_snapshot_size]u8 = undefined;
-            sim.sim_snapshot(one, &expected);
+            try expect(sim.sim_snapshot(one, &expected, (&expected).len));
             try expect(std.mem.eql(u8, &expected, &stateBytes(&world, slot)));
         }
         var hits: [8]root.Hit = undefined;
-        const count = root.fork.sim_hits(&hits, hits.len);
+        var count: u32 = undefined;
+        try expect(root.fork.sim_hits(&hits, hits.len, &count));
         try expect(count == world.hit_count);
         for (hits[0..count], world.hits[0..count]) |hit, world_hit| {
             try expect(world_hit.first == taken[hit.first] and world_hit.second == taken[hit.second]);
@@ -185,13 +186,13 @@ test "a DR1 car in the world runs the same bits as in its own Sim, and stays out
     var closest: f32 = std.math.inf(f32);
     for (0..240) |step| {
         world.step(&mixedInputs(step), sim.dr1_dt);
-        sim.sim_step(&hatch, &drive, sim.dr1_dt);
-        sim.sim_step(&coupe, &drive, sim.dr1_dt);
+        try expect(sim.sim_step(&hatch, &drive, sim.dr1_dt));
+        try expect(sim.sim_step(&coupe, &drive, sim.dr1_dt));
         var expected_hatch: [sim.d3_snapshot_size]u8 = undefined;
-        sim.sim_snapshot(&hatch, &expected_hatch);
+        try expect(sim.sim_snapshot(&hatch, &expected_hatch, (&expected_hatch).len));
         try expect(std.mem.eql(u8, &expected_hatch, &stateBytes(&world, hatch_slot)));
         var expected_coupe: [sim.dr1_snapshot_size]u8 = undefined;
-        sim.sim_snapshot(&coupe, &expected_coupe);
+        try expect(sim.sim_snapshot(&coupe, &expected_coupe, (&expected_coupe).len));
         try expect(std.mem.eql(u8, &expected_coupe, &dr1Bytes(&world, coupe_slot)));
         try expect(world.hit_count == 0);
         var hatch_state: sim.State = undefined;

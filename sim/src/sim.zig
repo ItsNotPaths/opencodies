@@ -197,124 +197,177 @@ pub fn toAbi(state: body_model.State) State {
     return .{ .position = state.position, .axes = .{ state.axes[0], state.axes[1], state.axes[2] }, .velocity = state.velocity, .angular_velocity = state.angular_velocity };
 }
 
-// (hole abi-boundary :tags world :sev wrong-behavior) the exports trust their pointers: a null from C is undefined behavior
+// The one-car C ABI. Every export checks its pointers and values; false: nothing written or changed
+
+pub const max_dt: f32 = 1; // s
+
+// past it the steps' integer counts overflow
+pub fn validDt(dt: f32) bool {
+    return dt > 0 and dt <= max_dt;
+}
+
+pub fn validInput(input: Input) bool {
+    for ([_]f32{ input.steer, input.throttle, input.brake, input.clutch }) |value| if (!std.math.isFinite(value)) return false;
+    return true;
+}
+
+pub fn validState(state: State) bool {
+    for (state.position ++ state.axes[0] ++ state.axes[1] ++ state.axes[2] ++ state.velocity ++ state.angular_velocity) |value| if (!std.math.isFinite(value)) return false;
+    return true;
+}
+
+// m; seaLevelRaw takes it as whole mm in an i64
+pub fn validSeaLevel(metres: f64) bool {
+    return std.math.isFinite(metres) and @abs(metres) <= 100_000;
+}
+
 // the made-up friction-circle car (sim/data/cars/hatch.zon) on flat ground, without surfaces to borrow from
-export fn sim_create() ?*Sim {
+pub export fn sim_create() ?*Sim {
     const sim = allocator.create(Sim) catch return null;
     sim.* = .{};
     force.rest(sim.car, &sim.game.d3);
     return sim;
 }
 
-export fn sim_destroy(sim: *Sim) void {
-    sim.unload();
-    sim.level.deinit();
-    allocator.destroy(sim);
+pub export fn sim_destroy(sim: ?*Sim) void {
+    const target = sim orelse return;
+    target.unload();
+    target.level.deinit();
+    allocator.destroy(target);
 }
 
 // a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); no sea level (0)
-export fn sim_load_track(sim: *Sim, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    sim.level.load(jpk_path, materials_path, .d3) catch return false;
-    return sim.fitLevel();
+pub export fn sim_load_track(sim: ?*Sim, jpk_path: ?[*:0]const u8, materials_path: ?[*:0]const u8) bool {
+    const target = sim orelse return false;
+    target.level.load(jpk_path orelse return false, materials_path orelse return false, .d3) catch return false;
+    return target.fitLevel();
 }
 
 // a DR1 track.jpk and a surface_materials.xml for its material codes: stand-ins until a DR1 car brings its materials;
 // sea level 0 until sim_load_dr1_car gives one
-export fn sim_load_dr1_track(sim: *Sim, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    sim.level.load(jpk_path, materials_path, .dr1) catch return false;
-    return sim.fitLevel();
+pub export fn sim_load_dr1_track(sim: ?*Sim, jpk_path: ?[*:0]const u8, materials_path: ?[*:0]const u8) bool {
+    const target = sim orelse return false;
+    target.level.load(jpk_path orelse return false, materials_path orelse return false, .dr1) catch return false;
+    return target.fitLevel();
 }
 
 // a DR1 level: the track, its real materials (materials.zon, spec.save) and its sea level in m (Engine::s_seaLevel)
-export fn sim_load_dr1_level(sim: *Sim, jpk_path: [*:0]const u8, codes_path: [*:0]const u8, materials_path: [*:0]const u8, sea_level: f64) bool {
+pub export fn sim_load_dr1_level(sim: ?*Sim, jpk_path: ?[*:0]const u8, codes_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, sea_level: f64) bool {
+    const target = sim orelse return false;
+    if (!validSeaLevel(sea_level)) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     defer files.deinit();
-    const all = zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path)) catch return false;
-    sim.level.load(jpk_path, codes_path, .dr1) catch return false;
-    sim.level.fill(all);
-    sim.level.sea_level = sea_level;
-    return sim.fitLevel();
+    const all = zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path orelse return false)) catch return false;
+    target.level.load(jpk_path orelse return false, codes_path orelse return false, .dr1) catch return false;
+    target.level.fill(all);
+    target.level.sea_level = sea_level;
+    return target.fitLevel();
+}
+
+const CarFiles = struct { sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: State };
+
+// null: a null pointer, or a pose that is not finite
+fn carFiles(sim: ?*Sim, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const State) ?CarFiles {
+    const at = (pose orelse return null).*;
+    if (!validState(at)) return null;
+    return .{ .sim = sim orelse return null, .car_path = car_path orelse return null, .materials_path = materials_path orelse return null, .pose = at };
 }
 
 // a car for the friction-circle step (sim/data/cars/hatch.zon, import/d3.py) at rest at the pose, with its surfaces
 // to borrow from on another level
-export fn sim_load_d3_car(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State) bool {
-    loadD3(sim, car_path, materials_path, pose.*) catch return false;
-    return sim.fitLevel();
+pub export fn sim_load_d3_car(sim: ?*Sim, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const State) bool {
+    const files = carFiles(sim, car_path, materials_path, pose) orelse return false;
+    loadD3(files) catch return false;
+    return files.sim.fitLevel();
 }
 
-fn loadD3(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: State) !void {
+fn loadD3(load: CarFiles) !void {
     var files: std.heap.ArenaAllocator = .init(allocator);
     errdefer files.deinit();
-    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
-    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
+    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(load.car_path));
+    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(load.materials_path));
+    const sim = load.sim;
     sim.own(files, car, materials);
     sim.game = (Sim{}).game;
     sim.game.d3.engine = .{ .rate = car.engine.idle, .mean = car.engine.idle };
-    sim.game.d3.body = fromAbi(pose);
+    sim.game.d3.body = fromAbi(load.pose);
     force.rest(car, &sim.game.d3);
 }
 
 // a DR1 car from its files (spec.save), at rest at the pose, undamaged, on any level or none.
 // sea_level: m, set as the level's (sim_load_dr1_car_on_level takes the level's)
-export fn sim_load_dr1_car(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State, sea_level: f64) bool {
-    sim.level.sea_level = sea_level;
-    return sim_load_dr1_car_on_level(sim, car_path, materials_path, pose);
+pub export fn sim_load_dr1_car(sim: ?*Sim, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const State, sea_level: f64) bool {
+    const files = carFiles(sim, car_path, materials_path, pose) orelse return false;
+    if (!validSeaLevel(sea_level)) return false;
+    loadDr1(files, sea_level) catch return false;
+    files.sim.level.sea_level = sea_level;
+    return files.sim.fitLevel();
 }
 
-pub export fn sim_load_dr1_car_on_level(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State) bool {
-    loadDr1(sim, car_path, materials_path, pose.*) catch return false;
-    return sim.fitLevel();
+pub export fn sim_load_dr1_car_on_level(sim: ?*Sim, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const State) bool {
+    const files = carFiles(sim, car_path, materials_path, pose) orelse return false;
+    loadDr1(files, files.sim.level.sea_level) catch return false;
+    return files.sim.fitLevel();
 }
 
-fn loadDr1(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: State) !void {
+fn loadDr1(load: CarFiles, sea_level: f64) !void {
     var files: std.heap.ArenaAllocator = .init(allocator);
     errdefer files.deinit();
-    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
-    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
-    sim.own(files, car, materials);
-    const state = spec.init(car, rowsOf(pose), spec.seaLevelRaw(sim.level.sea_level), spec.undamaged);
-    sim.game = .{ .dr1 = .{ .state = state } };
+    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(load.car_path));
+    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(load.materials_path));
+    load.sim.own(files, car, materials);
+    const state = spec.init(car, rowsOf(load.pose), spec.seaLevelRaw(sea_level), spec.undamaged);
+    load.sim.game = .{ .dr1 = .{ .state = state } };
 }
 
 // a car for the curve-table tyre step from its file (sim/data/cars, import/fh1.py) at rest at the pose, with the
 // surfaces it borrows from on another level. Its gearbox starts in the manual mode (sim_fh_gearbox).
-export fn sim_load_fh_car(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State) bool {
-    loadFh(sim, car_path, materials_path, pose.*) catch return false;
-    return sim.fitLevel();
+pub export fn sim_load_fh_car(sim: ?*Sim, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const State) bool {
+    const files = carFiles(sim, car_path, materials_path, pose) orelse return false;
+    loadFh(files) catch return false;
+    return files.sim.fitLevel();
 }
 
-fn loadFh(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: State) !void {
+fn loadFh(load: CarFiles) !void {
     var files: std.heap.ArenaAllocator = .init(allocator);
     errdefer files.deinit();
-    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
+    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(load.car_path));
     const params = try fh_spec.parameters(car);
-    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
-    sim.own(files, car, materials);
-    sim.game = .{ .fh = .{ .parameters = params, .state = fh_car.rest(params, fromAbi(pose)) } };
+    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(load.materials_path));
+    load.sim.own(files, car, materials);
+    load.sim.game = .{ .fh = .{ .parameters = params, .state = fh_car.rest(params, fromAbi(load.pose)) } };
 }
 
 // the step sim_step expects: 1/60 s for DR1 and FH
-export fn sim_dt(sim: *const Sim) f32 {
-    return switch (sim.game) {
+pub export fn sim_dt(sim: ?*const Sim, out: ?*f32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    result.* = switch (target.game) {
         .d3 => d3_dt,
         .dr1, .fh => dr1_dt,
     };
+    return true;
 }
 
-// the DR1 car's state, for the tools; null for D3
-export fn sim_dr1_state(sim: *Sim) ?*dr1_car.State {
-    return switch (sim.game) {
-        .dr1 => |*dr1| &dr1.state,
-        .d3, .fh => null,
-    };
+// the DR1 car's state, for the tools; false for other cars
+pub export fn sim_dr1_state(sim: ?*Sim, out: ?**dr1_car.State) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    switch (target.game) {
+        .dr1 => |*dr1| result.* = &dr1.state,
+        .d3, .fh => return false,
+    }
+    return true;
 }
 
-// the track height under x, z (a ray from 1 km above), or ground.none
-export fn sim_track_height(sim: *Sim, x: f32, z: f32) f32 {
-    const track = if (sim.level.track) |*track| track else return ground.none;
-    const hit = track.raycast(.{ x, 1000, z }, .{ x, -1000, z }) orelse return ground.none;
-    return 1000 - 2000 * hit.fraction;
+// the track height under x, z (a ray from 1 km above); false: no track there
+pub export fn sim_track_height(sim: ?*const Sim, x: f32, z: f32, out: ?*f32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    const track = if (target.level.track) |*track| track else return false;
+    const hit = track.raycast(.{ x, 1000, z }, .{ x, -1000, z }) orelse return false;
+    result.* = 1000 - 2000 * hit.fraction;
+    return true;
 }
 
 // body rows: right, up, forward, position
@@ -331,50 +384,75 @@ fn xyz(row: [4]f32) [3]f32 {
     return row[0..3].*;
 }
 
-// DR1: the car at rest at the pose again (engine, gearbox, wheels), then moving as st says; the damage stays
-export fn sim_set_state(sim: *Sim, abi_state: *const State) void {
-    switch (sim.game) {
+// DR1: the car at rest at the pose again (engine, gearbox, wheels), then moving as the state says; the damage stays
+pub export fn sim_set_state(sim: ?*Sim, abi_state: ?*const State) bool {
+    const target = sim orelse return false;
+    const state = (abi_state orelse return false).*;
+    if (!validState(state)) return false;
+    switch (target.game) {
         .d3 => |*d3| {
-            d3.body = fromAbi(abi_state.*);
-            force.rest(sim.car, d3);
+            d3.body = fromAbi(state);
+            force.rest(target.car, d3);
         },
         .dr1 => |*dr1| {
-            dr1.state = spec.init(sim.car, rowsOf(abi_state.*), dr1.state.sea_level_raw, spec.damageOf(dr1.state));
-            dr1.state.body.velocity = .{ abi_state.velocity[0], abi_state.velocity[1], abi_state.velocity[2], 0 };
-            dr1.state.body.angular_velocity = .{ abi_state.angular_velocity[0], abi_state.angular_velocity[1], abi_state.angular_velocity[2], 0 };
+            dr1.state = spec.init(target.car, rowsOf(state), dr1.state.sea_level_raw, spec.damageOf(dr1.state));
+            dr1.state.body.velocity = .{ state.velocity[0], state.velocity[1], state.velocity[2], 0 };
+            dr1.state.body.angular_velocity = .{ state.angular_velocity[0], state.angular_velocity[1], state.angular_velocity[2], 0 };
             dr1_car.postUpdate(&dr1.state);
             dr1_car.endFrame(&dr1.state);
         },
         .fh => |*fh| {
-            fh.state = fh_car.rest(fh.parameters, fromAbi(abi_state.*));
-            fh.state.body.velocity = abi_state.velocity;
-            fh.state.body.angular_velocity = abi_state.angular_velocity;
+            fh.state = fh_car.rest(fh.parameters, fromAbi(state));
+            fh.state.body.velocity = state.velocity;
+            fh.state.body.angular_velocity = state.angular_velocity;
         },
     }
+    return true;
 }
 
-export fn sim_get_state(sim: *const Sim, out: *State) void {
-    out.* = switch (sim.game) {
+pub export fn sim_get_state(sim: ?*const Sim, out: ?*State) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    result.* = switch (target.game) {
         .d3 => |d3| toAbi(d3.body),
         .dr1 => |dr1| toAbiDr1(dr1.state.body),
         .fh => |fh| toAbi(fh.state.body),
     };
+    return true;
 }
 
 // Rollback: all that a car's sim_step and sim_collide_cars change (its game's state); the car, the level and the
-// materials stay. FH cars: size 0, restore false, hash 0
+// materials stay. FH cars have none: the snapshot exports refuse them
 pub const d3_snapshot_size = pack.packedSize(force.State);
 pub const dr1_snapshot_size = pack.packedSize(dr1_car.State);
 
-pub export fn sim_snapshot_size(sim: *const Sim) u32 {
-    return switch (sim.game) {
+// null: an FH car
+fn snapshotSize(game: Game) ?u32 {
+    return switch (game) {
         .d3 => d3_snapshot_size,
         .dr1 => dr1_snapshot_size,
-        .fh => 0,
+        .fh => null,
     };
 }
 
-pub export fn sim_snapshot(sim: *const Sim, out: [*]u8) void {
+pub export fn sim_snapshot_size(sim: ?*const Sim, out: ?*u32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    result.* = snapshotSize(target.game) orelse return false;
+    return true;
+}
+
+// size: sim_snapshot_size()
+pub export fn sim_snapshot(sim: ?*const Sim, out: ?[*]u8, size: u32) bool {
+    const target = sim orelse return false;
+    const bytes = out orelse return false;
+    const expected = snapshotSize(target.game) orelse return false;
+    if (size != expected) return false;
+    save(target, bytes);
+    return true;
+}
+
+fn save(sim: *const Sim, out: [*]u8) void {
     var cursor = out;
     switch (sim.game) {
         .d3 => |*d3| pack.move(d3, &cursor, .save),
@@ -383,39 +461,49 @@ pub export fn sim_snapshot(sim: *const Sim, out: [*]u8) void {
     }
 }
 
-pub export fn sim_restore(sim: *Sim, source: [*]const u8) bool {
-    var cursor = source;
-    switch (sim.game) {
-        .d3 => |*d3| pack.move(d3, &cursor, .load),
-        .dr1 => |*dr1| pack.move(&dr1.state, &cursor, .load),
-        .fh => return false,
-    }
-    return true;
+// false: another size, or an enum's bytes that name no tag
+pub export fn sim_restore(sim: ?*Sim, source: ?[*]const u8, size: u32) bool {
+    const target = sim orelse return false;
+    const bytes = source orelse return false;
+    const expected = snapshotSize(target.game) orelse return false;
+    if (size != expected) return false;
+    return switch (target.game) {
+        .d3 => |*d3| pack.load(d3, bytes),
+        .dr1 => |*dr1| pack.load(&dr1.state, bytes),
+        .fh => false,
+    };
 }
 
 // over the snapshot's bytes
-pub export fn sim_hash(sim: *const Sim) u64 {
-    if (sim.game == .fh) return 0;
+pub export fn sim_hash(sim: ?*const Sim, out: ?*u64) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    const size = snapshotSize(target.game) orelse return false;
     var bytes: [@max(d3_snapshot_size, dr1_snapshot_size)]u8 = undefined;
-    sim_snapshot(sim, &bytes);
-    return std.hash.Wyhash.hash(0, bytes[0..sim_snapshot_size(sim)]);
+    save(target, &bytes);
+    result.* = std.hash.Wyhash.hash(0, bytes[0..size]);
+    return true;
 }
 
-// DR1: the car, then the physics world (its integration, the hull if the car has one); no step without a level
-pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
-    switch (sim.game) {
-        .d3 => |*d3| stepD3(sim.car, d3, &sim.level, input.*, dt),
-        .dr1 => |*dr1| if (sim.level.track) |*track| dr1.step(sim.car, track, input.*, dt), // DR1 needs a mesh
+// DR1: the car, then the physics world (its integration, the hull if the car has one). false also for a DR1 car
+// without a track: DR1 needs a mesh
+pub export fn sim_step(sim: ?*Sim, input: ?*const Input, dt: f32) bool {
+    const target = sim orelse return false;
+    const inputs = (input orelse return false).*;
+    if (!validDt(dt) or !validInput(inputs)) return false;
+    switch (target.game) {
+        .d3 => |*d3| stepD3(target.car, d3, &target.level, inputs, dt),
+        .dr1 => |*dr1| dr1.step(target.car, if (target.level.track) |*track| track else return false, inputs, dt),
         .fh => |*fh| { // unsupported, frozen: keeps shared/chassis.zig (ws.md, workstream W)
-            const inputs = input.*;
             const gearbox = fh.parameters.gearbox;
             const gear = if (gearbox.mode == .automatic) automaticRequest(inputs.gear, fh.state.box.gear) else manualRequest(inputs.gear, gearbox.top);
             const step: fh_car.Input = .{ .throttle = inputs.throttle, .brake = inputs.brake, .handbrake = if (inputs.handbrake) 1 else 0, .steer = inputs.steer, .gear = gear, .clutch = inputs.clutch };
-            fh_car.step(fh.parameters, &fh.state, step, sim.level.surface(), dt);
-            sim.level.collideChassis(sim.car, &fh.state.body, dt);
+            fh_car.step(fh.parameters, &fh.state, step, target.level.surface(), dt);
+            target.level.collideChassis(target.car, &fh.state.body, dt);
             fh_car.syncMomentum(fh.parameters, &fh.state);
         },
     }
+    return true;
 }
 
 // FH gear requests. The automatic box picks the forward gear: the input only selects reverse (10), neutral (0)
@@ -433,8 +521,9 @@ fn manualRequest(gear: i32, top: usize) usize {
 
 // the FH gearbox mode: 0 automatic, 1 manual (the box works the clutch), 2 manual with the clutch pedal
 // (Input.clutch). false for other cars
-export fn sim_fh_gearbox(sim: *Sim, mode: u32) bool {
-    const fh = switch (sim.game) {
+pub export fn sim_fh_gearbox(sim: ?*Sim, mode: u32) bool {
+    const target = sim orelse return false;
+    const fh = switch (target.game) {
         .fh => |*fh| fh,
         else => return false,
     };

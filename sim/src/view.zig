@@ -34,10 +34,19 @@ pub const WheelView = extern struct {
 
 pub const CarView = extern struct { engine_revolutions: f32, wheels: [4]WheelView };
 
-// a plain triangle list as a level, materials by code from a list of Material (sim/data/materials); no sea level (0)
-export fn sim_load_mesh(sim: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4]u8, count: u32, materials_path: [*:0]const u8) bool {
-    sim.level.setTrack(loadMesh(corners[0..count], codes[0..count], materials_path) catch return false) catch return false;
-    return sim.fitLevel();
+const max_triangles = 1 << 24;
+
+// a plain triangle list as a level, materials by code from a list of Material (sim/data/materials); no sea level (0).
+// count: 1..max_triangles
+pub export fn sim_load_mesh(sim: ?*Sim, corners: ?[*]const [3][3]f32, codes: ?[*]const [4]u8, count: u32, materials_path: ?[*:0]const u8) bool {
+    const target = sim orelse return false;
+    if (count == 0 or count > max_triangles) return false;
+    const triangle_corners = (corners orelse return false)[0..count];
+    const triangle_codes = (codes orelse return false)[0..count];
+    for (triangle_corners) |triangle| for (triangle) |corner| for (corner) |value| if (!std.math.isFinite(value)) return false;
+    const track = loadMesh(triangle_corners, triangle_codes, materials_path orelse return false) catch return false;
+    target.level.setTrack(track) catch return false;
+    return target.fitLevel();
 }
 
 fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*:0]const u8) !Mesh {
@@ -45,51 +54,70 @@ fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*
     defer files.deinit();
     const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
     if (materials.len == 0) return error.NoMaterials;
+    if (materials.len > std.math.maxInt(u16) + 1) return error.TooManyMaterials; // a triangle's index is a u16
     const triangles = try allocator.alloc(mesh.Triangle, corners.len);
     defer allocator.free(triangles);
     for (triangles, corners, codes) |*triangle, triangle_corners, code| triangle.* = .fromCorners(.{ triangle_corners[0], triangle_corners[1], triangle_corners[2] }, @intCast(material_model.find(materials, code) orelse 0));
     return Mesh.init(allocator, triangles, materials);
 }
 
-export fn view_track_triangle_count(sim: *const Sim) u32 {
-    const track = sim.level.track orelse return 0;
-    return @intCast(track.triangles.len);
+// false: no track
+pub export fn view_track_triangle_count(sim: ?*const Sim, out: ?*u32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    const track = target.level.track orelse return false;
+    result.* = @intCast(track.triangles.len);
+    return true;
 }
 
-// returns the count written
-export fn view_track_triangles(sim: *const Sim, corners: [*][3][3]f32, codes: [*][4]u8, limit: u32) u32 {
-    const track = sim.level.track orelse return 0;
-    const count = @min(limit, track.triangles.len);
-    for (track.triangles[0..count], corners[0..count], codes[0..count]) |triangle, *out, *code| {
+// at most limit, and how many in count; false: no track
+pub export fn view_track_triangles(sim: ?*const Sim, corners: ?[*][3][3]f32, codes: ?[*][4]u8, limit: u32, count: ?*u32) bool {
+    const target = sim orelse return false;
+    const corner_list = corners orelse return false;
+    const code_list = codes orelse return false;
+    const written = count orelse return false;
+    const track = target.level.track orelse return false;
+    const taken = @min(limit, track.triangles.len);
+    for (track.triangles[0..taken], corner_list[0..taken], code_list[0..taken]) |triangle, *out, *code| {
         for (out, triangle.corners) |*target_corner, corner| target_corner.* = corner;
         code.* = track.materials[triangle.material].code();
     }
-    return @intCast(count);
+    written.* = @intCast(taken);
+    return true;
 }
 
-export fn view_car(sim: *Sim, out: *CarView) void {
-    switch (sim.game) {
-        .d3 => |*d3| viewD3(sim, d3.*, out),
-        .dr1 => |*dr1| out.* = viewDr1(dr1.state, if (sim.level.track) |*track| track else null),
-        .fh => |*fh| out.* = viewFh(fh.parameters, fh.state),
+pub export fn view_car(sim: ?*Sim, out: ?*CarView) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    switch (target.game) {
+        .d3 => |*d3| viewD3(target, d3.*, result),
+        .dr1 => |*dr1| result.* = viewDr1(dr1.state, if (target.level.track) |*track| track else null),
+        .fh => |*fh| result.* = viewFh(fh.parameters, fh.state),
     }
+    return true;
 }
 
-// an FH car's top gear; -1 for the others
-export fn view_top_gear(sim: *const Sim) i32 {
-    return switch (sim.game) {
-        .fh => |*fh| @intCast(fh.parameters.gearbox.top),
-        else => -1,
-    };
+// an FH car's top gear; false for the others
+pub export fn view_top_gear(sim: ?*const Sim, out: ?*u32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    switch (target.game) {
+        .fh => |*fh| result.* = @intCast(fh.parameters.gearbox.top),
+        .d3, .dr1 => return false,
+    }
+    return true;
 }
 
-// the DR1 or FH gearbox's gear: 1..top, 10 reverse, 0 neutral. -1 for D3: its gear is the input's
-export fn view_gear(sim: *const Sim) i32 {
-    return switch (sim.game) {
+// the DR1 or FH gearbox's gear: 1..top, 10 reverse, 0 neutral. false for D3: its gear is the input's
+pub export fn view_gear(sim: ?*const Sim, out: ?*i32) bool {
+    const target = sim orelse return false;
+    const result = out orelse return false;
+    result.* = switch (target.game) {
         .dr1 => |*dr1| dr1.state.transmission.gear,
         .fh => |*fh| @intCast(fh.state.box.gear),
-        .d3 => -1,
+        .d3 => return false,
     };
+    return true;
 }
 
 fn rpm(rate: f32) f32 {

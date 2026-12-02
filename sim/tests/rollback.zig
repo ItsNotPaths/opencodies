@@ -51,15 +51,19 @@ fn input(step: usize, car: usize) sim.Input {
 const Seen = struct { reach: f32 = -std.math.inf(f32), hits: usize = 0 }; // reach: car 0's farthest z
 
 // steps from..from+n: each car, then car against car
-fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) Seen {
+fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) !Seen {
+    var list: [2]?*sim.Sim = undefined;
+    for (cars, 0..) |car, car_index| list[car_index] = car;
     var seen: Seen = .{};
     for (from..from + count, 0..) |step, step_index| {
-        for (cars, 0..) |car, car_index| sim.sim_step(car, &input(step, car_index), dt);
-        rollback.fork.sim_collide_cars(cars.ptr, @intCast(cars.len), dt);
+        for (cars, 0..) |car, car_index| try expect(sim.sim_step(car, &input(step, car_index), dt));
+        try expect(rollback.fork.sim_collide_cars(&list, @intCast(cars.len), dt));
         var hit: [1]rollback.Hit = undefined;
-        seen.hits += rollback.fork.sim_hits(&hit, 1);
+        var hit_count: u32 = undefined;
+        try expect(rollback.fork.sim_hits(&hit, 1, &hit_count));
+        seen.hits += hit_count;
         seen.reach = @max(seen.reach, cars[0].game.d3.body.position[2]);
-        if (trace) |recording| for (cars, 0..) |car, car_index| sim.sim_snapshot(car, &recording[step_index][car_index]);
+        if (trace) |recording| for (cars, 0..) |car, car_index| try expect(sim.sim_snapshot(car, &recording[step_index][car_index], (&recording[step_index][car_index]).len));
     }
     return seen;
 }
@@ -67,22 +71,28 @@ fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) Seen
 // a run from the start, a snapshot after `before` steps, `steps` more; then the same steps again from the snapshot,
 // on the cars and on fresh ones of the same car and level: the same bits every step
 fn replays(cars: []const *sim.Sim, fresh: []const *sim.Sim) !Seen {
-    _ = drive(cars, 0, before, null);
+    _ = try drive(cars, 0, before, null);
     var snaps: [2]Snap = undefined;
-    for (cars, 0..) |car, car_index| sim.sim_snapshot(car, &snaps[car_index]);
+    for (cars, 0..) |car, car_index| try expect(sim.sim_snapshot(car, &snaps[car_index], (&snaps[car_index]).len));
     const first = try allocator.create(Trace);
     defer allocator.destroy(first);
     const again = try allocator.create(Trace);
     defer allocator.destroy(again);
     first.* = std.mem.zeroes(Trace);
-    const seen = drive(cars, before, steps, first);
+    const seen = try drive(cars, before, steps, first);
     for (&[_][]const *sim.Sim{ cars, fresh }) |run| {
         again.* = std.mem.zeroes(Trace);
-        for (run, 0..) |car, car_index| try expect(sim.sim_restore(car, &snaps[car_index]));
-        _ = drive(run, before, steps, again);
+        for (run, 0..) |car, car_index| try expect(sim.sim_restore(car, &snaps[car_index], (&snaps[car_index]).len));
+        _ = try drive(run, before, steps, again);
         for (first, again) |first_step, again_step| try std.testing.expectEqualSlices(u8, std.mem.asBytes(&first_step), std.mem.asBytes(&again_step));
     }
     return seen;
+}
+
+fn hashOf(car: *const sim.Sim) !u64 {
+    var hash: u64 = undefined;
+    try expect(sim.sim_hash(car, &hash));
+    return hash;
 }
 
 fn hatchOnLevel() !sim.Sim {
@@ -119,40 +129,40 @@ test "the same state by another route has the same hash" {
     defer stepped.level.deinit();
     var restored = try hatchOnLevel();
     defer restored.level.deinit();
-    const start = sim.sim_hash(&stepped);
-    _ = drive(&.{&stepped}, 0, before, null);
+    const start = try hashOf(&stepped);
+    _ = try drive(&.{&stepped}, 0, before, null);
     var snap: Snap = undefined;
-    sim.sim_snapshot(&stepped, &snap);
-    try expect(sim.sim_restore(&restored, &snap));
-    try expect(sim.sim_hash(&stepped) != start);
-    try std.testing.expectEqual(sim.sim_hash(&stepped), sim.sim_hash(&restored));
-    _ = drive(&.{&stepped}, before, 10, null);
-    _ = drive(&.{&restored}, before, 10, null);
-    try std.testing.expectEqual(sim.sim_hash(&stepped), sim.sim_hash(&restored));
+    try expect(sim.sim_snapshot(&stepped, &snap, (&snap).len));
+    try expect(sim.sim_restore(&restored, &snap, (&snap).len));
+    try expect(try hashOf(&stepped) != start);
+    try std.testing.expectEqual(try hashOf(&stepped), try hashOf(&restored));
+    _ = try drive(&.{&stepped}, before, 10, null);
+    _ = try drive(&.{&restored}, before, 10, null);
+    try std.testing.expectEqual(try hashOf(&stepped), try hashOf(&restored));
 }
 
 test "1 ulp in any position or velocity component changes the hash" {
     var car = try hatchOnLevel();
     defer car.level.deinit();
-    _ = drive(&.{&car}, 0, before, null);
-    const base = sim.sim_hash(&car);
+    _ = try drive(&.{&car}, 0, before, null);
+    const base = try hashOf(&car);
     const body = &car.game.d3.body;
     for ([_]*rollback.vec.V3{ &body.position, &body.velocity, &body.angular_velocity }) |vector| inline for (0..3) |lane| {
         const was = vector[lane];
         vector[lane] = @bitCast(@as(u32, @bitCast(was)) + 1);
-        try expect(sim.sim_hash(&car) != base);
+        try expect(try hashOf(&car) != base);
         vector[lane] = was;
     };
-    try std.testing.expectEqual(base, sim.sim_hash(&car));
+    try std.testing.expectEqual(base, try hashOf(&car));
 }
 
 test "leftover memory in a vector's padding lane does not change the hash" {
     var car = try hatchOnLevel();
     defer car.level.deinit();
-    _ = drive(&.{&car}, 0, before, null);
-    const base = sim.sim_hash(&car);
+    _ = try drive(&.{&car}, 0, before, null);
+    const base = try hashOf(&car);
     for (&car.game.d3.body.axes) |*axis| @memset(std.mem.asBytes(axis)[12..], 0xab);
-    try std.testing.expectEqual(base, sim.sim_hash(&car));
+    try std.testing.expectEqual(base, try hashOf(&car));
 }
 
 test "a packed value loads back every field: enums, bools, vectors, arrays, the bits of a nan" {
