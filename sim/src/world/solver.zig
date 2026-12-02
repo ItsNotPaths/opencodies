@@ -191,7 +191,7 @@ const Patch = struct {
         };
         patch.speed = dot(normal, second_velocity - body_model.pointVelocity(first.state.*, point));
         patch.friction = switch (pair.second) {
-            .body, .moving => pair_friction,
+            .body, .moving => |index| if (first.kind == .car and bodies[index].kind == .car) pair_friction else @sqrt(first.hull.friction * bodies[index].hull.friction),
             .static => @sqrt(first.hull.friction * track_friction),
         };
         patch.rows = .{ .twist(pair, normal), .at(pair, bodies, point, slide), .at(pair, bodies, point, cross(slide, normal)) };

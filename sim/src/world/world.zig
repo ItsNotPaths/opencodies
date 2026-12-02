@@ -49,13 +49,15 @@ pub const Free = struct {
     files: std.heap.ArenaAllocator, // holds the hull
 
     fn contactBody(free: *Free) contact.Body {
-        return .{ .rigid = free.body.rigid(), .hull = free.body.hull, .state = &free.state };
+        return .{ .rigid = free.body.rigid(), .hull = free.body.hull, .state = &free.state, .kind = .free };
     }
 
-    // gravity as D3's aero, the track, then the motion
-    fn step(free: *Free, level: *Level, dt: f32) void {
+    // gravity as D3's aero; then the solve with its track and pairs, then move
+    fn fall(free: *Free, dt: f32) void {
         free.state.velocity[1] += -9.81 * dt;
-        level.collide(free.body.rigid(), free.body.hull, &free.state, dt);
+    }
+
+    fn move(free: *Free, dt: f32) void {
         free.state = body_model.advance(free.state, dt);
     }
 };
@@ -88,6 +90,14 @@ fn stateSize(slot: Slot) u32 {
         .dr1 => dr1_size,
         .free => free_size,
     };
+}
+
+// the track's pairs on bodies[from..to] after found[0..count], and the new count
+fn trackPairs(level: *Level, bodies: []const contact.Body, from: usize, to: usize, found: []contact.Pair, count: usize, dt: f32) usize {
+    const track = if (level.track) |*track| track else return count;
+    const pairs = contact.collideTrack(bodies[from..to], track, found[count..], dt);
+    for (pairs) |*pair| pair.first += @intCast(from);
+    return count + pairs.len;
 }
 
 // a slot's body in the pairs: a D3 car with a hull, or a solid body
@@ -192,22 +202,28 @@ pub const World = struct {
         world.slots[slot] = .open;
     }
 
-    // each slot's step with its hull against the level, in slot order, then the pairs. The loose bodies are not
-    // stepped: a rollback steps again, they are not in it (stepLoose)
+    // each car's step with its hull against the level, in slot order, then the pairs with the solid bodies' track
+    // contacts in one solve, so a stack holds. The loose bodies are not stepped: a rollback steps again, they are
+    // not in it (stepLoose)
     pub fn step(world: *World, inputs: *const [max_slots]Input, dt: f32) void {
         for (&world.slots, inputs) |*slot, input| switch (slot.*) {
             .open => {},
             .d3 => |*d3| sim_model.stepD3(d3.car, &d3.state, &world.level, input, dt),
             .dr1 => |*dr1| if (world.level.track) |*track| dr1.game.step(dr1.car, track, input, dt), // DR1 needs a mesh
-            .free => |*free| free.step(&world.level, dt),
+            .free => |*free| free.fall(dt),
         };
         world.collidePairs(dt);
+        for (&world.slots) |*slot| switch (slot.*) {
+            .open, .d3, .dr1 => {},
+            .free => |*free| free.move(dt),
+        };
     }
 
     // once a real step, after step: the loose bodies against the level, each other and the solid ones
     pub fn stepLoose(world: *World, dt: f32) void {
-        for (&world.loose) |*place| if (place.*) |*free| free.step(&world.level, dt);
+        for (&world.loose) |*place| if (place.*) |*free| free.fall(dt);
         world.collideLoose(dt);
+        for (&world.loose) |*place| if (place.*) |*free| free.move(dt);
     }
 
     // as sim_collide_cars, with the solid bodies: they push each other apart
@@ -221,8 +237,12 @@ pub const World = struct {
             count += 1;
         }
         var found: [contact.max_contacts]contact.Pair = undefined;
-        const pairs = contact.collide(bodies[0..count], &found, dt);
-        const hits = solver.solve(bodies[0..count], pairs, dt, &world.hits);
+        var pair_count: usize = 0;
+        for (slot_of[0..count], 0..) |slot_index, index| if (world.slots[slot_index] == .free) {
+            pair_count = trackPairs(&world.level, bodies[0..count], index, index + 1, &found, pair_count, dt);
+        };
+        pair_count += contact.collide(bodies[0..count], found[pair_count..], dt).len; // after the track: a stack settles from the ground up
+        const hits = solver.solve(bodies[0..count], found[0..pair_count], dt, &world.hits);
         for (hits) |*hit| {
             hit.first = slot_of[hit.first];
             hit.second = slot_of[hit.second];
@@ -230,8 +250,8 @@ pub const World = struct {
         world.hit_count = hits.len;
     }
 
-    // the loose bodies against each other, then against the solid ones, which take no push: through copies of their
-    // states, so nothing here can change them. Their hits are not kept
+    // the loose bodies against each other, the solid ones and the track in one solve. The solid ones take no push:
+    // through copies of their states, so nothing here can change them. Their hits are not kept
     fn collideLoose(world: *World, dt: f32) void {
         var bodies: [max_loose + max_slots]contact.Body = undefined;
         var copies: [max_slots]body_model.State = undefined;
@@ -251,10 +271,11 @@ pub const World = struct {
             count += 1;
         }
         var found: [contact.max_contacts]contact.Pair = undefined;
-        const among = contact.collide(bodies[0..loose_count], &found, dt).len;
-        const against = contact.collideMoving(bodies[0..count], loose_count, found[among..], dt).len;
+        var pair_count = trackPairs(&world.level, bodies[0..count], 0, loose_count, &found, 0, dt);
+        pair_count += contact.collideMoving(bodies[0..count], loose_count, found[pair_count..], dt).len;
+        pair_count += contact.collide(bodies[0..loose_count], found[pair_count..], dt).len; // after the track and the solid ones: a stack settles from below
         var hits: [solver.max_hits]solver.Hit = undefined;
-        _ = solver.solve(bodies[0..count], found[0 .. among + against], dt, &hits);
+        _ = solver.solve(bodies[0..count], found[0..pair_count], dt, &hits);
     }
 
     pub fn snapshotSize(world: *const World) u32 {

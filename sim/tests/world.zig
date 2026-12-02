@@ -356,6 +356,37 @@ test "a free body dropped on the track comes to rest on it, and a loose one slid
     try expect(slid.position[0] < state.position[0] - 0.4); // not through it
 }
 
+test "a free body dropped on another rests on it: solid on solid, loose on solid, loose on loose" {
+    var world: World = .{};
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    const stacked = box_rest + 0.4; // two halves of a core, two margins
+    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, box_rest, 0)));
+    try expect(exports.world_add_body(&world, 1, &box, &boxAt(0, stacked + 0.3, 0)));
+    try expect(exports.world_add_body(&world, 2, &box, &boxAt(3, box_rest, 0)));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, stacked + 0.3, 0)));
+    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-3, box_rest, 0)));
+    try expect(exports.world_add_loose_body(&world, 2, &box, &boxAt(-3, stacked + 0.3, 0)));
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..150) |_| {
+        try expect(exports.world_step(&world, &none, max_slots, dt));
+        try expect(exports.world_step_loose(&world, dt));
+    }
+    var state: sim.State = undefined;
+    for ([2]u32{ 0, 2 }) |slot| {
+        try expect(exports.world_get_state(&world, slot, &state));
+        try expectRestsAt(state, box_rest);
+    }
+    try expect(exports.world_get_state(&world, 1, &state));
+    try expectRestsAt(state, stacked);
+    try expect(exports.world_get_loose_state(&world, 1, &state));
+    try expectRestsAt(state, box_rest);
+    for ([2]u32{ 0, 2 }) |index| {
+        try expect(exports.world_get_loose_state(&world, index, &state));
+        try expectRestsAt(state, stacked);
+    }
+}
+
 fn straight(_: usize) [max_slots]sim.Input {
     var all: [max_slots]sim.Input = @splat(.{});
     all[0] = .{ .throttle = 1, .gear = 1 };
