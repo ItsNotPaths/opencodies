@@ -4,7 +4,8 @@
 const std = @import("std");
 const fork = @import("fork");
 
-const cars = fork.cars;
+const contact = fork.contact;
+const solver = fork.solver;
 const body = fork.body;
 const V3 = fork.vec.V3;
 const expect = std.testing.expect;
@@ -23,34 +24,34 @@ fn at(position: V3, axes: [3]V3) body.State {
     return .{ .position = position, .axes = axes, .velocity = @splat(0), .angular_velocity = @splat(0) };
 }
 
-fn car(state: *body.State) cars.Car {
-    return .{ .body = hatch.rigid(), .hull = hatch.hull.?, .state = state };
+fn car(state: *body.State) contact.Body {
+    return .{ .rigid = hatch.rigid(), .hull = hatch.hull.?, .state = state };
 }
 
-fn collide(state_a: body.State, state_b: body.State, out: []cars.Pair) []cars.Pair {
+fn collide(state_a: body.State, state_b: body.State, out: []contact.Pair) []contact.Pair {
     var copy_a = state_a;
     var copy_b = state_b;
-    return cars.collide(&.{ car(&copy_a), car(&copy_b) }, out, dt);
+    return contact.collide(&.{ car(&copy_a), car(&copy_b) }, out, dt);
 }
 
 // every contact: pair 0-1, normal n, depth about d
-fn expectAll(pairs: []const cars.Pair, normal: V3, depth: f32) !void {
+fn expectAll(pairs: []const contact.Pair, normal: V3, depth: f32) !void {
     try expect(pairs.len > 0);
     for (pairs) |pair| {
-        try expect(pair.first == 0 and pair.second == 1);
+        try expect(pair.first == 0 and pair.second.body == 1);
         inline for (0..3) |axis_index| try expectApproxEqAbs(normal[axis_index], pair.contact.normal[axis_index], 1e-4);
         try expectApproxEqAbs(depth, pair.contact.depth, 1e-4);
     }
 }
 
 test "two cars apart by more than the margins: no contacts" {
-    var out: [64]cars.Pair = undefined;
+    var out: [64]contact.Pair = undefined;
     try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, 3.8 + range + 0.1 }, ahead), &out).len == 0);
     try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range + 0.01, 0, 0 }, ahead), &out).len == 0);
 }
 
 test "nose to nose: the normal pushes a back, the depth is the overlap" {
-    var out: [64]cars.Pair = undefined;
+    var out: [64]contact.Pair = undefined;
     const noses = 1.95 + 1.95;
     try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, noses + range - 0.04 }, back), &out), .{ 0, 0, -1 }, 0.04);
     // the cores 3 cm into each other
@@ -58,14 +59,14 @@ test "nose to nose: the normal pushes a back, the depth is the overlap" {
 }
 
 test "side by side and T-bone: the normal points from b to a" {
-    var out: [64]cars.Pair = undefined;
+    var out: [64]contact.Pair = undefined;
     try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range - 0.02, 0, 0 }, ahead), &out), .{ -1, 0, 0 }, 0.02);
     // a's nose into b's left side
     try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, 1.95 + 0.7 + range - 0.03 }, across), &out), .{ 0, 0, -1 }, 0.03);
 }
 
 test "a car on the roof of another: the top car's way out is up" {
-    var out: [64]cars.Pair = undefined;
+    var out: [64]contact.Pair = undefined;
     const top = at(.{ 0, 0.85 + 0.07 + range - 0.03, 0 }, ahead);
     const bottom = at(.{ 0, 0, 0 }, ahead);
     try expectAll(collide(top, bottom, &out), .{ 0, 1, 0 }, 0.03);
@@ -73,7 +74,7 @@ test "a car on the roof of another: the top car's way out is up" {
 }
 
 test "contacts stop at the length of out" {
-    var out: [2]cars.Pair = undefined;
+    var out: [2]contact.Pair = undefined;
     try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range - 0.02, 0, 0 }, ahead), &out).len == 2);
 }
 
@@ -85,13 +86,13 @@ fn run(state_a: body.State, state_b: body.State, steps: usize) Run {
     for (0..steps) |step| {
         result.first = body.advance(result.first, dt);
         result.second = body.advance(result.second, dt);
-        const list = [_]cars.Car{ car(&result.first), car(&result.second) };
-        var out: [cars.max_pairs]cars.Pair = undefined;
-        const pairs = cars.collide(&list, &out, dt);
+        const list = [_]contact.Body{ car(&result.first), car(&result.second) };
+        var out: [contact.max_pairs]contact.Pair = undefined;
+        const pairs = contact.collide(&list, &out, dt);
         if (pairs.len > 0 and result.contact_step == null) result.contact_step = step;
         if (pairs.len == 0 and result.contact_step != null and result.apart_step == null) result.apart_step = step;
-        var hits: [cars.max_hits]cars.Hit = undefined;
-        _ = cars.solve(&list, pairs, dt, &hits);
+        var hits: [solver.max_hits]solver.Hit = undefined;
+        _ = solver.solve(&list, pairs, dt, &hits);
     }
     return result;
 }
@@ -109,8 +110,8 @@ fn together(sim_a: *sim.Sim, sim_b: *sim.Sim, input: sim.Input, steps: usize) f3
         sim.sim_step(sim_a, &input, dt);
         sim.sim_step(sim_b, &.{}, dt);
         fork.exports.sim_collide_cars(&[_]*sim.Sim{ sim_a, sim_b }, 2, dt);
-        var out: [cars.max_pairs]cars.Pair = undefined;
-        for (cars.collide(&.{ car(&sim_a.game.d3.body), car(&sim_b.game.d3.body) }, &out, dt)) |pair| worst = @max(worst, pair.contact.depth);
+        var out: [contact.max_pairs]contact.Pair = undefined;
+        for (contact.collide(&.{ car(&sim_a.game.d3.body), car(&sim_b.game.d3.body) }, &out, dt)) |pair| worst = @max(worst, pair.contact.depth);
     }
     return worst;
 }
@@ -171,8 +172,8 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) Crash {
         result.overlap = @max(result.overlap, overlap(body_a, body_b)); // the vehicle step's move
         fork.exports.sim_collide_cars(&[_]*sim.Sim{ sim_a, sim_b }, 2, dt);
         result.overlap = @max(result.overlap, overlap(body_a, body_b));
-        var out: [cars.max_pairs]cars.Pair = undefined;
-        result.touching = cars.collide(&.{ car(body_a), car(body_b) }, &out, 0).len > 0;
+        var out: [contact.max_pairs]contact.Pair = undefined;
+        result.touching = contact.collide(&.{ car(body_a), car(body_b) }, &out, 0).len > 0;
         result.low = @min(result.low, body_a.position[1], body_b.position[1]);
         result.passed = result.passed or fork.vec.dot(body_b.position - body_a.position, line) < 0;
     }
@@ -181,9 +182,9 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) Crash {
 
 // m, the deepest the cores of the two cars are in each other
 fn overlap(state_a: *body.State, state_b: *body.State) f32 {
-    var out: [cars.max_pairs]cars.Pair = undefined;
+    var out: [contact.max_pairs]contact.Pair = undefined;
     var deepest_core: f32 = 0;
-    for (cars.collide(&.{ car(state_a), car(state_b) }, &out, 0)) |pair| deepest_core = @max(deepest_core, pair.contact.depth - range);
+    for (contact.collide(&.{ car(state_a), car(state_b) }, &out, 0)) |pair| deepest_core = @max(deepest_core, pair.contact.depth - range);
     return deepest_core;
 }
 
@@ -236,7 +237,7 @@ fn stateBits(state: body.State) [18]u32 {
     return out;
 }
 
-const Hits = struct { each: [hit_steps][cars.max_hits]cars.Hit = undefined, counts: [hit_steps]u32 = undefined };
+const Hits = struct { each: [hit_steps][solver.max_hits]solver.Hit = undefined, counts: [hit_steps]u32 = undefined };
 const hit_steps = 25;
 
 // the hits of each sim_collide_cars, all cars coasting in neutral
@@ -245,7 +246,7 @@ fn hitsOver(sims: []const *sim.Sim) Hits {
     for (&hits.each, &hits.counts) |*out, *count| {
         for (sims) |car_sim| sim.sim_step(car_sim, &.{}, dt);
         fork.exports.sim_collide_cars(sims.ptr, @intCast(sims.len), dt);
-        count.* = fork.exports.sim_hits(out, cars.max_hits);
+        count.* = fork.exports.sim_hits(out, solver.max_hits);
     }
     return hits;
 }
@@ -254,7 +255,7 @@ test "head on at 36 km/h each: one hit per step, a large impulse in the contact 
     var sim_a = launch(0, 0, ahead, 36);
     var sim_b = launch(0, 12, back, 36);
     const hits = hitsOver(&.{ &sim_a, &sim_b });
-    var peak: cars.Hit = .{ .first = 0, .second = 0, .impulse = 0, .speed = 0 };
+    var peak: solver.Hit = .{ .first = 0, .second = 0, .impulse = 0, .speed = 0 };
     for (hits.each, hits.counts) |step_hits, hit_count| {
         try expect(hit_count <= 1);
         if (hit_count == 1) {
@@ -296,13 +297,13 @@ test "contacts whose normals cancel leave both cars finite" {
     var state_a = at(.{ 0, 0, 0 }, ahead);
     var state_b = at(.{ 1.5, 0, 0 }, ahead);
     state_a.velocity = .{ 1, 0, 0 };
-    const list = [_]cars.Car{ car(&state_a), car(&state_b) };
-    const pairs = [_]cars.Pair{
-        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, 0, 0.5 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
-        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, 0, -0.5 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
+    const list = [_]contact.Body{ car(&state_a), car(&state_b) };
+    const pairs = [_]contact.Pair{
+        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, 0, 0.5 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
+        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, 0, -0.5 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
     };
-    var hits: [cars.max_hits]cars.Hit = undefined;
-    _ = cars.solve(&list, &pairs, dt, &hits);
+    var hits: [solver.max_hits]solver.Hit = undefined;
+    _ = solver.solve(&list, &pairs, dt, &hits);
     for ([_]body.State{ state_a, state_b }) |state| for ([_]V3{ state.position, state.velocity, state.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
 }
 
@@ -317,9 +318,9 @@ test "the pair phase keeps its bits" {
     var count: usize = 0;
     while (rest.len > 0) : (count += 1) {
         const car_count = try take(u32, &rest);
-        try expect(car_count >= 2 and car_count <= cars.max_cars);
-        var sims: [cars.max_cars]sim.Sim = @splat(.{});
-        var list: [cars.max_cars]*sim.Sim = undefined;
+        try expect(car_count >= 2 and car_count <= contact.max_bodies);
+        var sims: [contact.max_bodies]sim.Sim = @splat(.{});
+        var list: [contact.max_bodies]*sim.Sim = undefined;
         for (sims[0..car_count], list[0..car_count]) |*sim_slot, *list_slot| {
             var bits: [18]u32 = undefined;
             for (&bits) |*word| word.* = try take(u32, &rest);
@@ -348,8 +349,8 @@ fn fromBits(bits: [18]u32) body.State {
 fn outHash(sims: []const *sim.Sim) u64 {
     var hasher = std.hash.Wyhash.init(0);
     for (sims) |car_sim| for (stateBits(car_sim.game.d3.body)) |word| hashU32(&hasher, word);
-    var hits: [cars.max_hits]cars.Hit = undefined;
-    const count = fork.exports.sim_hits(&hits, cars.max_hits);
+    var hits: [solver.max_hits]solver.Hit = undefined;
+    const count = fork.exports.sim_hits(&hits, solver.max_hits);
     hashU32(&hasher, count);
     for (hits[0..count]) |hit| for ([_]u32{ hit.first, hit.second, @bitCast(hit.impulse), @bitCast(hit.speed) }) |word| hashU32(&hasher, word);
     return hasher.final();

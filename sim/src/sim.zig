@@ -48,7 +48,7 @@ const start: body_model.State = .{ // wheels just touching flat ground
     .angular_velocity = splat(0),
 };
 
-// (hole world-module :tags world :sev missing-system :needs world-core) World shares sim.zig with Sim and the C ABI
+// (hole world-module :tags world :sev missing-system) World shares sim.zig with Sim and the C ABI
 // where the wheels find the ground: one plane per wheel until a level is loaded
 pub const World = struct {
     planes: [4]ground.Plane = ground.flat,
@@ -62,7 +62,7 @@ pub const World = struct {
     }
 
     // the car's hull against the track, if both exist
-    // (hole world-statics :tags world :sev wrong-behavior :needs world-core) D3 on chassis.zig: no look-ahead; a thin post in the hull gives a negative depth
+    // (hole world-statics :tags world :sev wrong-behavior) D3 on chassis.zig: no look-ahead; a thin post in the hull gives a negative depth
     pub fn collide(world: *World, car: Car, body: *body_model.State, dt: f32) void {
         const track = if (world.track) |*track| track else return;
         if (car.hull) |hull| chassis.step(car.rigid(), hull, body, track, dt);

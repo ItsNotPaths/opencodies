@@ -1,31 +1,30 @@
 // the fork parts in the C ABI: not game correct (fork/)
-const cars = @import("cars.zig");
+const contact = @import("../world/contact.zig");
+const solver = @import("../world/solver.zig");
 const Sim = @import("../sim.zig").Sim;
 
-const max_cars = cars.max_cars;
-
-var hits: [cars.max_hits]cars.Hit = undefined; // of the last sim_collide_cars
+var hits: [solver.max_hits]solver.Hit = undefined; // of the last sim_collide_cars
 var hit_count: usize = 0;
 
 // (hole world-abi :tags world :sev missing-system :needs (world-statics dr1-hull-on-world)) cars by Sim pointer, D3 only: no world handle, slots, world_step or one snapshot
 // after each car's sim_step: D3 cars with a hull push each other apart; other cars take no part
 pub export fn sim_collide_cars(sims: [*]const *Sim, count: u32, dt: f32) void {
-    var list: [max_cars]cars.Car = undefined;
-    var index: [max_cars]u32 = undefined; // into sims
+    var list: [contact.max_bodies]contact.Body = undefined;
+    var index: [contact.max_bodies]u32 = undefined; // into sims
     var car_count: usize = 0;
-    for (sims[0..@min(count, max_cars)], 0..) |sim, sim_index| {
+    for (sims[0..@min(count, contact.max_bodies)], 0..) |sim, sim_index| {
         const d3 = switch (sim.game) {
             .d3 => |*d3| d3,
             .dr1, .fh => continue,
         };
         const hull = sim.car.hull orelse continue;
-        list[car_count] = .{ .body = sim.car.rigid(), .hull = hull, .state = &d3.body };
+        list[car_count] = .{ .rigid = sim.car.rigid(), .hull = hull, .state = &d3.body };
         index[car_count] = @intCast(sim_index);
         car_count += 1;
     }
-    var found: [cars.max_pairs]cars.Pair = undefined;
-    const pairs = cars.collide(list[0..car_count], &found, dt);
-    const out = cars.solve(list[0..car_count], pairs, dt, &hits);
+    var found: [contact.max_pairs]contact.Pair = undefined;
+    const pairs = contact.collide(list[0..car_count], &found, dt);
+    const out = solver.solve(list[0..car_count], pairs, dt, &hits);
     for (out) |*hit| {
         hit.first = index[hit.first];
         hit.second = index[hit.second];
@@ -34,7 +33,7 @@ pub export fn sim_collide_cars(sims: [*]const *Sim, count: u32, dt: f32) void {
 }
 
 // the hits of the last sim_collide_cars, at most max; a < b index its sims
-pub export fn sim_hits(out: [*]cars.Hit, limit: u32) u32 {
+pub export fn sim_hits(out: [*]solver.Hit, limit: u32) u32 {
     const count = @min(hit_count, limit);
     @memcpy(out[0..count], hits[0..count]);
     return @intCast(count);

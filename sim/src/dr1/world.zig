@@ -20,7 +20,7 @@ pub fn step(car_setup: Car, state: *car.State, start: [4][4]f32, track: *const M
     state.side.body = state.world_body;
 }
 
-// (hole dr1-hull-on-world :tags world :sev missing-system :needs world-core) the hull contacts are on chassis.zig, not the world
+// (hole dr1-hull-on-world :tags world :sev missing-system) the hull contacts are on chassis.zig, not the world
 // the island solve on the integrated pose: contacts, velocities, the position pass
 pub fn collide(rigid: shared.Body, hull: chassis.Hull, pose: *body.WorldPose, track: *const Mesh, dt: f32) void {
     var shared_state: shared.State = .{ .position = xyz(pose.rows[3]), .axes = .{ xyz(pose.rows[0]), xyz(pose.rows[1]), xyz(pose.rows[2]) }, .velocity = xyz(pose.velocity), .angular_velocity = xyz(pose.angular_velocity) };
