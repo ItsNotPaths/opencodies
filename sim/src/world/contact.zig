@@ -75,7 +75,7 @@ pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
 }
 
 // each body against the track triangles, as pairs: the cores closer than both margins plus what the body can
-// close toward a face in the next step. The deepest per piece and track chunk, as chassis
+// close toward a face in the next step. Per piece and track chunk up to per_pair, merged by point
 pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var chunks: [max_contacts]u16 = undefined;
@@ -100,21 +100,54 @@ pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, 
                 const reach = range + @min(toward * dt, max_ahead);
                 var candidate = faceContact(corners, all, face, body.state.axes, body.state.velocity, range, reach) orelse continue;
                 candidate.piece = @intCast(piece_index);
-                const pair: Pair = .{ .first = @intCast(body_index), .second = .static, .contact = candidate };
-                const same = for (out[first..count], chunks[first..count]) |*kept, kept_chunk| {
-                    if (kept_chunk == face.chunk) break kept;
-                } else null;
-                if (same) |kept| {
-                    if (candidate.depth > kept.contact.depth) kept.* = pair;
-                } else if (count < @min(out.len, chunks.len)) {
-                    out[count] = pair;
-                    chunks[count] = face.chunk;
-                    count += 1;
+                count = keepOnChunk(out, &chunks, first, count, .{ .first = @intCast(body_index), .second = .static, .contact = candidate }, face.chunk);
+                if (dot(candidate.normal, face.normal) <= face_normal_cos) continue;
+                for (corners) |corner| { // a patch, so a flat piece does not balance on one point
+                    var extra = cornerContact(corner, face, range, reach) orelse continue;
+                    extra.piece = @intCast(piece_index);
+                    count = keepOnChunk(out, &chunks, first, count, .{ .first = @intCast(body_index), .second = .static, .contact = extra }, face.chunk);
                 }
             }
         }
     }
     return out[0..count];
+}
+
+// a piece's contact on a chunk after out[0..count], and the new count: one close to a kept one of its chunk merges,
+// the deeper stays; a chunk that holds per_pair swaps its shallowest for a deeper one
+fn keepOnChunk(out: []Pair, chunks: []u16, first: usize, count: usize, pair: Pair, chunk: u16) usize {
+    var held: usize = 0;
+    var shallow: ?*Pair = null;
+    for (out[first..count], chunks[first..count]) |*kept, kept_chunk| {
+        if (kept_chunk != chunk) continue;
+        const offset = kept.contact.point - pair.contact.point;
+        if (dot(offset, offset) < merge * merge) {
+            if (pair.contact.depth > kept.contact.depth) kept.* = pair;
+            return count;
+        }
+        held += 1;
+        if (shallow == null or kept.contact.depth < shallow.?.contact.depth) shallow = kept;
+    }
+    if (held == per_pair) {
+        if (pair.contact.depth > shallow.?.contact.depth) shallow.?.* = pair;
+        return count;
+    }
+    if (count == @min(out.len, chunks.len)) return count;
+    out[count] = pair;
+    chunks[count] = chunk;
+    return count + 1;
+}
+
+// a corner over the face, within reach of its plane and no deeper than the margins: a contact along the face normal
+fn cornerContact(corner: V3, face: mesh.Triangle, range: f32, reach: f32) ?chassis.Contact {
+    const along = dot(face.normal, corner - face.corners[0]);
+    if (along >= reach or along < -range) return null;
+    const on_plane = corner - face.normal * splat(along);
+    for (0..3) |index| {
+        const edge = face.corners[(index + 1) % 3] - face.corners[index];
+        if (dot(cross(edge, on_plane - face.corners[index]), face.normal) < 0) return null;
+    }
+    return .{ .point = on_plane + face.normal * splat(chassis.track_margin), .normal = face.normal, .depth = range - along };
 }
 
 // a piece against one face, out to reach; never a push toward the back of the face. Cores apart: the closest

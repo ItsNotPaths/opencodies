@@ -55,6 +55,9 @@ Decisions:
   the phase as it was at 3e533b8. Car against static changes; that is the point.
 - Static triangles: look-ahead, never a push toward the back of a triangle, and the SAT way out in place of
   the deepest corner under the face (that rule gives a negative depth when a thin post is inside the hull).
+  When the way out is near the face normal, each corner of the piece over the face and within reach adds a
+  contact, up to 8 per piece and chunk, merged by point: one point per piece let a one-piece body balance on
+  it and tip.
 - A static row's impulse cap is the softness times the depth the contact reaches in the step if nothing stops
   it (depth + approach x dt): the same as chassis at rest, enough to stop an impact. The cap on the depth alone let
   a touching hull through a post at 25 m/s.
