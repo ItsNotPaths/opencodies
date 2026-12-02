@@ -1,0 +1,4 @@
+[tools]
+odin = "dev-2026-10"
+java = "temurin-25.0.4+7.0.LTS"
+uv = "latest"

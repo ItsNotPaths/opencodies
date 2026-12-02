@@ -1,0 +1,11 @@
+# the game and what is made from it
+game/
+installer/
+out/
+runs/
+
+# local builds
+demo/
+build/
+.venv/
+__pycache__/
