@@ -11,6 +11,7 @@ const Material = material_model.Material;
 const force = @import("d3/force.zig");
 const Car = @import("car.zig").Car;
 const dr1_car = @import("dr1/car.zig");
+const dr1_body = @import("dr1/body.zig");
 const dr1_ground = @import("dr1/ground.zig");
 const dr1_input = @import("dr1/input.zig");
 const dr1_world = @import("dr1/world.zig");
@@ -81,38 +82,50 @@ pub const Sim = struct {
         if (sim.game == .dr1) setSeaLevel(&sim.game.dr1.state, spec.seaLevelRaw(sim.level.sea_level));
         const track = if (sim.level.track) |*track| track else return true;
         sim.level.fill(sim.materials);
-        var borrowed: std.EnumSet(material_model.Field) = .empty;
-        var counts: std.EnumArray(material_model.How, u32) = .initFill(0);
-        for (track.materials, sim.level.materials) |*view, material| view.* = sim.borrowFor(material, &borrowed, &counts);
-        if (borrowed.count() > 0) logBorrowed(@tagName(sim.game), sim.level.materials[0].origin(), borrowed, counts);
+        fitMaterials(sim.game, sim.materials, sim.level.materials, track.materials);
         const dr1 = switch (sim.game) {
             .dr1 => |*dr1| dr1,
             .d3, .fh => return true,
         };
-        const by_track = allocator.alloc(dr1_ground.Material, track.materials.len) catch return false;
-        for (by_track, track.materials) |*ground_material, material| ground_material.* = spec.groundMaterial(material);
+        const by_track = dr1Ground(track.materials) catch return false;
         allocator.free(dr1.track_materials);
         dr1.track_materials = by_track;
         return true;
     }
-
-    // m as the car's step reads it: a material of the car's own list stays as it is, unless its bumps are in
-    // another model
-    fn borrowFor(sim: *const Sim, material: Material, borrowed: *std.EnumSet(material_model.Field), counts: *std.EnumArray(material_model.How, u32)) Material {
-        const model = bumpsModel(sim.game);
-        const fits = if (model) |bumps_tag| std.meta.activeTag(material.bumps) == bumps_tag else true;
-        if (fits and sim.materials.len > 0 and std.mem.eql(u8, material.origin(), sim.materials[0].origin())) return material;
-        const index, const how = material_model.match(material, sim.materials) orelse return withBumpsOf(material, model);
-        if (how == .default) log.warn("{s}: no {s} match, {s}", .{ std.mem.sliceTo(&material.name, 0), @tagName(sim.game), std.mem.sliceTo(&sim.materials[index].name, 0) });
-        counts.getPtr(how).* += 1;
-        const out, const taken = material_model.borrow(material, sim.materials[index]);
-        borrowed.setUnion(taken);
-        return withBumpsOf(out, model);
-    }
 };
 
+pub const GameKind = std.meta.Tag(Game);
+
+// the level's materials as a car of game reads them, by material index: one of the car's own list (own) stays as it
+// is, unless its bumps are in another model; others borrow what they lack from own (material.borrow)
+pub fn fitMaterials(game: GameKind, own: []const Material, level_materials: []const Material, views: []Material) void {
+    var borrowed: std.EnumSet(material_model.Field) = .empty;
+    var counts: std.EnumArray(material_model.How, u32) = .initFill(0);
+    for (views, level_materials) |*view, material| view.* = fitMaterial(game, own, material, &borrowed, &counts);
+    if (borrowed.count() > 0) logBorrowed(@tagName(game), level_materials[0].origin(), borrowed, counts);
+}
+
+fn fitMaterial(game: GameKind, own: []const Material, material: Material, borrowed: *std.EnumSet(material_model.Field), counts: *std.EnumArray(material_model.How, u32)) Material {
+    const model = bumpsModel(game);
+    const fits = if (model) |bumps_tag| std.meta.activeTag(material.bumps) == bumps_tag else true;
+    if (fits and own.len > 0 and std.mem.eql(u8, material.origin(), own[0].origin())) return material;
+    const index, const how = material_model.match(material, own) orelse return withBumpsOf(material, model);
+    if (how == .default) log.warn("{s}: no {s} match, {s}", .{ std.mem.sliceTo(&material.name, 0), @tagName(game), std.mem.sliceTo(&own[index].name, 0) });
+    counts.getPtr(how).* += 1;
+    const out, const taken = material_model.borrow(material, own[index]);
+    borrowed.setUnion(taken);
+    return withBumpsOf(out, model);
+}
+
+// a DR1 car's ground materials from its fitted views, by the track's material index; allocator owns them
+pub fn dr1Ground(views: []const Material) ![]dr1_ground.Material {
+    const by_track = try allocator.alloc(dr1_ground.Material, views.len);
+    for (by_track, views) |*ground_material, material| ground_material.* = spec.groundMaterial(material);
+    return by_track;
+}
+
 // the bumps model a step reads; null: none
-fn bumpsModel(game: Game) ?material_model.Model {
+fn bumpsModel(game: GameKind) ?material_model.Model {
     return switch (game) {
         .d3 => .by_time,
         .dr1 => .by_distance,
@@ -157,7 +170,22 @@ pub const Dr1 = struct {
     pub fn ground(dr1: *const Dr1, car: Car, track: *const Mesh) dr1_ground.Ground {
         return spec.groundOf(car, dr1.state, track, dr1.track_materials.ptr);
     }
+
+    // the car, then the physics world (its integration, the hull if the car has one)
+    pub fn step(dr1: *Dr1, car: Car, track: *const Mesh, input: Input, dt: f32) void {
+        dr1_input.apply(&dr1.state, input);
+        const pose = dr1.state.body.rows;
+        dr1_car.frame(&dr1.state, dt, dr1.ground(car, track));
+        dr1_world.step(car, &dr1.state, pose, track, dt);
+    }
 };
+
+// the vehicle step, then the hull against the level
+pub fn stepD3(car: Car, state: *force.State, level: *Level, input: Input, dt: f32) void {
+    force.step(car, state, input, level.surface(), dt);
+    force.drawWheels(car, state);
+    level.collide(car, &state.body, dt);
+}
 
 pub const allocator = std.heap.page_allocator;
 
@@ -234,7 +262,7 @@ export fn sim_load_dr1_car(sim: *Sim, car_path: [*:0]const u8, materials_path: [
     return sim_load_dr1_car_on_level(sim, car_path, materials_path, pose);
 }
 
-export fn sim_load_dr1_car_on_level(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State) bool {
+pub export fn sim_load_dr1_car_on_level(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State) bool {
     loadDr1(sim, car_path, materials_path, pose.*) catch return false;
     return sim.fitLevel();
 }
@@ -290,9 +318,13 @@ export fn sim_track_height(sim: *Sim, x: f32, z: f32) f32 {
 }
 
 // body rows: right, up, forward, position
-fn rowsOf(abi_state: State) [4][4]f32 {
+pub fn rowsOf(abi_state: State) [4][4]f32 {
     const axes = abi_state.axes;
     return .{ .{ axes[0][0], axes[0][1], axes[0][2], 0 }, .{ axes[1][0], axes[1][1], axes[1][2], 0 }, .{ axes[2][0], axes[2][1], axes[2][2], 0 }, .{ abi_state.position[0], abi_state.position[1], abi_state.position[2], 1 } };
+}
+
+pub fn toAbiDr1(body: dr1_body.RigidBody) State {
+    return .{ .position = xyz(body.rows[3]), .axes = .{ xyz(body.rows[0]), xyz(body.rows[1]), xyz(body.rows[2]) }, .velocity = xyz(body.velocity), .angular_velocity = xyz(body.angular_velocity) };
 }
 
 fn xyz(row: [4]f32) [3]f32 {
@@ -324,58 +356,56 @@ export fn sim_set_state(sim: *Sim, abi_state: *const State) void {
 export fn sim_get_state(sim: *const Sim, out: *State) void {
     out.* = switch (sim.game) {
         .d3 => |d3| toAbi(d3.body),
-        .dr1 => |dr1| dr1_pose: {
-            const body = dr1.state.body;
-            break :dr1_pose .{ .position = xyz(body.rows[3]), .axes = .{ xyz(body.rows[0]), xyz(body.rows[1]), xyz(body.rows[2]) }, .velocity = xyz(body.velocity), .angular_velocity = xyz(body.angular_velocity) };
-        },
+        .dr1 => |dr1| toAbiDr1(dr1.state.body),
         .fh => |fh| toAbi(fh.state.body),
     };
 }
 
-// Rollback: all that a D3 car's sim_step and sim_collide_cars change (force.State); the car, the level and the
-// materials stay. Other cars: size 0, restore false, hash 0
-pub const snapshot_size = pack.packedSize(force.State);
+// Rollback: all that a car's sim_step and sim_collide_cars change (its game's state); the car, the level and the
+// materials stay. FH cars: size 0, restore false, hash 0
+pub const d3_snapshot_size = pack.packedSize(force.State);
+pub const dr1_snapshot_size = pack.packedSize(dr1_car.State);
 
 pub export fn sim_snapshot_size(sim: *const Sim) u32 {
-    return if (sim.game == .d3) snapshot_size else 0;
+    return switch (sim.game) {
+        .d3 => d3_snapshot_size,
+        .dr1 => dr1_snapshot_size,
+        .fh => 0,
+    };
 }
 
 pub export fn sim_snapshot(sim: *const Sim, out: [*]u8) void {
-    if (sim.game != .d3) return;
     var cursor = out;
-    pack.move(&sim.game.d3, &cursor, .save);
+    switch (sim.game) {
+        .d3 => |*d3| pack.move(d3, &cursor, .save),
+        .dr1 => |*dr1| pack.move(&dr1.state, &cursor, .save),
+        .fh => {},
+    }
 }
 
 pub export fn sim_restore(sim: *Sim, source: [*]const u8) bool {
-    if (sim.game != .d3) return false;
     var cursor = source;
-    pack.move(&sim.game.d3, &cursor, .load);
+    switch (sim.game) {
+        .d3 => |*d3| pack.move(d3, &cursor, .load),
+        .dr1 => |*dr1| pack.move(&dr1.state, &cursor, .load),
+        .fh => return false,
+    }
     return true;
 }
 
 // over the snapshot's bytes
 pub export fn sim_hash(sim: *const Sim) u64 {
-    if (sim.game != .d3) return 0;
-    var bytes: [snapshot_size]u8 = undefined;
+    if (sim.game == .fh) return 0;
+    var bytes: [@max(d3_snapshot_size, dr1_snapshot_size)]u8 = undefined;
     sim_snapshot(sim, &bytes);
-    return std.hash.Wyhash.hash(0, &bytes);
+    return std.hash.Wyhash.hash(0, bytes[0..sim_snapshot_size(sim)]);
 }
 
 // DR1: the car, then the physics world (its integration, the hull if the car has one); no step without a level
 pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
     switch (sim.game) {
-        .d3 => |*d3| {
-            force.step(sim.car, d3, input.*, sim.level.surface(), dt);
-            force.drawWheels(sim.car, d3);
-            sim.level.collide(sim.car, &d3.body, dt);
-        },
-        .dr1 => |*dr1| {
-            const track = if (sim.level.track) |*track| track else return; // DR1 needs a mesh
-            dr1_input.apply(&dr1.state, input.*);
-            const pose = dr1.state.body.rows;
-            dr1_car.frame(&dr1.state, dt, dr1.ground(sim.car, track));
-            dr1_world.step(sim.car, &dr1.state, pose, track, dt);
-        },
+        .d3 => |*d3| stepD3(sim.car, d3, &sim.level, input.*, dt),
+        .dr1 => |*dr1| if (sim.level.track) |*track| dr1.step(sim.car, track, input.*, dt), // DR1 needs a mesh
         .fh => |*fh| { // unsupported, frozen: keeps shared/chassis.zig (ws.md, workstream W)
             const inputs = input.*;
             const gearbox = fh.parameters.gearbox;

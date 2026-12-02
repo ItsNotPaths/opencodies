@@ -14,7 +14,7 @@ const wall_z = 30; // m
 const before = 50; // steps before the snapshot
 const steps = 100; // after it
 
-const Snap = [sim.snapshot_size]u8;
+const Snap = [sim.d3_snapshot_size]u8;
 const Trace = [steps][2]Snap; // each step, up to two cars
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
@@ -153,4 +153,22 @@ test "leftover memory in a vector's padding lane does not change the hash" {
     const base = sim.sim_hash(&car);
     for (&car.game.d3.body.axes) |*axis| @memset(std.mem.asBytes(axis)[12..], 0xab);
     try std.testing.expectEqual(base, sim.sim_hash(&car));
+}
+
+test "a packed value loads back every field: enums, bools, vectors, arrays, the bits of a nan" {
+    const Kind = enum(u8) { first, second, third };
+    const Packed = struct { kind: Kind, flag: bool, lanes: rollback.vec.V3, counts: [2]i32, ratio: f32, kinds: [2]Kind };
+    const nan_bits: u32 = 0x7fc0_1234;
+    const source: Packed = .{ .kind = .third, .flag = true, .lanes = .{ 1, -2, 3.5 }, .counts = .{ -7, 1 << 30 }, .ratio = @bitCast(nan_bits), .kinds = .{ .second, .third } };
+    var bytes: [rollback.pack.packedSize(Packed)]u8 = undefined;
+    var cursor: [*]u8 = &bytes;
+    rollback.pack.move(&source, &cursor, .save);
+    try std.testing.expectEqual(bytes.len, cursor - @as([*]u8, &bytes));
+    var loaded: Packed = .{ .kind = .first, .flag = false, .lanes = @splat(0), .counts = .{ 0, 0 }, .ratio = 0, .kinds = .{ .first, .first } };
+    var reader: [*]const u8 = &bytes;
+    rollback.pack.move(&loaded, &reader, .load);
+    try expect(loaded.kind == .third and loaded.flag and loaded.kinds[0] == .second and loaded.kinds[1] == .third);
+    try expect(@reduce(.And, loaded.lanes == source.lanes));
+    try expect(loaded.counts[0] == -7 and loaded.counts[1] == 1 << 30);
+    try expect(@as(u32, @bitCast(loaded.ratio)) == nan_bits);
 }

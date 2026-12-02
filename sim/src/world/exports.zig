@@ -3,6 +3,7 @@ const std = @import("std");
 const sim_model = @import("../sim.zig");
 const zon = @import("../zon.zig");
 const Car = @import("../car.zig").Car;
+const Material = @import("../material.zig").Material;
 const solver = @import("solver.zig");
 const world_model = @import("world.zig");
 
@@ -26,10 +27,10 @@ pub export fn world_slots() u32 {
     return max_slots;
 }
 
-// a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon)
+// a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); the DR1 cars fit to it
 pub export fn world_load_track(world: ?*World, jpk_path: ?[*:0]const u8, materials_path: ?[*:0]const u8) bool {
     const target = world orelse return false;
-    target.level.load(jpk_path orelse return false, materials_path orelse return false, .d3) catch return false;
+    target.loadTrack(jpk_path orelse return false, materials_path orelse return false) catch return false;
     return true;
 }
 
@@ -46,6 +47,28 @@ pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const 
     };
     target.addD3(slot, car, files, sim_model.fromAbi(start.*));
     return true;
+}
+
+// a DR1 car from its files (spec.save) at rest at the pose, undamaged, in an open slot, at the level's sea level;
+// it borrows what the level's materials lack from its own
+pub export fn world_add_dr1_car(world: ?*World, slot: u32, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const sim_model.State) bool {
+    const target = world orelse return false;
+    const car_file = car_path orelse return false;
+    const materials_file = materials_path orelse return false;
+    const start = pose orelse return false;
+    if (slot >= max_slots or target.slots[slot] != .open) return false;
+    var files: std.heap.ArenaAllocator = .init(allocator);
+    addDr1(target, slot, &files, car_file, materials_file, start.*) catch {
+        files.deinit();
+        return false;
+    };
+    return true;
+}
+
+fn addDr1(world: *World, slot: u32, files: *std.heap.ArenaAllocator, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: sim_model.State) !void {
+    const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
+    const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
+    try world.addDr1(slot, car, materials, files.*, sim_model.rowsOf(pose));
 }
 
 // false: no car in the slot
@@ -72,6 +95,7 @@ pub export fn world_get_state(world: ?*const World, slot: u32, out: ?*sim_model.
     switch (target.slots[slot]) {
         .open => return false,
         .d3 => |d3| result.* = sim_model.toAbi(d3.state.body),
+        .dr1 => |dr1| result.* = sim_model.toAbiDr1(dr1.game.state.body),
     }
     return true;
 }

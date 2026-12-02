@@ -16,6 +16,11 @@ pub fn move(target: anytype, cursor: anytype, comptime direction: enum { save, l
             move(&byte, cursor, direction);
             if (direction == .load) target.* = byte != 0;
         },
+        .@"enum" => {
+            var value = @backingInt(target.*);
+            move(&value, cursor, direction);
+            if (direction == .load) target.* = @fromBackingInt(value);
+        },
         .float, .int => {
             const U = @Int(.unsigned, @bitSizeOf(T));
             const bytes = cursor.*[0..@sizeOf(T)];
@@ -30,15 +35,17 @@ pub fn move(target: anytype, cursor: anytype, comptime direction: enum { save, l
 }
 
 pub fn packedSize(comptime T: type) u32 {
+    @setEvalBranchQuota(100_000);
     return switch (@typeInfo(T)) {
         .@"struct" => |struct_info| sizes: {
             var total: u32 = 0;
-            for (struct_info.field_types) |Type| total += packedSize(Type);
+            inline for (struct_info.field_types) |Type| total += packedSize(Type);
             break :sizes total;
         },
         .array => |array_info| array_info.len * packedSize(array_info.child),
         .vector => |vector_info| vector_info.len * packedSize(vector_info.child),
         .bool => 1,
+        .@"enum" => |enum_info| packedSize(enum_info.tag_type),
         else => @sizeOf(T),
     };
 }

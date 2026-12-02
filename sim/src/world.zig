@@ -1,5 +1,6 @@
 // The world parts that tests/world.zig checks: not game correct
 pub const world = @import("world/world.zig");
+pub const level = @import("world/level.zig");
 pub const exports = @import("world/exports.zig");
 pub const sim = @import("sim.zig");
 pub const fork = @import("fork/exports.zig");

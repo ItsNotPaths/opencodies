@@ -1,5 +1,6 @@
-// The world of a match on made-up hatches (sim/data/cars/hatch.zon): it runs the same physics as one Sim per car and
-// sim_collide_cars, a restored world runs the same bits, and the C ABI refuses what it cannot do.
+// The world of a match on made-up hatches (sim/data/cars/hatch.zon) and a coupe (coupe.zon, DR1): it runs the same
+// physics as one Sim per car and sim_collide_cars, a restored world runs the same bits, and the C ABI refuses what it
+// cannot do.
 const std = @import("std");
 const root = @import("world");
 const data = @import("data");
@@ -14,6 +15,8 @@ const dt = sim.d3_dt;
 const expect = std.testing.expect;
 
 const hatch_path = "data/cars/hatch.zon";
+const coupe_path = "data/cars/coupe.zon";
+const materials_path = "data/materials/generic.zon";
 const steps = 150;
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
@@ -28,6 +31,12 @@ fn level() !mesh.Mesh {
         .fromCorners(.{ .{ 50, 0, 30 }, .{ -50, 5, 30 }, .{ 50, 5, 30 } }, 0),
     };
     return mesh.Mesh.init(sim.allocator, &triangles, materials[root.material.find(materials, "TSD*".*).?..][0..1]);
+}
+
+fn tarmacLevel() !root.level.Level {
+    var next: root.level.Level = .{};
+    try next.setTrack(try level());
+    return next;
 }
 
 // two hatches head on: slot 0 from z = 0 north, slot 3 from z = 14 south, 0.6 m apart across
@@ -52,8 +61,8 @@ fn twoCars(world: *World) !void {
     for (taken, poses) |slot, pose| try expect(exports.world_add_d3_car(world, @intCast(slot), hatch_path, &pose));
 }
 
-fn stateBytes(world: *const World, slot: usize) [sim.snapshot_size]u8 {
-    var bytes: [sim.snapshot_size]u8 = undefined;
+fn stateBytes(world: *const World, slot: usize) [sim.d3_snapshot_size]u8 {
+    var bytes: [sim.d3_snapshot_size]u8 = undefined;
     var cursor: [*]u8 = &bytes;
     pack.move(&world.slots[slot].d3.state, &cursor, .save);
     return bytes;
@@ -77,7 +86,7 @@ test "the world runs the same bits as one Sim per car and sim_collide_cars, thro
         for (&sims, 0..) |*one, car| sim.sim_step(one, &input(step, car), dt);
         root.fork.sim_collide_cars(&[_]*sim.Sim{ &sims[0], &sims[1] }, 2, dt);
         for (&sims, taken) |*one, slot| {
-            var expected: [sim.snapshot_size]u8 = undefined;
+            var expected: [sim.d3_snapshot_size]u8 = undefined;
             sim.sim_snapshot(one, &expected);
             try expect(std.mem.eql(u8, &expected, &stateBytes(&world, slot)));
         }
@@ -93,26 +102,131 @@ test "the world runs the same bits as one Sim per car and sim_collide_cars, thro
     try expect(crashed);
 }
 
+// a snapshot after 30 steps, the hashes of a run from there, then the same hashes again from the snapshot
+fn expectRestoredRunsSame(world: *World, inputs_of: *const fn (usize) [max_slots]sim.Input, step_dt: f32) !void {
+    for (0..30) |step| world.step(&inputs_of(step), step_dt);
+    var size: u32 = undefined;
+    try expect(exports.world_snapshot_size(world, &size));
+    var saved: [root.world.max_snapshot_size]u8 = undefined;
+    try expect(exports.world_snapshot(world, &saved, size));
+    var first: [steps]u64 = undefined;
+    for (&first, 30..) |*hash, step| {
+        world.step(&inputs_of(step), step_dt);
+        try expect(exports.world_hash(world, hash));
+    }
+    try expect(exports.world_restore(world, &saved, size));
+    for (first, 30..) |hash, step| {
+        world.step(&inputs_of(step), step_dt);
+        var again: u64 = undefined;
+        try expect(exports.world_hash(world, &again));
+        try expect(again == hash);
+    }
+}
+
 test "a restored world runs the same bits, through a crash" {
     var world: World = .{};
     defer world.deinit();
     try twoCars(&world);
-    for (0..30) |step| world.step(&inputs(step), dt);
-    var size: u32 = undefined;
-    try expect(exports.world_snapshot_size(&world, &size));
-    var saved: [root.world.max_snapshot_size]u8 = undefined;
-    try expect(exports.world_snapshot(&world, &saved, size));
-    var first: [steps]u64 = undefined;
-    for (&first, 30..) |*hash, step| {
-        world.step(&inputs(step), dt);
-        try expect(exports.world_hash(&world, hash));
+    try expectRestoredRunsSame(&world, inputs, dt);
+}
+
+// a hatch in slot 1 from z = 0 north, a DR1 coupe in slot 5 from z = 12 south, on the same line
+const mixed_poses = [2]sim.State{
+    .{ .position = .{ 0, 0.39, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+    .{ .position = .{ 0, 0.45, 12 }, .axes = .{ .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, -1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+};
+const hatch_slot = 1;
+const coupe_slot = 5;
+const drive: sim.Input = .{ .throttle = 1, .gear = 1 };
+
+fn mixedInputs(_: usize) [max_slots]sim.Input {
+    var all: [max_slots]sim.Input = @splat(.{});
+    all[hatch_slot] = drive;
+    all[coupe_slot] = drive;
+    return all;
+}
+
+fn mixedCars(world: *World) !void {
+    try world.setLevel(try tarmacLevel());
+    try expect(exports.world_add_d3_car(world, hatch_slot, hatch_path, &mixed_poses[0]));
+    try expect(exports.world_add_dr1_car(world, coupe_slot, coupe_path, materials_path, &mixed_poses[1]));
+}
+
+fn dr1Bytes(world: *const World, slot: usize) [sim.dr1_snapshot_size]u8 {
+    var bytes: [sim.dr1_snapshot_size]u8 = undefined;
+    var cursor: [*]u8 = &bytes;
+    pack.move(&world.slots[slot].dr1.game.state, &cursor, .save);
+    return bytes;
+}
+
+fn distance(first: [3]f32, second: [3]f32) f32 {
+    const offset: @Vector(3, f32) = @as(@Vector(3, f32), first) - @as(@Vector(3, f32), second);
+    return @sqrt(@reduce(.Add, offset * offset));
+}
+
+test "a DR1 car in the world runs the same bits as in its own Sim, and stays out of the car pairs" {
+    var world: World = .{};
+    defer world.deinit();
+    try mixedCars(&world);
+    var hatch: sim.Sim = .{};
+    defer hatch.level.deinit();
+    try hatch.level.setTrack(try level());
+    hatch.game.d3.body = sim.fromAbi(mixed_poses[0]);
+    root.force.rest(hatch.car, &hatch.game.d3);
+    var coupe: sim.Sim = .{};
+    defer {
+        sim.allocator.free(coupe.game.dr1.track_materials);
+        if (coupe.files) |*car_files| car_files.deinit();
+        coupe.level.deinit();
     }
-    try expect(exports.world_restore(&world, &saved, size));
-    for (first, 30..) |hash, step| {
-        world.step(&inputs(step), dt);
-        var again: u64 = undefined;
-        try expect(exports.world_hash(&world, &again));
-        try expect(again == hash);
+    try coupe.level.setTrack(try level());
+    try expect(sim.sim_load_dr1_car_on_level(&coupe, coupe_path, materials_path, &mixed_poses[1]));
+
+    var closest: f32 = std.math.inf(f32);
+    for (0..240) |step| {
+        world.step(&mixedInputs(step), sim.dr1_dt);
+        sim.sim_step(&hatch, &drive, sim.dr1_dt);
+        sim.sim_step(&coupe, &drive, sim.dr1_dt);
+        var expected_hatch: [sim.d3_snapshot_size]u8 = undefined;
+        sim.sim_snapshot(&hatch, &expected_hatch);
+        try expect(std.mem.eql(u8, &expected_hatch, &stateBytes(&world, hatch_slot)));
+        var expected_coupe: [sim.dr1_snapshot_size]u8 = undefined;
+        sim.sim_snapshot(&coupe, &expected_coupe);
+        try expect(std.mem.eql(u8, &expected_coupe, &dr1Bytes(&world, coupe_slot)));
+        try expect(world.hit_count == 0);
+        var hatch_state: sim.State = undefined;
+        var coupe_state: sim.State = undefined;
+        try expect(exports.world_get_state(&world, hatch_slot, &hatch_state));
+        try expect(exports.world_get_state(&world, coupe_slot, &coupe_state));
+        closest = @min(closest, distance(hatch_state.position, coupe_state.position));
+    }
+    try expect(closest < 1); // they drove through each other
+}
+
+test "a restored world with a DR1 car runs the same bits" {
+    var world: World = .{};
+    defer world.deinit();
+    try mixedCars(&world);
+    try expectRestoredRunsSame(&world, mixedInputs, sim.dr1_dt);
+}
+
+test "a DR1 car added before the level fits to it, sea level and materials, when the level comes" {
+    var world: World = .{};
+    defer world.deinit();
+    try expect(exports.world_add_dr1_car(&world, 0, coupe_path, materials_path, &mixed_poses[1]));
+    const before = world.hash();
+    for (0..10) |step| world.step(&mixedInputs(step), sim.dr1_dt);
+    try expect(world.hash() == before); // DR1 needs a mesh
+    var next = try tarmacLevel();
+    next.sea_level = 120;
+    try world.setLevel(next);
+    try expect(exports.world_add_dr1_car(&world, 1, coupe_path, materials_path, &mixed_poses[1]));
+    var all: [max_slots]sim.Input = @splat(.{});
+    all[0] = drive;
+    all[1] = drive;
+    for (0..120) |_| {
+        world.step(&all, sim.dr1_dt);
+        try expect(std.mem.eql(u8, &dr1Bytes(&world, 0), &dr1Bytes(&world, 1)));
     }
 }
 
@@ -148,6 +262,7 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
     const all: [max_slots]sim.Input = @splat(.{});
     try expect(!exports.world_load_track(null, "a", "b"));
     try expect(!exports.world_add_d3_car(null, 0, hatch_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(null, 0, coupe_path, materials_path, &poses[0]));
     try expect(!exports.world_remove(null, 0));
     try expect(!exports.world_step(null, &all, max_slots, dt));
     try expect(!exports.world_get_state(null, 0, &state));
@@ -167,7 +282,15 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
     try expect(!exports.world_add_d3_car(world, 0, hatch_path, null));
     try expect(!exports.world_add_d3_car(world, 0, "no/such/car.zon", &poses[0]));
     try expect(world.slots[0] == .open);
+    try expect(!exports.world_add_dr1_car(world, max_slots, coupe_path, materials_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(world, 0, null, materials_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(world, 0, coupe_path, null, &poses[0]));
+    try expect(!exports.world_add_dr1_car(world, 0, coupe_path, materials_path, null));
+    try expect(!exports.world_add_dr1_car(world, 0, "no/such/car.zon", materials_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(world, 0, coupe_path, "no/such/materials.zon", &poses[0]));
+    try expect(world.slots[0] == .open);
     try expect(exports.world_add_d3_car(world, 0, hatch_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(world, 0, coupe_path, materials_path, &poses[1])); // taken
     try expect(!exports.world_add_d3_car(world, 0, hatch_path, &poses[1])); // taken
     try expect(!exports.world_remove(world, 1)); // open
     try expect(!exports.world_remove(world, max_slots));
