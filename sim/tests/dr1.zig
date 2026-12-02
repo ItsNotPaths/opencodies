@@ -72,7 +72,7 @@ fn onTarmac(car: dr1.Car) !dr1.sim.Sim {
         .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
     };
     var sim: dr1.sim.Sim = .{ .car = car };
-    try sim.world.setTrack(try dr1.mesh.Mesh.init(dr1.sim.allocator, &quad, all[dr1.material.find(all, "TSD*".*).?..][0..1]));
+    try sim.level.setTrack(try dr1.mesh.Mesh.init(dr1.sim.allocator, &quad, all[dr1.material.find(all, "TSD*".*).?..][0..1]));
     const pose = [4][4]f32{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.45, -40, 1 } };
     sim.game = .{ .dr1 = .{ .state = dr1.spec.init(car, pose, dr1.spec.seaLevelRaw(0), dr1.spec.undamaged) } };
     try expect(sim.fitLevel());
@@ -90,7 +90,7 @@ fn height(sim: *const dr1.sim.Sim) f32 {
 test "the coupe settles on its two-segment springs" {
     const car = try coupe();
     var sim = try onTarmac(car);
-    defer sim.world.deinit();
+    defer sim.level.deinit();
     defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
     run(&sim, .{}, 3);
     const settled_height = height(&sim);
@@ -102,7 +102,7 @@ test "the coupe settles on its two-segment springs" {
 test "the coupe drives forward in first and stops on the brake" {
     const car = try coupe();
     var sim = try onTarmac(car);
-    defer sim.world.deinit();
+    defer sim.level.deinit();
     defer dr1.sim.allocator.free(sim.game.dr1.track_materials);
     run(&sim, .{}, 2);
     run(&sim, .{ .throttle = 1, .gear = 1 }, 2);

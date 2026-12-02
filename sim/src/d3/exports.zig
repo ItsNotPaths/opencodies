@@ -23,7 +23,7 @@ const Car = @import("../car.zig").Car;
 const Material = material_model.Material;
 const Input = sim.Input;
 const State = sim.State;
-const World = @import("../world/world.zig").World;
+const Level = @import("../world/level.zig").Level;
 const allocator = sim.allocator;
 
 pub const Body = extern struct { mass: f32, inertia: [3]f32 };
@@ -79,37 +79,37 @@ export fn sim_longitudinal_step(fit: *const longitudinal.Fit, speed: f32, input:
     return longitudinal.step(longitudinal.of(car, fit.*), input.*, speed, dt);
 }
 
-export fn world_create() ?*World {
-    const world = allocator.create(World) catch return null;
-    world.* = .{};
-    return world;
+export fn level_create() ?*Level {
+    const level = allocator.create(Level) catch return null;
+    level.* = .{};
+    return level;
 }
 
-export fn world_destroy(world: *World) void {
-    world.deinit();
-    allocator.destroy(world);
+export fn level_destroy(level: *Level) void {
+    level.deinit();
+    allocator.destroy(level);
 }
 
-export fn world_set_planes(world: *World, planes: *const [4]ground.Plane) void {
-    world.planes = planes.*;
+export fn level_set_planes(level: *Level, planes: *const [4]ground.Plane) void {
+    level.planes = planes.*;
 }
 
 // the planes' material: the one material of a file
-export fn world_set_plane_material(world: *World, path: [*:0]const u8) bool {
+export fn level_set_plane_material(level: *Level, path: [*:0]const u8) bool {
     var file: std.heap.ArenaAllocator = .init(allocator);
     defer file.deinit();
     const material = zon.load(Material, allocator, file.allocator(), std.mem.span(path)) catch return false;
-    world.plane_material = material;
+    level.plane_material = material;
     return true;
 }
 
-export fn world_load_track(world: *World, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    world.load(jpk_path, materials_path, .d3) catch return false;
+export fn level_load_track(level: *Level, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
+    level.load(jpk_path, materials_path, .d3) catch return false;
     return true;
 }
 
-export fn ground_cast(world: *World, wheel: u32, from: *const vec.V3, to: *const vec.V3, result: *ground.Hit) bool {
-    result.* = world.surface().cast(wheel, from.*, to.*) orelse return false;
+export fn ground_cast(level: *Level, wheel: u32, from: *const vec.V3, to: *const vec.V3, result: *ground.Hit) bool {
+    result.* = level.surface().cast(wheel, from.*, to.*) orelse return false;
     return true;
 }
 
@@ -118,26 +118,26 @@ export fn ground_material_code(material: *const material_model.Material, result:
     result.* = material.code();
 }
 
-export fn ground_query(world: *World, wheel: u32, probe: *const ground.Probe, time: f32, speed: f32, result: *ground.Contact) void {
-    result.* = ground.query(car_model.groundWheel(car, wheel), car.bumps.?, world.surface(), wheel, probe.*, time, speed);
+export fn ground_query(level: *Level, wheel: u32, probe: *const ground.Probe, time: f32, speed: f32, result: *ground.Contact) void {
+    result.* = ground.query(car_model.groundWheel(car, wheel), car.bumps.?, level.surface(), wheel, probe.*, time, speed);
 }
 
-export fn force_step(state: *force.State, input: *const Input, world: *World, dt: f32) void {
-    force.step(car, state, input.*, world.surface(), dt);
+export fn force_step(state: *force.State, input: *const Input, level: *Level, dt: f32) void {
+    force.step(car, state, input.*, level.surface(), dt);
 }
 
 export fn force_draw_wheels(state: *force.State) void {
     force.drawWheels(car, state);
 }
 
-export fn chassis_step(state: *force.State, world: *World, dt: f32) void {
-    world.collide(car, &state.body, dt);
+export fn chassis_step(state: *force.State, level: *Level, dt: f32) void {
+    level.collide(car, &state.body, dt);
 }
 
 pub const Contact3 = extern struct { point: [3]f32, normal: [3]f32, depth: f32 };
 
-export fn chassis_contacts(state: *const force.State, world: *World, result: [*]Contact3, limit: u32) u32 {
-    const track = if (world.track) |*loaded| loaded else return 0;
+export fn chassis_contacts(state: *const force.State, level: *Level, result: [*]Contact3, limit: u32) u32 {
+    const track = if (level.track) |*loaded| loaded else return 0;
     var found: [256]chassis.Contact = undefined;
     const contacts = chassis.collide(car.hull.?, state.body, track, &found);
     const count = @min(contacts.len, limit);
@@ -165,8 +165,8 @@ export fn force_engine_torque(rate: f32, throttle: f32, rolling_back: bool) f32 
     return engine.torque(car, rate, throttle, rolling_back);
 }
 
-export fn force_setup(state: *force.State, moved: *const body_model.State, input: *const Input, world: *World, speed: f32, substep_length: f32, dt: f32, result: *force.Step) void {
-    result.* = force.setup(car, state, moved.*, input.*, world.surface(), speed, substep_length, dt);
+export fn force_setup(state: *force.State, moved: *const body_model.State, input: *const Input, level: *Level, speed: f32, substep_length: f32, dt: f32, result: *force.Step) void {
+    result.* = force.setup(car, state, moved.*, input.*, level.surface(), speed, substep_length, dt);
 }
 
 export fn force_slowdown(state: *force.State, surfaces: *const [4]material_model.Slowdown, arms: *const [4]vec.V3, speed: f32, dt: f32) void {

@@ -27,7 +27,7 @@ fn onLevel(car: *sim.Sim) !void {
         .fromCorners(.{ .{ -50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 0, wall_z } }, 0),
         .fromCorners(.{ .{ 50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 5, wall_z } }, 0),
     };
-    try car.world.setTrack(try mesh.Mesh.init(sim.allocator, &triangles, &.{try tarmac()}));
+    try car.level.setTrack(try mesh.Mesh.init(sim.allocator, &triangles, &.{try tarmac()}));
     try expect(car.fitLevel());
 }
 
@@ -93,9 +93,9 @@ fn hatchOnLevel() !sim.Sim {
 
 test "a restored car runs the same bits, into a wall" {
     var car = try hatchOnLevel();
-    defer car.world.deinit();
+    defer car.level.deinit();
     var fresh = try hatchOnLevel();
-    defer fresh.world.deinit();
+    defer fresh.level.deinit();
     const seen = try replays(&.{&car}, &.{&fresh});
     const nose = wall_z - 1.95; // m, the hatch's centre with its nose at the wall
     try expect(seen.reach > nose - 0.3 and seen.reach < nose); // the hull met the wall and held
@@ -103,12 +103,12 @@ test "a restored car runs the same bits, into a wall" {
 
 test "two cars restored together run the same bits through a hit" {
     var first_car = try hatchOnLevel();
-    defer first_car.world.deinit();
+    defer first_car.level.deinit();
     var second_car = try hatchOnLevel();
-    defer second_car.world.deinit();
+    defer second_car.level.deinit();
     second_car.game.d3.body.position[2] = 22; // a runs into it after the snapshot and pushes it into the wall
     var fresh: [2]sim.Sim = .{ try hatchOnLevel(), try hatchOnLevel() };
-    defer for (&fresh) |*fresh_car| fresh_car.world.deinit();
+    defer for (&fresh) |*fresh_car| fresh_car.level.deinit();
     fresh[1].game.d3.body.position[2] = 22;
     const seen = try replays(&.{ &first_car, &second_car }, &.{ &fresh[0], &fresh[1] });
     try expect(seen.hits > 0);
@@ -116,9 +116,9 @@ test "two cars restored together run the same bits through a hit" {
 
 test "the same state by another route has the same hash" {
     var stepped = try hatchOnLevel();
-    defer stepped.world.deinit();
+    defer stepped.level.deinit();
     var restored = try hatchOnLevel();
-    defer restored.world.deinit();
+    defer restored.level.deinit();
     const start = sim.sim_hash(&stepped);
     _ = drive(&.{&stepped}, 0, before, null);
     var snap: Snap = undefined;
@@ -133,7 +133,7 @@ test "the same state by another route has the same hash" {
 
 test "1 ulp in any position or velocity component changes the hash" {
     var car = try hatchOnLevel();
-    defer car.world.deinit();
+    defer car.level.deinit();
     _ = drive(&.{&car}, 0, before, null);
     const base = sim.sim_hash(&car);
     const body = &car.game.d3.body;
@@ -148,7 +148,7 @@ test "1 ulp in any position or velocity component changes the hash" {
 
 test "leftover memory in a vector's padding lane does not change the hash" {
     var car = try hatchOnLevel();
-    defer car.world.deinit();
+    defer car.level.deinit();
     _ = drive(&.{&car}, 0, before, null);
     const base = sim.sim_hash(&car);
     for (&car.game.d3.body.axes) |*axis| @memset(std.mem.asBytes(axis)[12..], 0xab);

@@ -16,7 +16,7 @@ var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed t
 // on flat made-up tarmac
 fn settled() sim.Sim {
     var state: sim.Sim = .{};
-    state.world.plane_material = tarmac();
+    state.level.plane_material = tarmac();
     for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
     return state;
 }
@@ -39,7 +39,7 @@ test "the car settles on its springs" {
 
 test "uneven substeps settle the car at the same height as even ones" {
     var even: sim.Sim = .{};
-    even.world.plane_material = tarmac();
+    even.level.plane_material = tarmac();
     even.car.substep_jitter = null;
     for (0..100) |_| sim.sim_step(&even, &.{}, sim.d3_dt);
     try expectApproxEqAbs(settled().game.d3.body.position[1], even.game.d3.body.position[1], 1e-4);
@@ -54,8 +54,8 @@ test "full throttle in 1st drives forward" {
 
 test "the car rests on a mesh and reports its surface" {
     var state: sim.Sim = .{};
-    state.world.track = try d3.mesh.Mesh.testQuad(allocator);
-    defer state.world.track.?.deinit();
+    state.level.track = try d3.mesh.Mesh.testQuad(allocator);
+    defer state.level.track.?.deinit();
     const flat = settled().game.d3.body.position[1];
     for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
     try expectApproxEqAbs(flat, state.game.d3.body.position[1], 5e-3);
@@ -125,7 +125,7 @@ test "the hull pushes a sunk car out and stops its fall" {
 }
 
 test "the world pushes a car sunk in the track out and stops its fall" {
-    var world: d3.world.World = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
+    var world: d3.level.Level = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
     defer world.track.?.deinit();
     var state: d3.body.State = .{ .position = .{ 0, -0.05, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = .{ 2, -3, 0 }, .angular_velocity = @splat(0) };
     world.collide(hatch, &state, 0.04);
@@ -137,8 +137,8 @@ test "the world pushes a car sunk in the track out and stops its fall" {
 test "a car that backs hard into a thin tall box keeps a finite state" {
     const materials = try d3.zon.parse([]d3.material.Material, allocator, files.allocator(), data.materials);
     var state: sim.Sim = .{};
-    state.world.track = try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6);
-    defer state.world.track.?.deinit();
+    state.level.track = try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6);
+    defer state.level.track.?.deinit();
     for (0..300) |_| {
         sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt);
         const body = state.game.d3.body;
@@ -176,8 +176,8 @@ const Coast = struct { deepest: f32, passed: bool };
 // the hull's (x ±0.7, z -1.85..1.95), m (< 0 apart), and whether the car's middle got past a post
 fn coastInto(materials: []const d3.material.Material, posts: []const [2]f32, width: f32, offset: f32, speed: f32) !Coast {
     var state: sim.Sim = .{};
-    state.world.track = try groundAndPosts(materials, posts, width);
-    defer state.world.track.?.deinit();
+    state.level.track = try groundAndPosts(materials, posts, width);
+    defer state.level.track.?.deinit();
     state.game.d3.body.position = .{ offset, 0.39, -8 };
     d3.force.rest(state.car, &state.game.d3);
     for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);

@@ -69,7 +69,8 @@ Decisions:
   event in the input stream. `world_step(inputs, dt)`; one snapshot, restore and hash over the world.
   `sim_*` stays as the one-car wrapper. Every export checks its pointers (`abi-boundary`), the world's as they
   are built.
-- `World` is in `sim/src/world/world.zig`; `sim.zig` keeps `Sim` and the one-car ABI.
+- The level (ground planes, track, its materials, sea level) is `Level` in `sim/src/world/level.zig`; `World` is
+  the level plus its cars. `sim.zig` keeps `Sim` (one car and its own level) and the one-car ABI.
 - Two kinds of body. `solid`: in rollback, pushes both ways. `loose` (a hay bale): not in rollback, never
   restored; cars push it, it never pushes a car (the car's side of the row has inverse mass 0), so a car never
   depends on a state that can desync.

@@ -20,4 +20,4 @@ pub const vec = @import("shared/vec.zig");
 pub const zon = @import("zon.zig");
 pub const material = @import("material.zig");
 pub const Car = @import("car.zig").Car;
-pub const world = @import("world/world.zig");
+pub const level = @import("world/level.zig");

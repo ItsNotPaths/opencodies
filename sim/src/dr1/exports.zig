@@ -211,7 +211,7 @@ export fn dr1_slow_down(state: *car_model.State, dt: f32, blend: f32, params: *c
 
 // the track a Sim loaded (sim_load_dr1_track), and its material codes
 export fn dr1_track(sim: *const sim_root.Sim) ?*const mesh.Mesh {
-    return if (sim.world.track) |*track| track else null;
+    return if (sim.level.track) |*track| track else null;
 }
 
 export fn dr1_track_codes(track: *const mesh.Mesh, out: [*][4]u8, limit: u32) u32 {

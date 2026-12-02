@@ -5,7 +5,7 @@ const vec = @import("shared/vec.zig");
 const Mesh = @import("shared/mesh.zig").Mesh;
 const zon = @import("zon.zig");
 const material_model = @import("material.zig");
-const World = @import("world/world.zig").World;
+const Level = @import("world/level.zig").Level;
 const Material = material_model.Material;
 const force = @import("d3/force.zig");
 const Car = @import("car.zig").Car;
@@ -52,7 +52,7 @@ pub const dr1_dt: f32 = 1.0 / 60.0;
 pub const Sim = struct {
     car: Car = default_car,
     game: Game = .{ .d3 = .{ .body = start, .engine = .{ .rate = default_car.engine.idle, .mean = default_car.engine.idle } } },
-    world: World = .{},
+    level: Level = .{},
     materials: []const Material = &.{}, // the car's own, to borrow from on another level; sim_create's car has none
     files: ?std.heap.ArenaAllocator = null, // holds car and materials; null: sim_create's static car
 
@@ -63,7 +63,7 @@ pub const Sim = struct {
         }
         const files = sim.files orelse return;
         files.deinit();
-        sim.* = .{ .world = sim.world };
+        sim.* = .{ .level = sim.level };
     }
 
     fn own(sim: *Sim, files: std.heap.ArenaAllocator, car: Car, materials: []Material) void {
@@ -76,13 +76,13 @@ pub const Sim = struct {
     // a new level or car: the car's step reads the level's materials, borrowing what they lack (material.borrow),
     // and a DR1 car takes the level's sea level
     pub fn fitLevel(sim: *Sim) bool {
-        if (sim.game == .dr1) setSeaLevel(&sim.game.dr1.state, spec.seaLevelRaw(sim.world.sea_level));
-        const track = if (sim.world.track) |*track| track else return true;
-        sim.world.fill(sim.materials);
+        if (sim.game == .dr1) setSeaLevel(&sim.game.dr1.state, spec.seaLevelRaw(sim.level.sea_level));
+        const track = if (sim.level.track) |*track| track else return true;
+        sim.level.fill(sim.materials);
         var borrowed: std.EnumSet(material_model.Field) = .empty;
         var counts: std.EnumArray(material_model.How, u32) = .initFill(0);
-        for (track.materials, sim.world.level) |*view, material| view.* = sim.borrowFor(material, &borrowed, &counts);
-        if (borrowed.count() > 0) logBorrowed(@tagName(sim.game), sim.world.level[0].origin(), borrowed, counts);
+        for (track.materials, sim.level.materials) |*view, material| view.* = sim.borrowFor(material, &borrowed, &counts);
+        if (borrowed.count() > 0) logBorrowed(@tagName(sim.game), sim.level.materials[0].origin(), borrowed, counts);
         const dr1 = switch (sim.game) {
             .dr1 => |*dr1| dr1,
             .d3, .fh => return true,
@@ -178,20 +178,20 @@ export fn sim_create() ?*Sim {
 
 export fn sim_destroy(sim: *Sim) void {
     sim.unload();
-    sim.world.deinit();
+    sim.level.deinit();
     allocator.destroy(sim);
 }
 
 // a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); no sea level (0)
 export fn sim_load_track(sim: *Sim, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    sim.world.load(jpk_path, materials_path, .d3) catch return false;
+    sim.level.load(jpk_path, materials_path, .d3) catch return false;
     return sim.fitLevel();
 }
 
 // a DR1 track.jpk and a surface_materials.xml for its material codes: stand-ins until a DR1 car brings its materials;
 // sea level 0 until sim_load_dr1_car gives one
 export fn sim_load_dr1_track(sim: *Sim, jpk_path: [*:0]const u8, materials_path: [*:0]const u8) bool {
-    sim.world.load(jpk_path, materials_path, .dr1) catch return false;
+    sim.level.load(jpk_path, materials_path, .dr1) catch return false;
     return sim.fitLevel();
 }
 
@@ -200,9 +200,9 @@ export fn sim_load_dr1_level(sim: *Sim, jpk_path: [*:0]const u8, codes_path: [*:
     var files: std.heap.ArenaAllocator = .init(allocator);
     defer files.deinit();
     const all = zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path)) catch return false;
-    sim.world.load(jpk_path, codes_path, .dr1) catch return false;
-    sim.world.fill(all);
-    sim.world.sea_level = sea_level;
+    sim.level.load(jpk_path, codes_path, .dr1) catch return false;
+    sim.level.fill(all);
+    sim.level.sea_level = sea_level;
     return sim.fitLevel();
 }
 
@@ -228,7 +228,7 @@ fn loadD3(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pos
 // a DR1 car from its files (spec.save), at rest at the pose, undamaged, on any level or none.
 // sea_level: m, set as the level's (sim_load_dr1_car_on_level takes the level's)
 export fn sim_load_dr1_car(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, pose: *const State, sea_level: f64) bool {
-    sim.world.sea_level = sea_level;
+    sim.level.sea_level = sea_level;
     return sim_load_dr1_car_on_level(sim, car_path, materials_path, pose);
 }
 
@@ -243,7 +243,7 @@ fn loadDr1(sim: *Sim, car_path: [*:0]const u8, materials_path: [*:0]const u8, po
     const car = try zon.load(Car, allocator, files.allocator(), std.mem.span(car_path));
     const materials = try zon.load([]Material, allocator, files.allocator(), std.mem.span(materials_path));
     sim.own(files, car, materials);
-    const state = spec.init(car, rowsOf(pose), spec.seaLevelRaw(sim.world.sea_level), spec.undamaged);
+    const state = spec.init(car, rowsOf(pose), spec.seaLevelRaw(sim.level.sea_level), spec.undamaged);
     sim.game = .{ .dr1 = .{ .state = state } };
 }
 
@@ -282,7 +282,7 @@ export fn sim_dr1_state(sim: *Sim) ?*dr1_car.State {
 
 // the track height under x, z (a ray from 1 km above), or ground.none
 export fn sim_track_height(sim: *Sim, x: f32, z: f32) f32 {
-    const track = if (sim.world.track) |*track| track else return ground.none;
+    const track = if (sim.level.track) |*track| track else return ground.none;
     const hit = track.raycast(.{ x, 1000, z }, .{ x, -1000, z }) orelse return ground.none;
     return 1000 - 2000 * hit.fraction;
 }
@@ -406,12 +406,12 @@ fn packedSize(comptime T: type) u32 {
 pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
     switch (sim.game) {
         .d3 => |*d3| {
-            force.step(sim.car, d3, input.*, sim.world.surface(), dt);
+            force.step(sim.car, d3, input.*, sim.level.surface(), dt);
             force.drawWheels(sim.car, d3);
-            sim.world.collide(sim.car, &d3.body, dt);
+            sim.level.collide(sim.car, &d3.body, dt);
         },
         .dr1 => |*dr1| {
-            const track = if (sim.world.track) |*track| track else return; // DR1 needs a mesh
+            const track = if (sim.level.track) |*track| track else return; // DR1 needs a mesh
             dr1_input.apply(&dr1.state, input.*);
             const pose = dr1.state.body.rows;
             dr1_car.frame(&dr1.state, dt, dr1.ground(sim.car, track));
@@ -422,8 +422,8 @@ pub export fn sim_step(sim: *Sim, input: *const Input, dt: f32) void {
             const gearbox = fh.parameters.gearbox;
             const gear = if (gearbox.mode == .automatic) automaticRequest(inputs.gear, fh.state.box.gear) else manualRequest(inputs.gear, gearbox.top);
             const step: fh_car.Input = .{ .throttle = inputs.throttle, .brake = inputs.brake, .handbrake = if (inputs.handbrake) 1 else 0, .steer = inputs.steer, .gear = gear, .clutch = inputs.clutch };
-            fh_car.step(fh.parameters, &fh.state, step, sim.world.surface(), dt);
-            sim.world.collideChassis(sim.car, &fh.state.body, dt);
+            fh_car.step(fh.parameters, &fh.state, step, sim.level.surface(), dt);
+            sim.level.collideChassis(sim.car, &fh.state.body, dt);
             fh_car.syncMomentum(fh.parameters, &fh.state);
         },
     }

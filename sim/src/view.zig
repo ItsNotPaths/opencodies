@@ -36,7 +36,7 @@ pub const CarView = extern struct { engine_revolutions: f32, wheels: [4]WheelVie
 
 // a plain triangle list as a level, materials by code from a list of Material (sim/data/materials); no sea level (0)
 export fn sim_load_mesh(sim: *Sim, corners: [*]const [3][3]f32, codes: [*]const [4]u8, count: u32, materials_path: [*:0]const u8) bool {
-    sim.world.setTrack(loadMesh(corners[0..count], codes[0..count], materials_path) catch return false) catch return false;
+    sim.level.setTrack(loadMesh(corners[0..count], codes[0..count], materials_path) catch return false) catch return false;
     return sim.fitLevel();
 }
 
@@ -52,13 +52,13 @@ fn loadMesh(corners: []const [3][3]f32, codes: []const [4]u8, materials_path: [*
 }
 
 export fn view_track_triangle_count(sim: *const Sim) u32 {
-    const track = sim.world.track orelse return 0;
+    const track = sim.level.track orelse return 0;
     return @intCast(track.triangles.len);
 }
 
 // returns the count written
 export fn view_track_triangles(sim: *const Sim, corners: [*][3][3]f32, codes: [*][4]u8, limit: u32) u32 {
-    const track = sim.world.track orelse return 0;
+    const track = sim.level.track orelse return 0;
     const count = @min(limit, track.triangles.len);
     for (track.triangles[0..count], corners[0..count], codes[0..count]) |triangle, *out, *code| {
         for (out, triangle.corners) |*target_corner, corner| target_corner.* = corner;
@@ -70,7 +70,7 @@ export fn view_track_triangles(sim: *const Sim, corners: [*][3][3]f32, codes: [*
 export fn view_car(sim: *Sim, out: *CarView) void {
     switch (sim.game) {
         .d3 => |*d3| viewD3(sim, d3.*, out),
-        .dr1 => |*dr1| out.* = viewDr1(dr1.state, if (sim.world.track) |*track| track else null),
+        .dr1 => |*dr1| out.* = viewDr1(dr1.state, if (sim.level.track) |*track| track else null),
         .fh => |*fh| out.* = viewFh(fh.parameters, fh.state),
     }
 }
@@ -163,7 +163,7 @@ fn viewFh(params: fh_car.Params, state: fh_car.State) CarView {
 
 // a ray along body up through the contact
 fn surfaceUnder(sim: *Sim, point: V3, up: V3) [4]u8 {
-    const track = sim.world.track orelse return sim.world.plane_material.code();
+    const track = sim.level.track orelse return sim.level.plane_material.code();
     const hit = track.raycast(point + up * splat(0.5), point - up * splat(0.5)) orelse return "----".*;
     return hit.material.code();
 }
