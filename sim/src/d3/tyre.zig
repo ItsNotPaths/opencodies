@@ -2,7 +2,7 @@ const std = @import("std");
 const body = @import("../shared/body.zig");
 const vec = @import("../shared/vec.zig");
 const d3math = @import("../shared/d3math.zig");
-const car_ = @import("car.zig");
+const car_model = @import("car.zig");
 const force = @import("force.zig");
 const Impulses = @import("suspension.zig").Impulses;
 const Drag = @import("../material.zig").Drag;
@@ -69,16 +69,16 @@ pub fn contactOffset(fitted: Wheel, travel: f32) f32 {
 
 // 0x7d9980: the carcass hangs on a ground anchor that rolls with the wheel; past 2 cm the anchor slips
 pub fn anchor(fitted: Wheel, wheel: *force.Wheel, state: body.State, dt: f32) void {
-    const lon, const lat = directions(state.axes, wheel.steer);
-    wheel.anchor = splat(wheel.mean_spin) * lon * splat(fitted.radius) * splat(dt) + wheel.anchor;
+    const longitudinal, const lateral = directions(state.axes, wheel.steer);
+    wheel.anchor = splat(wheel.mean_spin) * longitudinal * splat(fitted.radius) * splat(dt) + wheel.anchor;
     const patch = patchPoint(fitted, wheel.travel, state);
     const offset = wheel.anchor - patch;
-    const free = [2]f32{ dot(lat, offset), dot(lon, offset) };
+    const free = [2]f32{ dot(lateral, offset), dot(longitudinal, offset) };
     const held = [2]f32{ clamp(free[0], -deflection_max, deflection_max), clamp(free[1], -deflection_max, deflection_max) };
     const slip = [2]f32{ held[0] - free[0], held[1] - free[1] };
     wheel.carcass = held;
     wheel.anchor_rate = if (dt > 0) .{ (1 / dt) * slip[0], (1 / dt) * slip[1] } else .{ 0, 0 };
-    if (slip[0] * slip[0] + slip[1] * slip[1] > 0) wheel.anchor = splat(held[1]) * lon + splat(held[0]) * lat + patch;
+    if (slip[0] * slip[0] + slip[1] * slip[1] > 0) wheel.anchor = splat(held[1]) * longitudinal + splat(held[0]) * lateral + patch;
 }
 
 // 0x7d5480: bottom of the wheel straight below the hub, travel along body y
@@ -97,17 +97,17 @@ fn directions(axes: [3]V3, steer: f32) [2]V3 {
 }
 
 // 0x7e64a0 I-J: slip, friction circle, tyre impulses back through the coupling rows
-pub fn substep(car: Car, wheel_steps: *[4]WheelStep, impulses: Impulses, handbrake: bool, substep_length: f32, frac: f32) void {
-    var lat_lon: [4][2]f32 = undefined;
-    for (wheel_steps, car.wheels, impulses.tyre, &lat_lon) |*wheel_step, fitted, load, *pair| pair.* = impulse(car, fitted, wheel_step, load, handbrake and fitted.handbrake, substep_length);
-    for (lat_lon, 0..) |pair, wheel_index| apply(car, wheel_steps, wheel_index, impulses.suspension[wheel_index], pair[0], pair[1], frac);
+pub fn substep(car: Car, wheel_steps: *[4]WheelStep, impulses: Impulses, handbrake: bool, substep_length: f32, fraction: f32) void {
+    var tyre_impulses: [4][2]f32 = undefined;
+    for (wheel_steps, car.wheels, impulses.tyre, &tyre_impulses) |*wheel_step, fitted, load, *pair| pair.* = impulse(car, fitted, wheel_step, load, handbrake and fitted.handbrake, substep_length);
+    for (tyre_impulses, 0..) |pair, wheel_index| apply(car, wheel_steps, wheel_index, impulses.suspension[wheel_index], pair[0], pair[1], fraction);
 }
 
 fn impulse(car: Car, fitted: Wheel, wheel_step: *WheelStep, normal: f32, handbrake: bool, substep_length: f32) [2]f32 {
     wheel_step.carcass[0] = clamp(wheel_step.carcass[0] - wheel_step.lat_speed * substep_length, -deflection_max, deflection_max);
     wheel_step.carcass[1] = clamp(wheel_step.carcass[1] - wheel_step.lon_slip * substep_length, -deflection_max, deflection_max);
     const reference_speed = @max(@abs(fitted.radius * wheel_step.spin), 1);
-    const rated = car_.staticLoad(car) * substep_length;
+    const rated = car_model.staticLoad(car) * substep_length;
     const load = gripWeight(car, normal / rated) * rated;
     var slip_longitudinal = wheel_step.lon_slip / @abs(fitted.peak_slip_ratio.? * reference_speed);
     var slip_lateral = wheel_step.lat_speed / (fitted.tan_peak_slip.? * wheel_step.softness * reference_speed);
@@ -143,18 +143,18 @@ pub fn gripWeight(car: Car, static_ratio: f32) f32 {
     return ((static_ratio - 4) * gains[2] + gains[1] * 2) + (gains[0] + 1);
 }
 
-fn apply(car: Car, wheel_steps: *[4]WheelStep, source_index: usize, suspension: f32, lat: f32, lon: f32, frac: f32) void {
+fn apply(car: Car, wheel_steps: *[4]WheelStep, source_index: usize, suspension: f32, lateral: f32, longitudinal: f32, fraction: f32) void {
     const source = &wheel_steps[source_index];
-    source.tyre_lat.add(lat, frac);
-    source.tyre_lon.add(lon, frac);
-    const from_axis, const from_lat, const from_lon = source.response;
+    source.tyre_lat.add(lateral, fraction);
+    source.tyre_lon.add(longitudinal, fraction);
+    const from_axis, const from_lateral, const from_longitudinal = source.response;
     for (wheel_steps, 0..) |*wheel_step, wheel_index| {
-        const along = from_lon.axis[wheel_index] * lon + from_lat.axis[wheel_index] * lat;
+        const along = from_longitudinal.axis[wheel_index] * longitudinal + from_lateral.axis[wheel_index] * lateral;
         wheel_step.axis_speed += along;
         wheel_step.travel_rate -= along;
-        wheel_step.lat_speed += from_axis.lat[wheel_index] * suspension + from_lat.lat[wheel_index] * lat + from_lon.lat[wheel_index] * lon;
-        wheel_step.lon_slip += from_axis.lon[wheel_index] * suspension + from_lat.lon[wheel_index] * lat + from_lon.lon[wheel_index] * lon;
+        wheel_step.lat_speed += from_axis.lat[wheel_index] * suspension + from_lateral.lat[wheel_index] * lateral + from_longitudinal.lat[wheel_index] * longitudinal;
+        wheel_step.lon_slip += from_axis.lon[wheel_index] * suspension + from_lateral.lon[wheel_index] * lateral + from_longitudinal.lon[wheel_index] * longitudinal;
     }
     const fitted = car.wheels[source_index];
-    source.turn(-1 / fitted.inertia * (fitted.radius * lon), fitted.radius);
+    source.turn(-1 / fitted.inertia * (fitted.radius * longitudinal), fitted.radius);
 }

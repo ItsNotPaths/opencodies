@@ -60,12 +60,12 @@ export fn dr1_tyre_skid_slip_angle(tyre: *const tyre_model.Tyre, min_speed: f32)
     return tyre.skidSlipAngle(min_speed);
 }
 
-export fn dr1_tyre_set_skidding(tyre: *tyre_model.Tyre, wheel_forward: f32, patch_forward_rel: f32, load: f32) void {
-    tyre.setSkidding(wheel_forward, patch_forward_rel, load);
+export fn dr1_tyre_set_skidding(tyre: *tyre_model.Tyre, wheel_forward: f32, patch_forward_relative: f32, load: f32) void {
+    tyre.setSkidding(wheel_forward, patch_forward_relative, load);
 }
 
-export fn dr1_tyre_slip_direction(wheel_forward: f32, patch_forward_rel: f32, patch_side_rel: f32, out: *[2]f32) void {
-    out.* = tyre_model.slipDirection(wheel_forward, patch_forward_rel, patch_side_rel);
+export fn dr1_tyre_slip_direction(wheel_forward: f32, patch_forward_relative: f32, patch_side_relative: f32, out: *[2]f32) void {
+    out.* = tyre_model.slipDirection(wheel_forward, patch_forward_relative, patch_side_relative);
 }
 
 export fn dr1_point_velocity(body: *const body_model.Body, point: *const [4]f32, out: *[4]f32) void {

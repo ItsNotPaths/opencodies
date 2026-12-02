@@ -70,16 +70,16 @@ fn known(simplex: Simplex, point: D3) bool {
 fn nearest(simplex: Simplex) Nearest {
     var best: ?Nearest = null;
     for (1..@as(usize, 1) << @intCast(simplex.len)) |mask| {
-        var sub: Simplex = .{};
+        var subset: Simplex = .{};
         for (simplex.v[0..simplex.len], 0..) |vertex, index| if (mask >> @intCast(index) & 1 == 1) {
-            sub.v[sub.len] = vertex;
-            sub.len += 1;
+            subset.v[subset.len] = vertex;
+            subset.len += 1;
         };
-        const weights = project(sub) orelse continue;
+        const weights = project(subset) orelse continue;
         var point = splat(0);
-        for (sub.v[0..sub.len], weights[0..sub.len]) |vertex, weight| point += vertex.w * splat(weight);
+        for (subset.v[0..subset.len], weights[0..subset.len]) |vertex, weight| point += vertex.w * splat(weight);
         if (best == null or dot(point, point) < dot(best.?.point, best.?.point))
-            best = .{ .point = point, .weights = weights, .keep = sub };
+            best = .{ .point = point, .weights = weights, .keep = subset };
     }
     return best.?;
 }

@@ -32,8 +32,8 @@ const merge = 0.05; // m, a contact this close to a kept one of its pair merges 
 const max_ahead = 5.0; // m, the farthest a pair looks for contacts past the margins: 2 x 225 km/h in one step
 
 // as chassis
-const cfm = 0.01;
-const erp = 0.2;
+const constraint_mixing = 0.01;
+const error_reduction = 0.2;
 const slop = 0.003; // m
 const max_push = 1.0; // m/s, the depth term of a normal row
 const iterations = 5;
@@ -212,8 +212,8 @@ pub fn solve(cars: []const Car, pairs: []const Pair, dt: f32, out: *[max_hits]Hi
         if (pair_contact.depth < 0) {
             row.rhs = pair_contact.depth / dt; // a gap: stop only the approach that closes it in the next step
         } else {
-            row.rhs = @min(erp / dt * @max(pair_contact.depth - slop, 0), max_push);
-            row.cfm = cfm / (dt * car_a.body.mass * car_b.body.mass / (car_a.body.mass + car_b.body.mass)); // the reduced mass
+            row.rhs = @min(error_reduction / dt * @max(pair_contact.depth - slop, 0), max_push);
+            row.cfm = constraint_mixing / (dt * car_a.body.mass * car_b.body.mass / (car_a.body.mass + car_b.body.mass)); // the reduced mass
         }
         if (pair_index == 0 or pair.a != pairs[pair_index - 1].a or pair.b != pairs[pair_index - 1].b) {
             patches[patch_count] = .{ .from = pair_index, .to = pair_index };

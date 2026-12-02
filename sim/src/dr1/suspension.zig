@@ -5,8 +5,8 @@ const math = @import("math.zig");
 const aero = @import("aero.zig");
 const drivetrain_model = @import("drivetrain.zig");
 const engine_model = @import("engine.zig");
-const tyre_ = @import("tyre.zig");
-const Tyre = tyre_.Tyre;
+const tyre_model = @import("tyre.zig");
+const Tyre = tyre_model.Tyre;
 const V4 = body_model.V4;
 
 // the driver aids as the car and its setup hold them
@@ -229,8 +229,8 @@ pub const Wheel = extern struct {
     surface: Surface, // +0x3b4 m_currentSurfaceSpec
     surface_target: Surface, // +0x3e0: the surface under the wheel, blended toward
     surface_rate: Surface, // +0x40c: blend speed per unit rate
-    set_target: tyre_.GraphSet, // +0x24c: the tyre graphs for that surface
-    set_rate: tyre_.GraphSet, // +0x2c0
+    set_target: tyre_model.GraphSet, // +0x24c: the tyre graphs for that surface
+    set_rate: tyre_model.GraphSet, // +0x2c0
     contact_surface: u16, // +0xf0 m_contactSurface as a ground material index, ground.none: in the air
     contacted: [3]u16, // +0x108 m_contactMaterialArray: beside the wheel, under it, the other side
     contacted_count: u32, // +0x120
@@ -352,11 +352,11 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
             const camber = cambers(car, wheel, wheel_data.*);
             tyre.setSlipRatio(forward, roll, wheel_data.side_velocity);
             tyre.setSlipAngle(forward, wheel_data.side_velocity);
-            tyre.slip.direction = tyre_.slipDirection(forward, roll, wheel_data.side_velocity);
+            tyre.slip.direction = tyre_model.slipDirection(forward, roll, wheel_data.side_velocity);
             tyre.forces = if (tyre.set.longitudinal.preshape_1 > 0)
-                tyre_.ellipse(tyre.set, tyre.surface, tyre.slip, load, camber)
+                tyre_model.ellipse(tyre.set, tyre.surface, tyre.slip, load, camber)
             else
-                tyre_.similarity(tyre.set, tyre.surface, tyre.slip, tyre.legacy, load, camber);
+                tyre_model.similarity(tyre.set, tyre.surface, tyre.slip, tyre.legacy, load, camber);
             tyre.setSkidding(forward, roll, load);
             tyre.patch_forward = roll;
             tyre.patch_side = wheel_data.side_velocity;
@@ -954,8 +954,8 @@ fn tractionLimit(system: *System, car: Car, traction: Traction, wheels: [4]Wheel
     const cut = traction.upshift_cut[clutch_set];
     var shift: f32 = 0;
     if (ramp > 0 and cut + ramp > traction.since_upshift) {
-        const frac = (traction.since_upshift - cut) / ramp;
-        shift = if (frac > 1) 0 else if (frac > 0) 1 - frac else 1;
+        const fraction = (traction.since_upshift - cut) / ramp;
+        shift = if (fraction > 1) 0 else if (fraction > 0) 1 - fraction else 1;
     }
     const speed = unit(car.speed / 6);
     const strength = math.maxss((traction.strength[0] - traction.strength[1]) * traction.control + traction.strength[1], unit(1 - traction.manual_clutch) * shift);

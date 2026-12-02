@@ -7,7 +7,7 @@ const sim = d3.sim;
 const Car = d3.Car;
 const V3 = d3.vec.V3;
 const expect = std.testing.expect;
-const approx = std.testing.expectApproxEqAbs;
+const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 const allocator = std.testing.allocator;
 
 const hatch = sim.default_car;
@@ -31,9 +31,9 @@ test "the car settles on its springs" {
     const height = state.game.d3.body.pos[1];
     for (0..25) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
     const body = state.game.d3.body;
-    try approx(height, body.pos[1], 1e-3);
-    try approx(0, body.vel[1], 5e-3); // the tyre springs keep a small beat
-    try approx(0, body.pos[0], 1e-3);
+    try expectApproxEqAbs(height, body.pos[1], 1e-3);
+    try expectApproxEqAbs(0, body.vel[1], 5e-3); // the tyre springs keep a small beat
+    try expectApproxEqAbs(0, body.pos[0], 1e-3);
     try expect(body.pos[1] > 0.3 and body.pos[1] < 0.45); // on its wheels: the hubs 0.07 m under the body, radius 0.32 m
 }
 
@@ -42,7 +42,7 @@ test "uneven substeps settle the car at the same height as even ones" {
     even.world.plane_material = tarmac();
     even.car.substep_jitter = null;
     for (0..100) |_| sim.sim_step(&even, &.{}, sim.d3_dt);
-    try approx(settled().game.d3.body.pos[1], even.game.d3.body.pos[1], 1e-4);
+    try expectApproxEqAbs(settled().game.d3.body.pos[1], even.game.d3.body.pos[1], 1e-4);
 }
 
 test "full throttle in 1st drives forward" {
@@ -58,7 +58,7 @@ test "the car rests on a mesh and reports its surface" {
     defer state.world.track.?.deinit();
     const flat = settled().game.d3.body.pos[1];
     for (0..100) |_| sim.sim_step(&state, &.{}, sim.d3_dt);
-    try approx(flat, state.game.d3.body.pos[1], 5e-3);
+    try expectApproxEqAbs(flat, state.game.d3.body.pos[1], 5e-3);
 }
 
 test "the clutch drags the mean wheel spin toward the crank" {
@@ -89,9 +89,9 @@ test "a small steer turns both fronts the same way, the inner wheel more" {
 
 test "the grip weight follows its slope in each band of static loads" {
     const gains = hatch.tyre_grip_by_load.?;
-    try approx(1 + 0.5 * gains[0], d3.tyre.gripWeight(hatch, 1.5), 1e-6);
-    try approx(1 + gains[0] + gains[1], d3.tyre.gripWeight(hatch, 3), 1e-6);
-    try approx(1 + gains[0] + 2 * gains[1] + 2 * gains[2], d3.tyre.gripWeight(hatch, 6), 1e-6);
+    try expectApproxEqAbs(1 + 0.5 * gains[0], d3.tyre.gripWeight(hatch, 1.5), 1e-6);
+    try expectApproxEqAbs(1 + gains[0] + gains[1], d3.tyre.gripWeight(hatch, 3), 1e-6);
+    try expectApproxEqAbs(1 + gains[0] + 2 * gains[1] + 2 * gains[2], d3.tyre.gripWeight(hatch, 6), 1e-6);
     var round = hatch;
     round.tyre_grip_by_load = null;
     try std.testing.expectEqual(@as(f32, 1), d3.tyre.gripWeight(round, 3));
@@ -174,7 +174,7 @@ test "the road model reaches a top speed in 5th" {
     const input: sim.Input = .{ .throttle = 1, .gear = 5 };
     var speed: f32 = 20;
     for (0..120_000) |_| speed = d3.longitudinal.step(car, input, speed, 1.0 / 500.0);
-    try approx(0, d3.longitudinal.accel(car, input, speed), 1e-3);
+    try expectApproxEqAbs(0, d3.longitudinal.accel(car, input, speed), 1e-3);
     try expect(speed > 40 and speed < 80);
 }
 
@@ -232,8 +232,8 @@ test "a track file: one triangle, its corners, its face up and its material" {
     defer track.deinit();
     try expect(track.triangles.len == 1);
     const triangle = track.triangles[0];
-    try approx(8, triangle.corners[1][2], 1e-6);
-    try approx(1, triangle.normal[1], 1e-6);
+    try expectApproxEqAbs(8, triangle.corners[1][2], 1e-6);
+    try expectApproxEqAbs(1, triangle.normal[1], 1e-6);
     try std.testing.expectEqualSlices(u8, "TSD*", &track.materials[triangle.material].code());
 }
 
@@ -265,7 +265,7 @@ test "a broken track file is an error, never a crash" {
 }
 
 fn expectVec(expected: V3, actual: V3, tolerance: f32) !void {
-    inline for (0..3) |axis| try approx(expected[axis], actual[axis], tolerance);
+    inline for (0..3) |axis| try expectApproxEqAbs(expected[axis], actual[axis], tolerance);
 }
 
 const integrate = d3.integrate;
@@ -290,7 +290,7 @@ test "pure spin keeps |w| and turns the axes" {
     var state = at_rest;
     state.angvel = .{ 0, std.math.pi / 2.0, 0 };
     for (0..100) |_| state = integrate.step(ball, state, no_forces, 0.01);
-    try approx(std.math.pi / 2.0, @sqrt(d3.vec.dot(state.angvel, state.angvel)), 1e-6);
+    try expectApproxEqAbs(std.math.pi / 2.0, @sqrt(d3.vec.dot(state.angvel, state.angvel)), 1e-6);
     try expectVec(.{ 1, 0, 0 }, state.axes[2], 1e-5); // forward turns to right about +y
     try expectVec(.{ 0, 0, -1 }, state.axes[0], 1e-5);
 }
@@ -324,8 +324,8 @@ test "a ray straight down onto the quad, each face once" {
     var mesh = try d3.mesh.Mesh.testQuad(allocator);
     defer mesh.deinit();
     const hit = mesh.raycast(.{ 0.2, 1, 0.2 }, .{ 0.2, -3, 0.2 }).?;
-    try approx(0.25, hit.t, 1e-7);
-    try approx(1, hit.normal[1], 1e-6);
+    try expectApproxEqAbs(0.25, hit.t, 1e-7);
+    try expectApproxEqAbs(1, hit.normal[1], 1e-6);
     try expect(mesh.raycast(.{ 60, 1, 0 }, .{ 60, -3, 0 }) == null);
     var buffer: [8]d3.mesh.Triangle = undefined;
     try std.testing.expectEqual(2, mesh.faces(.{ -60, -1, -60 }, .{ 60, 1, 60 }, &buffer).len);
@@ -334,11 +334,11 @@ test "a ray straight down onto the quad, each face once" {
 test "game trig and pow near the libm values" {
     const math = d3.d3math;
     for ([_]f32{ -3, -0.5, 0, 1e-3, 0.3, 1.2, 7, 100 }) |angle| {
-        try approx(@sin(angle), math.sin(angle), 1e-6);
-        try approx(@cos(angle), math.cos(angle), 1e-6);
+        try expectApproxEqAbs(@sin(angle), math.sin(angle), 1e-6);
+        try expectApproxEqAbs(@cos(angle), math.cos(angle), 1e-6);
         const sine, const cosine = math.sinCos(angle);
-        try approx(@sin(angle), sine, 2e-6);
-        try approx(@cos(angle), cosine, 2e-6);
+        try expectApproxEqAbs(@sin(angle), sine, 2e-6);
+        try expectApproxEqAbs(@cos(angle), cosine, 2e-6);
     }
     try std.testing.expectEqual(@as(f32, 1), math.pow(1, 1.3));
     try std.testing.expectApproxEqRel(std.math.pow(f32, 0.37, 1.3), math.pow(0.37, 1.3), 1e-6);
@@ -348,17 +348,17 @@ test "a cube corner above a triangle: the corner and the point under it" {
     const cube = [_]V3{ .{ 0, 1, 0 }, .{ 1, 1, 0 }, .{ 0, 2, 0 }, .{ 1, 2, 0 }, .{ 0, 1, 1 }, .{ 1, 1, 1 }, .{ 0, 2, 1 }, .{ 1, 2, 1 } };
     const triangle = [_]V3{ .{ -5, 0, -5 }, .{ 5, 0, -5 }, .{ 0, 0, 5 } };
     const closest = d3.gjk.closest(&triangle, &cube);
-    try approx(1, closest.distance, 1e-5);
-    try approx(0, closest.a[1], 1e-5);
-    try approx(1, closest.b[1], 1e-5);
+    try expectApproxEqAbs(1, closest.distance, 1e-5);
+    try expectApproxEqAbs(0, closest.a[1], 1e-5);
+    try expectApproxEqAbs(1, closest.b[1], 1e-5);
 }
 
 test "edge against edge, and overlap" {
     const lower_edge = [_]V3{ .{ -1, 0, 0 }, .{ 1, 0, 0 } };
     const upper_edge = [_]V3{ .{ 0, 2, -1 }, .{ 0, 2, 1 } };
-    try approx(2, d3.gjk.closest(&lower_edge, &upper_edge).distance, 1e-5);
+    try expectApproxEqAbs(2, d3.gjk.closest(&lower_edge, &upper_edge).distance, 1e-5);
     const triangle = [_]V3{ .{ 0, -1, -1 }, .{ 0, 1, -1 }, .{ 0, 0, 1 } };
-    try approx(0, d3.gjk.closest(&lower_edge, &triangle).distance, 1e-5);
+    try expectApproxEqAbs(0, d3.gjk.closest(&lower_edge, &triangle).distance, 1e-5);
 }
 
 test "flat ground under a level mount" {
@@ -366,7 +366,7 @@ test "flat ground under a level mount" {
     const wheel: ground.Wheel = .{ .x = 0.8, .ray_top = 0.3, .travel_min = -0.15 };
     const gain: d3.bumps.Gain = .{ .surface_factor = 0, .amplification = 1 };
     const probe: ground.Probe = .{ .mount = .{ 0, 0.05, 0 }, .axes = identity, .axis = identity[1], .air = 0, .last = 0 };
-    try approx(-0.05, ground.query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20).height, 1e-6);
+    try expectApproxEqAbs(-0.05, ground.query(wheel, gain, .{ .planes = .{} }, 0, probe, 0, 20).height, 1e-6);
     const holes: [4]ground.Plane = @splat(.{ .normal = @splat(0) });
     try std.testing.expectEqual(ground.none, ground.query(wheel, gain, .{ .planes = .{ .each = holes } }, 0, probe, 0, 20).height);
 }

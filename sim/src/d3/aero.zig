@@ -1,6 +1,6 @@
 const body = @import("../shared/body.zig");
 const vec = @import("../shared/vec.zig");
-const car_ = @import("car.zig");
+const car_model = @import("car.zig");
 const Car = @import("../car.zig").Car;
 const Wheel = @import("force.zig").Wheel;
 
@@ -43,7 +43,7 @@ fn downforce(car: Car, state: *body.State, wheels: [4]Wheel, dt: f32) void {
     const forward = dot(if (speed > 1e-4) velocity * splat(1 / speed) else velocity, state.axes[2]) * speed;
     if (forward <= 0) return;
     const impulse = state.axes[1] * splat(-(car.aero.point.downforce * forward * forward) * dt);
-    body.applyImpulse(state, car.rigid(), impulse, state.axes[2] * splat(car_.pressureZ(car, pressurePoint(car, wheels, velocity))));
+    body.applyImpulse(state, car.rigid(), impulse, state.axes[2] * splat(car_model.pressureZ(car, pressurePoint(car, wheels, velocity))));
 }
 
 fn pressurePoint(car: Car, wheels: [4]Wheel, velocity: V3) f32 {

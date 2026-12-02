@@ -106,7 +106,7 @@ pub fn rest(params: Params, pose: body_model.State) State {
 pub fn step(params: Params, state: *State, input: Input, ground: ground_model.Ground, dt: f32) void {
     const frame = std.math.clamp(dt, -0.1, 0.1);
     const substep_count: u32 = @max(1, @as(u32, @intFromFloat(@ceil(@abs(frame) * rate))));
-    const substep_dt = frame / @as(f32, @floatFromInt(substep_count));
+    const substep_length = frame / @as(f32, @floatFromInt(substep_count));
     keepOnGround(params, state, ground);
     var slip_ok = true;
     for (state.wheels) |wheel| if (wheel.out) |result| {
@@ -124,7 +124,7 @@ pub fn step(params: Params, state: *State, input: Input, ground: ground_model.Gr
         .slip_ok = slip_ok,
     }, @abs(frame));
     if (state.box.phase == .stalled) state.engine = @max(state.engine, params.gearbox.stall);
-    for (0..substep_count) |_| substep(params, state, applied, ground, substep_dt);
+    for (0..substep_count) |_| substep(params, state, applied, ground, substep_length);
 }
 
 const Deriv = struct {
@@ -137,15 +137,15 @@ const Deriv = struct {
     spin_acc: [4]f32,
 };
 
-fn substep(params: Params, state: *State, input: Input, ground: ground_model.Ground, substep_dt: f32) void {
+fn substep(params: Params, state: *State, input: Input, ground: ground_model.Ground, substep_length: f32) void {
     var applied = input;
     if (state.engine > params.rev_limit) state.rev_cut = rev_cut_time;
     if (state.rev_cut > 0) {
         applied.throttle = 0;
-        state.rev_cut -= substep_dt;
+        state.rev_cut -= substep_length;
     }
-    const derived = derivative(params, state, applied, substep_dt);
-    integrate(params, state, derived, substep_dt);
+    const derived = derivative(params, state, applied, substep_length);
+    integrate(params, state, derived, substep_length);
     for (&state.wheels, params.wheels) |*wheel, fitted| suspension.clampTravel(state.body, fitted.suspension, &wheel.travel);
     const shaft = shaftSpeed(params, state.*);
     if (state.box.locked) state.engine = params.gearbox.gears[state.box.gear] * shaft;
@@ -158,28 +158,28 @@ pub fn syncMomentum(params: Params, state: *State) void {
     state.momentum = vec.toWorld(state.body.axes, vec.toBody(state.body.axes, state.body.angvel) * params.inertia);
 }
 
-fn integrate(params: Params, state: *State, derived: Deriv, substep_dt: f32) void {
+fn integrate(params: Params, state: *State, derived: Deriv, substep_length: f32) void {
     const body = &state.body;
-    body.vel += derived.force * splat(substep_dt / params.mass);
-    state.momentum += derived.torque * splat(substep_dt);
+    body.vel += derived.force * splat(substep_length / params.mass);
+    state.momentum += derived.torque * splat(substep_length);
     body.angvel = vec.toWorld(body.axes, vec.toBody(body.axes, state.momentum) / params.inertia);
     const spin_squared = dot(body.angvel, body.angvel);
     if (spin_squared > 36) {
         body.angvel *= splat(6 / @sqrt(spin_squared));
         state.momentum = vec.toWorld(body.axes, vec.toBody(body.axes, body.angvel) * params.inertia);
     }
-    body.* = body_model.advance(body.*, substep_dt);
-    state.steer.angle = std.math.clamp(state.steer.angle + derived.steer_vel * substep_dt, -params.steering.max, params.steering.max);
-    state.engine += derived.engine_acc * substep_dt;
+    body.* = body_model.advance(body.*, substep_length);
+    state.steer.angle = std.math.clamp(state.steer.angle + derived.steer_vel * substep_length, -params.steering.max, params.steering.max);
+    state.engine += derived.engine_acc * substep_length;
     for (&state.wheels, params.wheels, 0..) |*wheel, fitted, wheel_index| {
         const travel = &wheel.travel;
-        travel.vel += derived.wheel_acc[wheel_index] * substep_dt;
+        travel.vel += derived.wheel_acc[wheel_index] * substep_length;
         const mount_point = suspension.worldPoint(body.*, suspension.mount(fitted.suspension, travel.*));
-        travel.y += (travel.vel - dot(body_model.pointVelocity(body.*, mount_point), body.axes[1])) * substep_dt;
+        travel.y += (travel.vel - dot(body_model.pointVelocity(body.*, mount_point), body.axes[1])) * substep_length;
         // a hard-braked wheel below pi rad/s stops
-        if (@abs(wheel.spin) <= std.math.pi and wheel.pressure >= 0.6) wheel.spin = 0 else wheel.spin += derived.spin_acc[wheel_index] * substep_dt;
-        wheel.angle = wrapPi(wheel.angle + wheel.spin * substep_dt);
-        travel.tyre = @max(travel.tyre - 5 * substep_dt, 0);
+        if (@abs(wheel.spin) <= std.math.pi and wheel.pressure >= 0.6) wheel.spin = 0 else wheel.spin += derived.spin_acc[wheel_index] * substep_length;
+        wheel.angle = wrapPi(wheel.angle + wheel.spin * substep_length);
+        travel.tyre = @max(travel.tyre - 5 * substep_length, 0);
     }
 }
 
@@ -204,7 +204,7 @@ fn probe(body: body_model.State, wheel: suspension.Wheel, ground: ground_model.G
     return .{ .ground = .{ .height = top + hit.t * (bottom - top), .normal = hit.normal }, .material = hit.material };
 }
 
-fn derivative(params: Params, state: *State, input: Input, substep_dt: f32) Deriv {
+fn derivative(params: Params, state: *State, input: Input, substep_length: f32) Deriv {
     const body = state.body;
     var derived: Deriv = .{ .force = splat(0), .torque = splat(0), .engine_acc = 0, .engine_torque = 0, .steer_vel = 0, .wheel_acc = @splat(0), .spin_acc = @splat(0) };
 
@@ -229,7 +229,7 @@ fn derivative(params: Params, state: *State, input: Input, substep_dt: f32) Deri
         state.wheels[axle * 2 + 1].travel = pair[1];
     }
 
-    var long_forces: [4]f32 = @splat(0);
+    var longitudinal_forces: [4]f32 = @splat(0);
     for (&state.wheels, params.wheels, 0..) |*wheel, fitted, wheel_index| {
         const normal_force = suspension.normalForce(body, fitted.suspension, wheel.travel);
         wheel.load = normal_force.load;
@@ -239,12 +239,12 @@ fn derivative(params: Params, state: *State, input: Input, substep_dt: f32) Deri
         const tyre_force = friction(params, state, fitted, wheel, wheel_index, input);
         derived.force += tyre_force.force;
         derived.torque += tyre_force.torque;
-        long_forces[wheel_index] = if (wheel.out) |result| result.long else 0;
+        longitudinal_forces[wheel_index] = if (wheel.out) |result| result.long else 0;
     }
-    lowSpeedHold(params, state.*, input, substep_dt, &derived);
+    lowSpeedHold(params, state.*, input, substep_length, &derived);
 
-    derived.steer_vel = steerRate(params, state, input, substep_dt);
-    drive(params, state, input, long_forces, &derived);
+    derived.steer_vel = steerRate(params, state, input, substep_length);
+    drive(params, state, input, longitudinal_forces, &derived);
     return derived;
 }
 
@@ -252,7 +252,7 @@ fn axleZ(params: Params, axle: usize) f32 {
     return (params.wheels[axle * 2].suspension.hub[2] + params.wheels[axle * 2 + 1].suspension.hub[2]) * 0.5;
 }
 
-fn steerRate(params: Params, state: *State, input: Input, substep_dt: f32) f32 {
+fn steerRate(params: Params, state: *State, input: Input, substep_length: f32) f32 {
     const body = state.body;
     var slip: f32 = 0;
     var load: f32 = 0;
@@ -264,7 +264,7 @@ fn steerRate(params: Params, state: *State, input: Input, substep_dt: f32) f32 {
     // the game's rule, mirrored: its x points to the car's right, the sim's to its left
     const opposed = if (state.steer.angle < 0) norm_slip_angles[0] > 0 else norm_slip_angles[1] < 0;
     const speed = @sqrt(dot(body.vel, body.vel));
-    return steering.rate(params.steering, &state.steer, input.steer, dot(body.vel, body.axes[2]), speed, slip / @max(load, 1e-7), opposed, substep_dt);
+    return steering.rate(params.steering, &state.steer, input.steer, dot(body.vel, body.axes[2]), speed, slip / @max(load, 1e-7), opposed, substep_length);
 }
 
 const Push = struct { force: V3, torque: V3 };
@@ -287,34 +287,34 @@ fn friction(params: Params, state: *State, fitted: Wheel, wheel: *WheelState, wh
     const forward = vec.normalize(heading - normal * splat(dot(heading, normal)));
     const right = cross(normal, forward);
     const velocity = body_model.pointVelocity(body, contact_point);
-    const velocity_long = dot(velocity, forward);
-    const velocity_lat = dot(velocity, right);
-    const velocity_slip = velocity_long - wheel.spin * suspension_wheel.radius;
+    const velocity_longitudinal = dot(velocity, forward);
+    const velocity_lateral = dot(velocity, right);
+    const velocity_slip = velocity_longitudinal - wheel.spin * suspension_wheel.radius;
 
     const material_grip = curveGrip(wheel.material);
     const surface: tyre.Surface = .{ .friction = material_grip.friction, .off_road = material_grip.off_road, .peak_slip_angle = material_grip.peak_slip_angle, .rear_grip = material_grip.rear, .min_arcade = material_grip.min_arcade, .handbrake_grip = material_grip.handbrake };
     const grip = material_grip.friction;
     // GetTorqueFreeLat/LongFricScale*: driving when the tread runs ahead of the ground
-    var free_lat: f32 = 1;
-    var free_long: f32 = 1;
+    var free_lateral: f32 = 1;
+    var free_longitudinal: f32 = 1;
     if (fitted.free_grip) |free_grip| {
-        free_lat = free_grip.lateral;
+        free_lateral = free_grip.lateral;
         const speed = @sqrt(dot(body.vel, body.vel));
         const speed_fraction = std.math.clamp((speed - free_grip.driving_speeds[0]) / (free_grip.driving_speeds[1] - free_grip.driving_speeds[0]), 0, 1);
-        free_long = if (wheel.spin * velocity_slip < 0) (free_grip.driving[1] - free_grip.driving[0]) * speed_fraction + free_grip.driving[0] else free_grip.braking;
+        free_longitudinal = if (wheel.spin * velocity_slip < 0) (free_grip.driving[1] - free_grip.driving[0]) * speed_fraction + free_grip.driving[0] else free_grip.braking;
     }
-    const scales: tyre.Grip = .{ .long = grip * fitted.longitudinal_grip * free_long, .lat = grip * fitted.lateral_grip * free_lat };
+    const scales: tyre.Grip = .{ .long = grip * fitted.longitudinal_grip * free_longitudinal, .lat = grip * fitted.lateral_grip * free_lateral };
     const kind: tyre.Wheel = .{ .rear = wheel_index < 2, .handbrake = fitted.handbrake > 0, .rear_slide = params.rear_slide };
-    const result = tyre.friction(fitted.lateral, fitted.longitudinal, kind, surface, scales, wheel.load, velocity_long, velocity_lat, velocity_slip, state.steer.angle, input.handbrake, @sqrt(dot(body.vel, body.vel)));
+    const result = tyre.friction(fitted.lateral, fitted.longitudinal, kind, surface, scales, wheel.load, velocity_longitudinal, velocity_lateral, velocity_slip, state.steer.angle, input.handbrake, @sqrt(dot(body.vel, body.vel)));
     wheel.out = result;
     const tyre_force = forward * splat(result.long) + right * splat(result.lat);
-    const turning = forward * splat(result.long / free_long) + right * splat(result.lat / free_lat); // [likely]
+    const turning = forward * splat(result.long / free_longitudinal) + right * splat(result.lat / free_lateral); // [likely]
     return .{ .force = tyre_force, .torque = cross(contact_point - body.pos, turning) };
 }
 
 // [likely, force simplified] below 2 m/s on four wheels with the throttle off, the tyres hold the car where
 // their grip allows: sideways always, along the car on the brake or handbrake. The force acts at the centre of mass.
-fn lowSpeedHold(params: Params, state: State, input: Input, substep_dt: f32, derived: *Deriv) void {
+fn lowSpeedHold(params: Params, state: State, input: Input, substep_length: f32, derived: *Deriv) void {
     const body = state.body;
     if (dot(body.vel, body.vel) > 4 or dot(body.angvel, body.angvel) > 0.09 or body.axes[1][1] < 0.7 or input.throttle > 0) return;
     var load: f32 = 0;
@@ -328,7 +328,7 @@ fn lowSpeedHold(params: Params, state: State, input: Input, substep_dt: f32, der
     const friction_coefficient = grip / load;
     for ([2]V3{ body.axes[0], body.axes[2] }, 0..) |axis, axis_index| {
         if (axis_index == 1 and !(input.brake > 0.787 or input.handbrake > 0.1)) continue;
-        const need = -(dot(body.vel, axis) * params.mass / substep_dt + dot(derived.force, axis));
+        const need = -(dot(body.vel, axis) * params.mass / substep_length + dot(derived.force, axis));
         if (@abs(need / params.mass) / gravity < friction_coefficient) derived.force += axis * splat(need);
     }
 }
@@ -346,7 +346,7 @@ fn clutchCapacity(params: Params, state: State, engine_torque: f32) f32 {
     return gearbox.engagement(params.gearbox, state.box) * @max(@abs(engine_torque) + 4, params.clutch_torque);
 }
 
-fn drive(params: Params, state: *State, input: Input, long_forces: [4]f32, derived: *Deriv) void {
+fn drive(params: Params, state: *State, input: Input, longitudinal_forces: [4]f32, derived: *Deriv) void {
     var torque: [4]f32 = undefined;
     var spin: [4]f32 = undefined;
     var inertia: [4]f32 = undefined;
@@ -354,7 +354,7 @@ fn drive(params: Params, state: *State, input: Input, long_forces: [4]f32, deriv
     for (params.wheels, &state.wheels, 0..) |fitted, *wheel, wheel_index| {
         wheel.pressure = lerp4(brake_input, input.brake) * fitted.brake + fitted.handbrake * input.handbrake;
         radius[wheel_index] = fitted.suspension.radius;
-        torque[wheel_index] = drivetrain.brake(params.mass, radius[wheel_index], wheel.pressure, wheel.spin) - radius[wheel_index] * long_forces[wheel_index];
+        torque[wheel_index] = drivetrain.brake(params.mass, radius[wheel_index], wheel.pressure, wheel.spin) - radius[wheel_index] * longitudinal_forces[wheel_index];
         spin[wheel_index] = wheel.spin;
         inertia[wheel_index] = fitted.inertia;
     }

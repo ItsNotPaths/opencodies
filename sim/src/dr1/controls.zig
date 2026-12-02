@@ -223,9 +223,9 @@ fn padTarget(state: *State, input: f32) f32 {
     if (state.setup.lock_by_graph) {
         const speed_ratio = state.speed / state.setup.pad_lock_scale;
         const whole = math.truncate(speed_ratio);
-        const entry: usize, const frac: f32 = if (whole < 0) .{ 0, 0 } else if (whole <= 23) .{ @intCast(whole), speed_ratio - @as(f32, @floatFromInt(whole)) } else .{ 23, 1 };
+        const entry: usize, const fraction: f32 = if (whole < 0) .{ 0, 0 } else if (whole <= 23) .{ @intCast(whole), speed_ratio - @as(f32, @floatFromInt(whole)) } else .{ 23, 1 };
         const lower = state.setup.pad_lock[entry];
-        lock_now = (state.setup.pad_lock[entry + 1] - lower) * frac + lower;
+        lock_now = (state.setup.pad_lock[entry + 1] - lower) * fraction + lower;
     } else if (state.speed > 0 and state.speed > state.lowest_speed_max_lock) {
         lock_now = state.lowest_speed_max_lock / state.speed * lock;
     }
@@ -259,8 +259,8 @@ fn rateLimit(state: *const State, target: f32, dt: f32) f32 {
     } else if (current <= 0 and target > current) {
         gap = back;
     }
-    const frac = unitPositive((gap / range - 0.05) / 0.45);
-    const step = (frac * (state.setup.steering.return_centre - 1) + 1) * state.setup.steering.high_rate * rate;
+    const fraction = unitPositive((gap / range - 0.05) / 0.45);
+    const step = (fraction * (state.setup.steering.return_centre - 1) + 1) * state.setup.steering.high_rate * rate;
     var next: f32 = undefined;
     if (target > current) {
         next = current + step;

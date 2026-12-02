@@ -39,7 +39,7 @@ pub fn reboundRatio(car: Car, fitted: Wheel, grounded: bool, axis_speed: f32, tr
 pub const Impulses = struct { suspension: [4]f32, tyre: [4]f32 };
 
 // 0x7e64a0 D-H: external acceleration, spring, damper, anti-roll, travel limits, tyre contact
-pub fn substep(car: Car, wheel_steps: *[4]WheelStep, substep_length: f32, frac: f32) Impulses {
+pub fn substep(car: Car, wheel_steps: *[4]WheelStep, substep_length: f32, fraction: f32) Impulses {
     const axle_mean = [2]f32{ (wheel_steps[0].travel + wheel_steps[1].travel) * 0.5, (wheel_steps[2].travel + wheel_steps[3].travel) * 0.5 };
     var result: Impulses = undefined;
     for (wheel_steps, car.wheels, 0..) |*wheel_step, fitted, wheel_index| {
@@ -49,11 +49,11 @@ pub fn substep(car: Car, wheel_steps: *[4]WheelStep, substep_length: f32, frac: 
     }
     for (wheel_steps) |*wheel_step| wheel_step.travel += substep_length * wheel_step.travel_rate;
     for (result.suspension, 0..) |impulse, wheel_index| {
-        wheel_steps[wheel_index].suspension.add(impulse, frac);
+        wheel_steps[wheel_index].suspension.add(impulse, fraction);
         push(wheel_steps, wheel_index, impulse);
         wheel_steps[wheel_index].travel_rate -= impulse / hub_mass;
     }
-    for (0..wheel_steps.len) |wheel_index| result.tyre[wheel_index] = tyreContact(car, wheel_steps, wheel_index, substep_length, frac);
+    for (0..wheel_steps.len) |wheel_index| result.tyre[wheel_index] = tyreContact(car, wheel_steps, wheel_index, substep_length, fraction);
     return result;
 }
 
@@ -77,12 +77,12 @@ fn push(wheel_steps: *[4]WheelStep, wheel_index: usize, impulse: f32) void {
     }
 }
 
-fn tyreContact(car: Car, wheel_steps: *[4]WheelStep, wheel_index: usize, substep_length: f32, frac: f32) f32 {
+fn tyreContact(car: Car, wheel_steps: *[4]WheelStep, wheel_index: usize, substep_length: f32, fraction: f32) f32 {
     const fitted = car.wheels[wheel_index];
     const wheel_step = &wheel_steps[wheel_index];
     wheel_step.ground = (wheel_step.ground - wheel_step.axis_speed * substep_length) + wheel_step.ground_rate * substep_length;
-    limitTravel(wheel_steps, wheel_index, fitted.bump_stop_height, 1, frac);
-    limitTravel(wheel_steps, wheel_index, fitted.min_height, -1, frac);
+    limitTravel(wheel_steps, wheel_index, fitted.bump_stop_height, 1, fraction);
+    limitTravel(wheel_steps, wheel_index, fitted.min_height, -1, fraction);
     const penetration = wheel_step.ground - wheel_step.travel;
     if (penetration < 0) return 0;
     wheel_step.touched = true;
@@ -99,7 +99,7 @@ fn tyreContact(car: Car, wheel_steps: *[4]WheelStep, wheel_index: usize, substep
             wheel_step.travel_rate += rigid * inverse_mass;
             for (wheel_steps, wheel_step.bottoming) |*other, response| other.ground_rate -= response * rigid;
             impulse += rigid;
-            wheel_step.tyre_normal.add(rigid, frac); // counted twice in the full sum, like D3
+            wheel_step.tyre_normal.add(rigid, fraction); // counted twice in the full sum, like D3
         }
     }
     wheel_step.tyre_normal.full += impulse;
@@ -107,13 +107,13 @@ fn tyreContact(car: Car, wheel_steps: *[4]WheelStep, wheel_index: usize, substep
 }
 
 // bump stop: clamp the travel and stop the hub with a rigid impulse
-fn limitTravel(wheel_steps: *[4]WheelStep, wheel_index: usize, limit: f32, side: f32, frac: f32) void {
+fn limitTravel(wheel_steps: *[4]WheelStep, wheel_index: usize, limit: f32, side: f32, fraction: f32) void {
     const wheel_step = &wheel_steps[wheel_index];
     if ((wheel_step.travel - limit) * side <= 0) return;
     wheel_step.travel = limit;
     if (wheel_step.travel_rate * side <= 0) return;
     const impulse = wheel_step.travel_rate / (1 / hub_mass + wheel_step.rows(.axis).axis[wheel_index]);
-    wheel_step.suspension.add(impulse, frac);
+    wheel_step.suspension.add(impulse, fraction);
     push(wheel_steps, wheel_index, impulse);
     wheel_step.travel_rate = 0;
 }

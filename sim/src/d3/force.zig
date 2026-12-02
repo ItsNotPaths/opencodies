@@ -15,7 +15,7 @@ const suspension = @import("suspension.zig");
 const tyre = @import("tyre.zig");
 const Input = @import("../sim.zig").Input;
 
-const car_ = @import("car.zig");
+const car_model = @import("car.zig");
 const Car = @import("../car.zig").Car;
 const CarWheel = @import("../car.zig").Wheel;
 const V3 = vec.V3;
@@ -65,9 +65,9 @@ pub const Sum = extern struct {
     full: f32 = 0,
     weighted: f32 = 0, // each substep impulse times the share of the step left after it
 
-    pub fn add(sum: *Sum, impulse: f32, frac: f32) void {
+    pub fn add(sum: *Sum, impulse: f32, fraction: f32) void {
         sum.full += impulse;
-        sum.weighted += impulse * frac;
+        sum.weighted += impulse * fraction;
     }
 };
 
@@ -153,12 +153,12 @@ pub fn step(car: Car, state: *State, input: Input, surface: ground.Ground, dt: f
     const share = 1 / @as(f32, @floatFromInt(count));
     const substep_length = share * dt;
     var step_state = setup(car, state, moved, input, surface, speed, substep_length, dt);
-    var frac: f32 = 1;
+    var fraction: f32 = 1;
     const lengths = car.substep_jitter orelse &even;
     for (0..count) |_| {
         state.jitter = (state.jitter + 1) % @as(u32, @intCast(lengths.len));
-        substep(car, &step_state, lengths[state.jitter] * substep_length, frac);
-        frac -= share;
+        substep(car, &step_state, lengths[state.jitter] * substep_length, fraction);
+        fraction -= share;
     }
     finish(car, state, step_state, share, speed, dt);
 }
@@ -204,7 +204,7 @@ pub fn setup(car: Car, state: *State, moved: body.State, input: Input, surface: 
         wheel_state.air = std.math.clamp(if (wheel_state.contact) wheel_state.air - dt else wheel_state.air + 2 * dt, 0, 1);
         const next = suspension.geometry(predicted, fitted, wheel_state.steer);
         const probe: ground.Probe = .{ .mount = next.mount, .axes = predicted.axes, .axis = next.axis, .air = wheel_state.air, .last = wheel_state.ground_reached, .ray_offset = wheel_state.ray_offset, .contact_offset = wheel_state.contact_offset };
-        const ahead = ground.query(car_.groundWheel(car, wheel_index), car.bumps.?, surface, wheel_index, probe, state.time, speed);
+        const ahead = ground.query(car_model.groundWheel(car, wheel_index), car.bumps.?, surface, wheel_index, probe, state.time, speed);
         if (ahead.material) |material| {
             if (material.hardness) |hardness| wheel_state.softness = 1 / hardness;
         }
@@ -226,7 +226,7 @@ pub fn setup(car: Car, state: *State, moved: body.State, input: Input, surface: 
             .slowdown = if (ahead.material) |material| material.slowdown else material_model.Slowdown{},
             .rebound_ratio = suspension.reboundRatio(car, fitted, wheel_state.contact, axis_speed, wheel_state.travel_rate),
             .mu = if (ahead.material) |material| gripCoefficient(car, fitted, material.*, camber, ahead.normal, handbrake, speed) else 0,
-            .brake = ((if (handbrake) car_.handbrakeTorque(car) else 0) + fitted.max_brake_torque * input.brake) * substep_length / fitted.inertia,
+            .brake = ((if (handbrake) car_model.handbrakeTorque(car) else 0) + fitted.max_brake_torque * input.brake) * substep_length / fitted.inertia,
             .abs = wheel_state.abs,
             .visual_bump = if (ahead.material) |material| (1 - material.bumps.by_time.contact_share) * bumps.height(car.bumps.?, material.bumps.by_time, wheel_index, state.time, speed) else 0,
         });
@@ -260,12 +260,12 @@ fn gripCoefficient(car: Car, fitted: CarWheel, material: material_model.Material
 }
 
 // 0x7e64a0
-pub fn substep(car: Car, step_state: *Step, substep_length: f32, frac: f32) void {
+pub fn substep(car: Car, step_state: *Step, substep_length: f32, fraction: f32) void {
     drivetrain.clutch(car, step_state, substep_length);
     drivetrain.diffs(car, step_state, substep_length);
     drivetrain.brakes(car, step_state);
-    const impulses = suspension.substep(car, &step_state.wheels, substep_length, frac);
-    tyre.substep(car, &step_state.wheels, impulses, step_state.handbrake, substep_length, frac);
+    const impulses = suspension.substep(car, &step_state.wheels, substep_length, fraction);
+    tyre.substep(car, &step_state.wheels, impulses, step_state.handbrake, substep_length, fraction);
     step_state.engine_sum += step_state.engine_rate;
 }
 

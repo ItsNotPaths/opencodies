@@ -1,5 +1,5 @@
 const std = @import("std");
-const car_ = @import("car.zig");
+const car_model = @import("car.zig");
 const d3math = @import("../shared/d3math.zig");
 const Wheel = @import("force.zig").Wheel;
 
@@ -20,7 +20,7 @@ fn centreAngle(car: Car, steer: f32, speed: f32) f32 {
 }
 
 fn lock(car: Car, speed: f32) f32 {
-    return car_.sample(&car.pad_lock.?, speed / car.pad_lock_step.?);
+    return car_model.sample(&car.pad_lock.?, speed / car.pad_lock_step.?);
 }
 
 // sines of the left and right front wheel

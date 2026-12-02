@@ -17,7 +17,7 @@ const longitudinal = @import("longitudinal.zig");
 const slowdown = @import("slowdown.zig");
 const steering = @import("steering.zig");
 
-const car_ = @import("car.zig");
+const car_model = @import("car.zig");
 const zon = @import("../zon.zig");
 const Car = @import("../car.zig").Car;
 const Material = material_model.Material;
@@ -119,7 +119,7 @@ export fn ground_material_code(material: *const material_model.Material, result:
 }
 
 export fn ground_query(world: *World, wheel: u32, probe: *const ground.Probe, time: f32, speed: f32, result: *ground.Contact) void {
-    result.* = ground.query(car_.groundWheel(car, wheel), car.bumps.?, world.surface(), wheel, probe.*, time, speed);
+    result.* = ground.query(car_model.groundWheel(car, wheel), car.bumps.?, world.surface(), wheel, probe.*, time, speed);
 }
 
 export fn force_step(state: *force.State, input: *const Input, world: *World, dt: f32) void {
@@ -177,8 +177,8 @@ export fn force_rows(state: *const body_model.State, step_state: *force.Step) vo
     force.couple(car, state.*, &step_state.wheels);
 }
 
-export fn force_substep(step_state: *force.Step, substep_length: f32, frac: f32) void {
-    force.substep(car, step_state, substep_length, frac);
+export fn force_substep(step_state: *force.Step, substep_length: f32, fraction: f32) void {
+    force.substep(car, step_state, substep_length, fraction);
 }
 
 export fn d3_sin(value: f32) f32 {

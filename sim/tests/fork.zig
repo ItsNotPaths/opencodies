@@ -8,7 +8,7 @@ const cars = fork.cars;
 const body = fork.body;
 const V3 = fork.vec.V3;
 const expect = std.testing.expect;
-const approx = std.testing.expectApproxEqAbs;
+const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 
 const sim = fork.sim;
 const hatch = sim.default_car;
@@ -38,8 +38,8 @@ fn expectAll(pairs: []const cars.Pair, normal: V3, depth: f32) !void {
     try expect(pairs.len > 0);
     for (pairs) |pair| {
         try expect(pair.a == 0 and pair.b == 1);
-        inline for (0..3) |axis_index| try approx(normal[axis_index], pair.contact.normal[axis_index], 1e-4);
-        try approx(depth, pair.contact.depth, 1e-4);
+        inline for (0..3) |axis_index| try expectApproxEqAbs(normal[axis_index], pair.contact.normal[axis_index], 1e-4);
+        try expectApproxEqAbs(depth, pair.contact.depth, 1e-4);
     }
 }
 
@@ -118,7 +118,7 @@ fn together(sim_a: *sim.Sim, sim_b: *sim.Sim, input: sim.Input, steps: usize) f3
 test "head on at equal speed: the momentum stays, the cars separate" {
     const result = run(moving(.{ 0, 0, 0 }, ahead, 10), moving(.{ 0, 0, 6 }, back, 10), 50);
     const momentum = (result.a.vel + result.b.vel) * @as(V3, @splat(hatch.mass));
-    inline for (0..3) |axis_index| try approx(0, momentum[axis_index], 0.01 * hatch.mass * 10);
+    inline for (0..3) |axis_index| try expectApproxEqAbs(0, momentum[axis_index], 0.01 * hatch.mass * 10);
     try expect(result.first != null and result.apart != null);
 }
 
@@ -142,13 +142,13 @@ test "a car on the roof of another does not sink through" {
 }
 
 // a hatch on flat ground, settled, then rolling forward at km/h
-fn launch(start_x: f32, start_z: f32, axes: [3]V3, kmh: f32) sim.Sim {
+fn launch(start_x: f32, start_z: f32, axes: [3]V3, kilometres_per_hour: f32) sim.Sim {
     var launched: sim.Sim = .{};
     launched.game.d3.body.pos = .{ start_x, 0.39, start_z };
     launched.game.d3.body.axes = axes;
     for (0..25) |_| sim.sim_step(&launched, &.{}, dt);
-    launched.game.d3.body.vel = axes[2] * @as(V3, @splat(kmh / 3.6));
-    for (&launched.game.d3.wheels, hatch.wheels) |*wheel_state, fitted| wheel_state.spin = kmh / 3.6 / fitted.radius;
+    launched.game.d3.body.vel = axes[2] * @as(V3, @splat(kilometres_per_hour / 3.6));
+    for (&launched.game.d3.wheels, hatch.wheels) |*wheel_state, fitted| wheel_state.spin = kilometres_per_hour / 3.6 / fitted.radius;
     return launched;
 }
 
@@ -190,17 +190,17 @@ fn overlap(state_a: *body.State, state_b: *body.State) f32 {
 const speeds = [_]f32{ 36, 72, 100, 150, 200 };
 
 test "head on at speed: no deep overlap, no fall, no pass" {
-    for (speeds) |kmh| {
-        var sim_a = launch(0, 0, ahead, kmh);
-        var sim_b = launch(0, 40, back, kmh);
+    for (speeds) |kilometres_per_hour| {
+        var sim_a = launch(0, 0, ahead, kilometres_per_hour);
+        var sim_b = launch(0, 40, back, kilometres_per_hour);
         try expectSafe(crash(&sim_a, &sim_b), true);
     }
 }
 
 test "glancing at speed: no deep overlap, no fall, they spin away" {
-    for (speeds) |kmh| {
-        var sim_a = launch(0, 0, ahead, kmh);
-        var sim_b = launch(0.7, 40, back, kmh); // half a car width
+    for (speeds) |kilometres_per_hour| {
+        var sim_a = launch(0, 0, ahead, kilometres_per_hour);
+        var sim_b = launch(0.7, 40, back, kilometres_per_hour); // half a car width
         const result = crash(&sim_a, &sim_b);
         try expectSafe(result, false); // they may slide past each other
         try expect(!result.touching);

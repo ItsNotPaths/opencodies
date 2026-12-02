@@ -28,8 +28,8 @@ pub const Contact = struct { point: V3, normal: V3, depth: f32, piece: u16 = 0 }
 // the rigid-body world around the car (island +0xd0..+0xf4, the material pair of 0x80c2f0)
 pub const track_margin = 0.02; // shape+0xd8 of a track triangle, 0xfb49e8
 const track_friction = 0.55; // the track material [measured]
-const cfm = 0.01;
-const erp = 0.2;
+const constraint_mixing = 0.01;
+const error_reduction = 0.2;
 const slop = 0.003; // m
 const max_push = 1.0; // m/s, the depth term of a normal row
 const iterations = 5;
@@ -170,8 +170,8 @@ fn solve(body: body_model.Body, hull: Hull, state: *body_model.State, contacts: 
     var normal = splat(0);
     for (contacts, rows[0..contacts.len]) |entry, *row| {
         row.* = .at(entry.point - state.pos, entry.normal);
-        row.rhs = @min(erp / dt * @max(entry.depth - slop, 0), max_push);
-        row.cfm = cfm / (dt * body.mass);
+        row.rhs = @min(error_reduction / dt * @max(entry.depth - slop, 0), max_push);
+        row.cfm = constraint_mixing / (dt * body.mass);
         row.hi = hull.softness * entry.depth;
         point += entry.point;
         normal += entry.normal;

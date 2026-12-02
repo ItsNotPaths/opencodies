@@ -137,63 +137,63 @@ pub const Wheel = struct {
 };
 
 // velocity_long, velocity_lat: contact velocity on the ground; velocity_slip: velocity_long minus the tread speed
-pub fn friction(lateral: Table, longitudinal: Table, wheel: Wheel, surface: Surface, grip: Grip, load: f32, velocity_long: f32, velocity_lat: f32, velocity_slip: f32, steer: f32, handbrake: f32, speed: f32) Out {
+pub fn friction(lateral: Table, longitudinal: Table, wheel: Wheel, surface: Surface, grip: Grip, load: f32, velocity_longitudinal: f32, velocity_lateral: f32, velocity_slip: f32, steer: f32, handbrake: f32, speed: f32) Out {
     const sign = struct {
         fn of(value: f32) f32 {
             return if (value < 0) 1 else -1;
         }
     }.of;
-    const speed_long = @abs(velocity_long);
-    const speed_lat = @abs(velocity_lat);
+    const speed_longitudinal = @abs(velocity_longitudinal);
+    const speed_lateral = @abs(velocity_lateral);
     const speed_slip = @abs(velocity_slip);
-    const blend_long = blend(longitudinal, load);
-    const blend_lat = blend(lateral, load);
-    const peak_slip_ratio = atLoad(longitudinal.peak_slip, blend_long);
-    const peak_slip_angle = atLoad(lateral.peak_slip, blend_lat);
+    const blend_longitudinal = blend(longitudinal, load);
+    const blend_lateral = blend(lateral, load);
+    const peak_slip_ratio = atLoad(longitudinal.peak_slip, blend_longitudinal);
+    const peak_slip_angle = atLoad(lateral.peak_slip, blend_lateral);
     const surface_peak = (surface.peak_slip_angle / peak_slip_angle - 1) * surface.off_road + 1;
     const peak_slip_angle_here = surface_peak * peak_slip_angle;
-    const slip_ratio = speed_slip / @max(speed_long, 6);
+    const slip_ratio = speed_slip / @max(speed_longitudinal, 6);
     const norm_slip_ratio = slip_ratio / (surface_peak * peak_slip_ratio);
 
     // below 0.7 m/s the slip angle turns linear in the side speed, blended in up to 1 m/s
-    const speed_squared = speed_long * speed_long + speed_lat * speed_lat;
-    const linear = speed_lat / 0.7;
+    const speed_squared = speed_longitudinal * speed_longitudinal + speed_lateral * speed_lateral;
+    const linear = speed_lateral / 0.7;
     const norm_slip_angle = if (speed_squared > 1)
-        std.math.atan2(speed_lat, speed_long) / peak_slip_angle_here
+        std.math.atan2(speed_lateral, speed_longitudinal) / peak_slip_angle_here
     else if (speed_squared < 0.49)
         linear
     else
-        (std.math.atan2(speed_lat, speed_long) / peak_slip_angle_here - linear) * (@sqrt(speed_squared) - 0.7) / 0.3 + linear;
+        (std.math.atan2(speed_lateral, speed_longitudinal) / peak_slip_angle_here - linear) * (@sqrt(speed_squared) - 0.7) / 0.3 + linear;
 
     const combined = @max(@sqrt(norm_slip_angle * norm_slip_angle + norm_slip_ratio * norm_slip_ratio), 1e-4);
-    const curve_long = coefficient(longitudinal, blend_long, combined * peak_slip_ratio, @max(grip.arcade, surface.min_arcade));
-    const curve_lat = coefficient(lateral, blend_lat, combined * peak_slip_angle, @max(grip.lateral_arcade, surface.min_arcade));
-    var force_long = curve_long * (norm_slip_ratio / combined) * blend_long.load * sign(velocity_slip) * grip.long;
-    var force_lat = curve_lat * (norm_slip_angle / combined) * blend_lat.load * sign(velocity_lat) * grip.lat;
+    const curve_longitudinal = coefficient(longitudinal, blend_longitudinal, combined * peak_slip_ratio, @max(grip.arcade, surface.min_arcade));
+    const curve_lateral = coefficient(lateral, blend_lateral, combined * peak_slip_angle, @max(grip.lateral_arcade, surface.min_arcade));
+    var force_longitudinal = curve_longitudinal * (norm_slip_ratio / combined) * blend_longitudinal.load * sign(velocity_slip) * grip.long;
+    var force_lateral = curve_lateral * (norm_slip_angle / combined) * blend_lateral.load * sign(velocity_lateral) * grip.lat;
 
     if (wheel.rear) {
-        if (wheel.rear_slide) |slide| force_lat *= rearSlide(slide, norm_slip_angle, @abs(steer));
-        force_long *= surface.rear_grip;
-        force_lat *= surface.rear_grip;
+        if (wheel.rear_slide) |slide| force_lateral *= rearSlide(slide, norm_slip_angle, @abs(steer));
+        force_longitudinal *= surface.rear_grip;
+        force_lateral *= surface.rear_grip;
     }
     if (wheel.handbrake) {
         const ramp = std.math.clamp((speed - 10) * 0.1, 0, 1);
         const handbrake_scale = 1 - ramp * (1 - surface.handbrake_grip) * handbrake;
-        force_long *= handbrake_scale;
-        force_lat *= handbrake_scale;
+        force_longitudinal *= handbrake_scale;
+        force_lateral *= handbrake_scale;
     }
     return .{
-        .long = force_long,
-        .lat = force_lat,
+        .long = force_longitudinal,
+        .lat = force_lateral,
         .slip_ratio = slip_ratio,
-        .slip_angle = norm_slip_angle * peak_slip_angle_here * sign(velocity_lat),
+        .slip_angle = norm_slip_angle * peak_slip_angle_here * sign(velocity_lateral),
         .norm_slip_ratio = norm_slip_ratio * sign(velocity_slip),
-        .norm_slip_angle = norm_slip_angle * sign(velocity_lat),
+        .norm_slip_angle = norm_slip_angle * sign(velocity_lateral),
         .combined = combined,
-        .long_coefficient = curve_long,
-        .lat_coefficient = curve_lat,
-        .long_max = atLoad(longitudinal.peak, blend_long) * blend_long.load * grip.long,
-        .lat_max = atLoad(lateral.peak, blend_lat) * blend_lat.load * grip.lat,
+        .long_coefficient = curve_longitudinal,
+        .lat_coefficient = curve_lateral,
+        .long_max = atLoad(longitudinal.peak, blend_longitudinal) * blend_longitudinal.load * grip.long,
+        .lat_max = atLoad(lateral.peak, blend_lateral) * blend_lateral.load * grip.lat,
     };
 }
 

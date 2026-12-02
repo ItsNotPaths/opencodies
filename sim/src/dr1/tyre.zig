@@ -219,7 +219,7 @@ pub const Tyre = extern struct {
     }
 
     // 0xf66c70 Tyre::calculateSkidding: how far past the peak slips the tyre works, for sound and marks
-    pub fn setSkidding(tyre: *Tyre, wheel_forward: f32, patch_forward_rel: f32, load: f32) void {
+    pub fn setSkidding(tyre: *Tyre, wheel_forward: f32, patch_forward_relative: f32, load: f32) void {
         if (!(load > 0)) {
             tyre.skid = .{ 0, 0 };
             return;
@@ -239,7 +239,7 @@ pub const Tyre = extern struct {
             peak = clampLoad1(load) * (graph.peak_x4 - graph.peak_x1) + graph.peak_x1;
         }
         const limit = (peak + 1) * wheel_forward;
-        const direction: f32 = if (0 < patch_forward_rel) (if (limit <= patch_forward_rel) 1 else -1) else if (patch_forward_rel < 0) (if (patch_forward_rel <= limit) 1 else -1) else -1;
+        const direction: f32 = if (0 < patch_forward_relative) (if (limit <= patch_forward_relative) 1 else -1) else if (patch_forward_relative < 0) (if (patch_forward_relative <= limit) 1 else -1) else -1;
         const raw_ratio = (tyre.wheel_forward - tyre.patch_forward) / speed;
         const over = (if (raw_ratio <= 1 and -1 < raw_ratio) @abs(raw_ratio) else 1) - peak;
         tyre.skid[0] = math.maxss(over, 0) * direction;
@@ -247,12 +247,12 @@ pub const Tyre = extern struct {
 };
 
 // 0xf5f9a0 Tyre::calculateSlipDirection: the unit (forward, side) slip of the patch, (1, 0) when still
-pub fn slipDirection(wheel_forward: f32, patch_forward_rel: f32, patch_side_rel: f32) [2]f32 {
-    const forward_slip = wheel_forward - patch_forward_rel;
-    const squared = patch_side_rel * patch_side_rel + forward_slip * forward_slip;
+pub fn slipDirection(wheel_forward: f32, patch_forward_relative: f32, patch_side_relative: f32) [2]f32 {
+    const forward_slip = wheel_forward - patch_forward_relative;
+    const squared = patch_side_relative * patch_side_relative + forward_slip * forward_slip;
     if (!(0.001 < squared)) return .{ 1, 0 };
     const inverse = 1 / @sqrt(squared);
-    return .{ forward_slip * inverse, patch_side_rel * inverse };
+    return .{ forward_slip * inverse, patch_side_relative * inverse };
 }
 
 // clamped to 1..4, NaN gives 1
