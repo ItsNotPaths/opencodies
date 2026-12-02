@@ -6,6 +6,7 @@ const Mesh = @import("shared/mesh.zig").Mesh;
 const zon = @import("zon.zig");
 const material_model = @import("material.zig");
 const Level = @import("world/level.zig").Level;
+const pack = @import("shared/pack.zig");
 const Material = material_model.Material;
 const force = @import("d3/force.zig");
 const Car = @import("car.zig").Car;
@@ -332,7 +333,7 @@ export fn sim_get_state(sim: *const Sim, out: *State) void {
 
 // Rollback: all that a D3 car's sim_step and sim_collide_cars change (force.State); the car, the level and the
 // materials stay. Other cars: size 0, restore false, hash 0
-pub const snapshot_size = packedSize(force.State);
+pub const snapshot_size = pack.packedSize(force.State);
 
 pub export fn sim_snapshot_size(sim: *const Sim) u32 {
     return if (sim.game == .d3) snapshot_size else 0;
@@ -341,13 +342,13 @@ pub export fn sim_snapshot_size(sim: *const Sim) u32 {
 pub export fn sim_snapshot(sim: *const Sim, out: [*]u8) void {
     if (sim.game != .d3) return;
     var cursor = out;
-    move(&sim.game.d3, &cursor, .save);
+    pack.move(&sim.game.d3, &cursor, .save);
 }
 
 pub export fn sim_restore(sim: *Sim, source: [*]const u8) bool {
     if (sim.game != .d3) return false;
     var cursor = source;
-    move(&sim.game.d3, &cursor, .load);
+    pack.move(&sim.game.d3, &cursor, .load);
     return true;
 }
 
@@ -357,49 +358,6 @@ pub export fn sim_hash(sim: *const Sim) u64 {
     var bytes: [snapshot_size]u8 = undefined;
     sim_snapshot(sim, &bytes);
     return std.hash.Wyhash.hash(0, &bytes);
-}
-
-// each scalar of x.* to or from at, in field order, little endian: no padding, no vector padding lanes
-fn move(target: anytype, cursor: anytype, comptime direction: enum { save, load }) void {
-    const T = @TypeOf(target.*);
-    switch (@typeInfo(T)) {
-        .@"struct" => |struct_info| inline for (struct_info.field_names) |name| move(&@field(target.*, name), cursor, direction),
-        .array => for (target) |*element| move(element, cursor, direction),
-        .vector => |vector_info| {
-            var lanes: [vector_info.len]vector_info.child = target.*;
-            move(&lanes, cursor, direction);
-            if (direction == .load) target.* = lanes;
-        },
-        .bool => {
-            var byte: u8 = @intFromBool(target.*);
-            move(&byte, cursor, direction);
-            if (direction == .load) target.* = byte != 0;
-        },
-        .float, .int => {
-            const U = @Int(.unsigned, @bitSizeOf(T));
-            const bytes = cursor.*[0..@sizeOf(T)];
-            switch (direction) {
-                .save => std.mem.writeInt(U, bytes, @bitCast(target.*), .little),
-                .load => target.* = @bitCast(std.mem.readInt(U, bytes, .little)),
-            }
-            cursor.* += @sizeOf(T);
-        },
-        else => @compileError("no snapshot of " ++ @typeName(T)),
-    }
-}
-
-fn packedSize(comptime T: type) u32 {
-    return switch (@typeInfo(T)) {
-        .@"struct" => |struct_info| sizes: {
-            var total: u32 = 0;
-            for (struct_info.field_types) |Type| total += packedSize(Type);
-            break :sizes total;
-        },
-        .array => |array_info| array_info.len * packedSize(array_info.child),
-        .vector => |vector_info| vector_info.len * packedSize(vector_info.child),
-        .bool => 1,
-        else => @sizeOf(T),
-    };
 }
 
 // DR1: the car, then the physics world (its integration, the hull if the car has one); no step without a level
