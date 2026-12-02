@@ -51,17 +51,17 @@ const pedal_exponent = 3; // ClutchTorqueCurveExponent
 const stall_time = 2; // s, ClutchStallTimeout
 const reverse_speed = 15 * 0.44704; // m/s, MaxForwardVelShiftReverseMPH (FH1 ini)
 
-pub fn shiftPoints(p: *Params) void {
-    for (1..p.top + 1) |g| {
-        p.up[g] = if (p.mode == .automatic and g < p.top) p.redline * 0.96 else p.redline;
-        p.down[g] = if (g < 2) 0 else if (p.gears[g - 1] <= p.gears[g] or p.gears[g] <= 0.001) p.redline * 0.5 else p.gears[g] / p.gears[g - 1] * p.up[g - 1] * 0.85;
+pub fn shiftPoints(params: *Params) void {
+    for (1..params.top + 1) |gear_index| {
+        params.up[gear_index] = if (params.mode == .automatic and gear_index < params.top) params.redline * 0.96 else params.redline;
+        params.down[gear_index] = if (gear_index < 2) 0 else if (params.gears[gear_index - 1] <= params.gears[gear_index] or params.gears[gear_index] <= 0.001) params.redline * 0.5 else params.gears[gear_index] / params.gears[gear_index - 1] * params.up[gear_index - 1] * 0.85;
     }
 }
 
 // the share of the clutch's torque it passes at the position; the pedal box has a dead zone and a cubic curve
-pub fn engagement(p: Params, s: State) f32 {
-    if (p.mode != .clutch_pedal) return 1 - s.clutch;
-    return std.math.pow(f32, std.math.clamp(1 - s.clutch / (1 - pedal_dead), 0, 1), pedal_exponent);
+pub fn engagement(params: Params, state: State) f32 {
+    if (params.mode != .clutch_pedal) return 1 - state.clutch;
+    return std.math.pow(f32, std.math.clamp(1 - state.clutch / (1 - pedal_dead), 0, 1), pedal_exponent);
 }
 
 pub const Frame = struct {
@@ -75,141 +75,141 @@ pub const Frame = struct {
 };
 
 // once a frame: the gear, the clutch position, the stall; gives the throttle the box allows
-pub fn update(p: Params, s: *State, f: Frame, h: f32) f32 {
-    const time = if (p.mode == .automatic) p.shift_time else p.shift_time * manual_time_scale;
-    const speeds = [2]f32{ p.clutch_in, p.clutch_out };
-    const in_rate, const out_rate = if (p.mode == .automatic) speeds else .{ speeds[0] / manual_time_scale, speeds[1] / manual_time_scale };
+pub fn update(params: Params, state: *State, frame: Frame, substep: f32) f32 {
+    const time = if (params.mode == .automatic) params.shift_time else params.shift_time * manual_time_scale;
+    const speeds = [2]f32{ params.clutch_in, params.clutch_out };
+    const in_rate, const out_rate = if (params.mode == .automatic) speeds else .{ speeds[0] / manual_time_scale, speeds[1] / manual_time_scale };
 
-    if (p.mode == .automatic and s.phase == .normal and s.locked and s.gear >= 1 and s.gear <= p.top) {
-        if (f.engine < p.down[s.gear] and s.gear > 1) s.target = s.gear - 1;
-        if (f.engine > p.up[s.gear] and f.slip_ok and s.gear < p.top) s.target = s.gear + 1;
+    if (params.mode == .automatic and state.phase == .normal and state.locked and state.gear >= 1 and state.gear <= params.top) {
+        if (frame.engine < params.down[state.gear] and state.gear > 1) state.target = state.gear - 1;
+        if (frame.engine > params.up[state.gear] and frame.slip_ok and state.gear < params.top) state.target = state.gear + 1;
     }
-    if (f.request) |r| if (r != s.target and (r <= p.top or r == reverse) and !(r == reverse and f.forward_speed > reverse_speed)) {
-        s.target = r;
-        s.used_pedal = false;
-        s.phase = .clutch_in; // from any phase, as the game's shift requests
+    if (frame.request) |requested| if (requested != state.target and (requested <= params.top or requested == reverse) and !(requested == reverse and frame.forward_speed > reverse_speed)) {
+        state.target = requested;
+        state.used_pedal = false;
+        state.phase = .clutch_in; // from any phase, as the game's shift requests
     };
-    if (p.mode == .clutch_pedal) return pedalBox(p, s, f, time, h);
+    if (params.mode == .clutch_pedal) return pedalBox(params, state, frame, time, substep);
 
-    if (s.target != s.gear and (s.phase == .normal or s.phase == .launch)) s.phase = .clutch_in;
+    if (state.target != state.gear and (state.phase == .normal or state.phase == .launch)) state.phase = .clutch_in;
     // from rest the clutch slips until the wheels catch up with the launch speed
-    if (s.phase == .normal and s.gear != neutral and @abs(f.shaft * p.gears[s.gear]) < p.idle) {
-        s.phase = .launch;
-        s.locked = false;
+    if (state.phase == .normal and state.gear != neutral and @abs(frame.shaft * params.gears[state.gear]) < params.idle) {
+        state.phase = .launch;
+        state.locked = false;
     }
-    switch (s.phase) {
+    switch (state.phase) {
         .normal, .starting, .stalled => {},
         .launch => {
-            const low = p.idle + 0.2 * (p.start - p.idle);
-            const high = p.start + 0.2 * (p.redline - p.start);
-            const hold = (high - low) * std.math.clamp(f.throttle, 0, 1) + low;
-            if (@abs(f.shaft * p.gears[s.gear]) > hold) {
-                s.phase = .clutch_out;
-            } else s.clutch = std.math.clamp(s.clutch + (hold - f.engine) / p.redline * 53 * h, 0, 1);
+            const low = params.idle + 0.2 * (params.start - params.idle);
+            const high = params.start + 0.2 * (params.redline - params.start);
+            const hold = (high - low) * std.math.clamp(frame.throttle, 0, 1) + low;
+            if (@abs(frame.shaft * params.gears[state.gear]) > hold) {
+                state.phase = .clutch_out;
+            } else state.clutch = std.math.clamp(state.clutch + (hold - frame.engine) / params.redline * 53 * substep, 0, 1);
         },
         .clutch_in => {
-            s.clutch += in_rate * h;
-            if (s.clutch >= 1) {
-                s.clutch = 1;
-                s.timer = 0;
-                s.phase = .change;
+            state.clutch += in_rate * substep;
+            if (state.clutch >= 1) {
+                state.clutch = 1;
+                state.timer = 0;
+                state.phase = .change;
             }
         },
         .change => {
-            s.timer += h;
-            if (s.timer >= time) {
-                s.gear = s.target;
-                s.timer = 0;
-                s.locked = false;
-                s.phase = if (s.gear == neutral) .normal else .match;
+            state.timer += substep;
+            if (state.timer >= time) {
+                state.gear = state.target;
+                state.timer = 0;
+                state.locked = false;
+                state.phase = if (state.gear == neutral) .normal else .match;
             }
         },
         .match => {
-            s.timer += h;
-            if (s.timer >= 0.05) s.phase = .clutch_out;
+            state.timer += substep;
+            if (state.timer >= 0.05) state.phase = .clutch_out;
         },
         .clutch_out => {
-            s.clutch -= out_rate * h;
-            if (s.clutch <= 0) {
-                s.clutch = 0;
-                s.phase = .normal;
+            state.clutch -= out_rate * substep;
+            if (state.clutch <= 0) {
+                state.clutch = 0;
+                state.phase = .normal;
             }
         },
     }
-    return if (s.phase == .clutch_in or s.phase == .change) 0 else f.throttle;
+    return if (state.phase == .clutch_in or state.phase == .change) 0 else frame.throttle;
 }
 
 // the pedal moves the clutch at up to 15/s; a shift opens it at least at 3/s and, if the driver did not
 // use the pedal, closes it at most at 3/s. No throttle blip, no match phase.
-fn pedalBox(p: Params, s: *State, f: Frame, time: f32, h: f32) f32 {
-    if (s.phase == .clutch_in and f.pedal > 0.8) s.used_pedal = true;
+fn pedalBox(params: Params, state: *State, frame: Frame, time: f32, substep: f32) f32 {
+    if (state.phase == .clutch_in and frame.pedal > 0.8) state.used_pedal = true;
     // the engine is at or below its stall speed: the clutch opens, the throttle is cut for 2 s
-    if (f.engine <= p.stall) {
-        s.phase = .stalled;
-        s.clutch = 1;
-        s.locked = false;
-        s.timer = 0;
+    if (frame.engine <= params.stall) {
+        state.phase = .stalled;
+        state.clutch = 1;
+        state.locked = false;
+        state.timer = 0;
     }
-    const d = f.pedal - s.clutch;
-    var rate = if (@abs(d) < pedal_rate * h) d / h else std.math.sign(d) * pedal_rate;
-    switch (s.phase) {
+    const difference = frame.pedal - state.clutch;
+    var rate = if (@abs(difference) < pedal_rate * substep) difference / substep else std.math.sign(difference) * pedal_rate;
+    switch (state.phase) {
         .clutch_in => rate = @max(rate, box_rate),
-        .clutch_out => if (!s.used_pedal) {
+        .clutch_out => if (!state.used_pedal) {
             rate = @max(rate, -box_rate);
         },
         .change, .starting, .stalled => rate = 0,
         else => {},
     }
-    s.clutch = std.math.clamp(s.clutch + rate * h, 0, 1);
-    switch (s.phase) {
-        .clutch_in => if (s.clutch >= 1) {
-            if (s.target == neutral) s.gear = neutral else {
-                s.timer = 0;
-                s.phase = .change;
+    state.clutch = std.math.clamp(state.clutch + rate * substep, 0, 1);
+    switch (state.phase) {
+        .clutch_in => if (state.clutch >= 1) {
+            if (state.target == neutral) state.gear = neutral else {
+                state.timer = 0;
+                state.phase = .change;
             }
         },
         .change => {
-            s.timer += h;
-            if (s.timer >= time) {
-                s.gear = s.target;
-                s.locked = false;
-                s.phase = .clutch_out;
+            state.timer += substep;
+            if (state.timer >= time) {
+                state.gear = state.target;
+                state.locked = false;
+                state.phase = .clutch_out;
             }
         },
-        .clutch_out => if (s.clutch <= 0) {
-            s.phase = .normal;
+        .clutch_out => if (state.clutch <= 0) {
+            state.phase = .normal;
         },
         .stalled => {
-            s.timer += h;
-            if (s.timer >= stall_time) s.phase = .starting;
+            state.timer += substep;
+            if (state.timer >= stall_time) state.phase = .starting;
             return 0;
         },
         // after a stall: the clutch stays out until the driver lets the pedal up from the floor with the engine
         // revving or the wheels turning
         .starting => {
-            s.gear = s.target;
-            const at_stall = @abs(f.shaft * p.gears[s.gear]) <= p.stall and f.engine <= p.idle + 0.2 * (p.start - p.idle);
-            if (!at_stall and f.pedal < 1) {
-                s.used_pedal = true;
-                s.phase = .clutch_out;
+            state.gear = state.target;
+            const at_stall = @abs(frame.shaft * params.gears[state.gear]) <= params.stall and frame.engine <= params.idle + 0.2 * (params.start - params.idle);
+            if (!at_stall and frame.pedal < 1) {
+                state.used_pedal = true;
+                state.phase = .clutch_out;
             }
         },
         .normal, .launch, .match => {},
     }
-    return f.throttle;
+    return frame.throttle;
 }
 
 // after each substep: the clutch locks when it can hold the engine and the slip is small or crosses zero
-pub fn lock(p: Params, s: *State, capacity: f32, engine_torque: f32, engine: f32, shaft: f32) void {
-    if (s.gear == neutral) {
-        s.locked = false;
+pub fn lock(params: Params, state: *State, capacity: f32, engine_torque: f32, engine: f32, shaft: f32) void {
+    if (state.gear == neutral) {
+        state.locked = false;
         return;
     }
-    const slip = engine - shaft * p.gears[s.gear];
-    if (s.locked) {
-        if (@abs(engine_torque) > 1.02 * capacity) s.locked = false;
-    } else if (capacity >= @abs(engine_torque) and s.phase == .normal and (@abs(slip) < 31.4159 or slip * s.last_slip < 0)) {
-        s.locked = true;
+    const slip = engine - shaft * params.gears[state.gear];
+    if (state.locked) {
+        if (@abs(engine_torque) > 1.02 * capacity) state.locked = false;
+    } else if (capacity >= @abs(engine_torque) and state.phase == .normal and (@abs(slip) < 31.4159 or slip * state.last_slip < 0)) {
+        state.locked = true;
     }
-    s.last_slip = slip;
+    state.last_slip = slip;
 }
