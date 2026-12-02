@@ -1,3 +1,99 @@
 package sim
 
-// (hole rigid-body :tags (physics base) :sev unread :needs (math)) fixed step integration, pose, sleep, forces and torques; ledger: ledger/rigid_body.txt
+import "core:math/linalg"
+
+// (hole rigid-body :tags (physics base) :sev unchecked :needs (math)) integration, point motion, impulses, ported; not yet checked against the original; ledger: ledger/rigid_body.txt
+
+// What a body is, fixed for a run.
+Body :: struct {
+	inverse_mass:    f32, // 1/kg
+	inverse_inertia: matrix[3, 3]f32, // body frame, 1/(kg m2)
+}
+
+// Where a body is and how it moves. Velocities are in the world frame.
+Body_State :: struct {
+	position:                      [3]f32,
+	orientation:                   quaternion128, // body to world
+	velocity:                      [3]f32,
+	angular_velocity:              [3]f32,
+	last_velocity:                 [3]f32, // at the end of the last step, so the next sees collisions too
+	last_angular_velocity:         [3]f32,
+	smoothed_acceleration:         [3]f32, // felt by the driver and the wheel
+	smoothed_angular_acceleration: [3]f32,
+}
+
+// An impulse turns the body by only this share of what a rigid body would. Nothing in physics asks for it.
+// Real cars are not rigid: tyres, bushings and the shell flex and soak up the turning part of a hit, and a hit
+// spreads over a patch instead of a point, so a point impulse overstates the lever. As design it keeps kerbs,
+// rocks and walls from spinning or flipping the car out of all proportion, keeps crashes readable, and calms
+// the jitter of stacked contacts. The original had it as a bare 0.6.
+IMPULSE_TURN_SHARE :: 0.6
+
+// a car moving and spinning slower than this (squared, m2/s2 and rad2/s2) is held still
+REST_SPEED_SQUARED :: 1e-5
+
+// world frame inverse inertia applied to a world vector
+turn_response :: proc(body: Body, state: Body_State, torque: [3]f32) -> [3]f32 {
+	local := linalg.quaternion_mul_vector3(conj(state.orientation), torque)
+	return linalg.quaternion_mul_vector3(state.orientation, body.inverse_inertia * local)
+}
+
+// total force and torque, world frame, to accelerations
+accelerations :: proc(body: Body, state: Body_State, force, torque: [3]f32) -> (linear, angular: [3]f32) {
+	return force * body.inverse_mass, turn_response(body, state, torque)
+}
+
+// semi-implicit Euler: velocities first, then the pose from the new velocities
+accelerate :: proc(state: ^Body_State, linear, angular: [3]f32, step: f32) {
+	state.velocity += linear * step
+	state.angular_velocity += angular * step
+}
+
+// the car's rest rule, between accelerate and move. Spin is only cut when the car has stopped moving as well.
+hold_still :: proc(state: ^Body_State) {
+	if linalg.dot(state.velocity, state.velocity) >= REST_SPEED_SQUARED do return
+	state.velocity = 0
+	if linalg.dot(state.angular_velocity, state.angular_velocity) < REST_SPEED_SQUARED do state.angular_velocity = 0
+}
+
+// first order turn, renormalised every step
+move :: proc(state: ^Body_State, step: f32) {
+	state.position += state.velocity * step
+	half := state.angular_velocity * (step / 2)
+	turn := quaternion(real = 1, imag = half.x, jmag = half.y, kmag = half.z)
+	state.orientation = linalg.normalize(turn * state.orientation)
+}
+
+// after move: what the step changed the velocities by, smoothed, then remembered for the next step
+measure_accelerations :: proc(state: ^Body_State, step: f32) {
+	linear := (state.velocity - state.last_velocity) / step
+	angular := (state.angular_velocity - state.last_angular_velocity) / step
+	state.smoothed_acceleration = 0.2 * state.smoothed_acceleration + 0.8 * linear
+	state.smoothed_angular_acceleration = 0.2 * state.smoothed_angular_acceleration + 0.8 * angular
+	state.last_velocity = state.velocity
+	state.last_angular_velocity = state.angular_velocity
+}
+
+point_velocity :: proc(state: Body_State, point: [3]f32) -> [3]f32 {
+	return state.velocity + linalg.cross(state.angular_velocity, point - state.position)
+}
+
+// the original left out the centripetal part: it took (w x w) x r, always zero, where w x (w x r) belongs
+point_acceleration :: proc(state: Body_State, point: [3]f32) -> [3]f32 {
+	arm := point - state.position
+	spin := state.angular_velocity
+	centripetal := linalg.cross(spin, linalg.cross(spin, arm))
+	return state.smoothed_acceleration + linalg.cross(state.smoothed_angular_acceleration, arm) + centripetal
+}
+
+apply_impulse :: proc(body: Body, state: ^Body_State, impulse, point: [3]f32) {
+	state.velocity += impulse * body.inverse_mass
+	turn := turn_response(body, state^, linalg.cross(point - state.position, impulse))
+	state.angular_velocity += IMPULSE_TURN_SHARE * turn
+}
+
+// how much the point's speed along normal changes per unit impulse along normal
+inverse_mass_at :: proc(body: Body, state: Body_State, point, normal: [3]f32) -> f32 {
+	lever := linalg.cross(point - state.position, normal)
+	return body.inverse_mass + IMPULSE_TURN_SHARE * linalg.dot(lever, turn_response(body, state, lever))
+}
