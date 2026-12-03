@@ -1,5 +1,7 @@
 package tests
 
+import "core:math"
+import "core:math/linalg"
 import "core:testing"
 import sim "../sim"
 
@@ -41,16 +43,16 @@ respawn_waits_then_parks :: proc(test: ^testing.T) {
 		steps += 1
 	}
 	sim.request_respawn(&state) // ignored: one is already waiting
-	upright := false
+	tilted := false
 	for placements == 0 && steps < 1000 {
 		if placement, placed := sim.update_respawn(&state, RECOVERY_STEP).?; placed {
 			placements += 1
-			upright = placement.upright
+			tilted = placement.tilted
 		}
 		steps += 1
 	}
 	testing.expect_value(test, steps, 128) // 0.5 s frozen
-	testing.expect(test, upright, "a car that was in the air is not placed upright")
+	testing.expect(test, tilted, "a car that was in the air is put down tilted")
 
 	parked := 0
 	for {
@@ -96,4 +98,33 @@ new_car_starts_parked_for_the_hold :: proc(test: ^testing.T) {
 		steps += 1
 	}
 	testing.expect_value(test, steps, int(sim.RESPAWN_HOLD / 0.25))
+}
+
+@(test)
+driver_reset_only_when_nearly_still :: proc(test: ^testing.T) {
+	state: sim.Recovery_State
+	testing.expect(test, !sim.ask_reset(&state, 2))
+	testing.expect_value(test, state.phase, sim.Recovery_Phase(sim.Driving{}))
+	testing.expect(test, sim.ask_reset(&state, 1))
+	_, waiting := state.phase.(sim.Respawning)
+	testing.expect(test, waiting)
+}
+
+@(test)
+placed_car_faces_along_the_road_above_it :: proc(test: ^testing.T) {
+	line := straight_driveline()
+	position, orientation := sim.place_car(line[:], 3.5, [3]f32{7, 0, 1}, false)
+	testing.expect_value(test, position, [3]f32{7, 0, 1.4})
+	forward := linalg.quaternion_mul_vector3(orientation, [3]f32{0, -1, 0})
+	up := linalg.quaternion_mul_vector3(orientation, [3]f32{0, 0, 1})
+	testing.expect(test, linalg.length(forward - {1, 0, 0}) < 1e-5)
+	testing.expect(test, linalg.length(up - {0, 0, 1}) < 1e-5)
+
+	on_line, _ := sim.place_car(line[:], 3.5, nil, false)
+	testing.expect_value(test, on_line, [3]f32{7, 0, 0.4})
+
+	tilted_position, tilted := sim.place_car(line[:], 3.5, [3]f32{7, 0, 1}, true)
+	testing.expect_value(test, tilted_position, [3]f32{7, 0, 1.8})
+	roll := math.acos(linalg.dot(linalg.quaternion_mul_vector3(tilted, [3]f32{0, 0, 1}), [3]f32{0, 0, 1}))
+	testing.expect(test, abs(roll - 2 * math.atan(f32(sim.TILT))) < 1e-4)
 }

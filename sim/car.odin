@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole car :tags (physics vehicle) :sev unread :needs (rigid-body wheel drivetrain control-unit passengers loose-parts car-dataset)) the car body: air drag, water, and its wheels and parts; steering ported; ledger: ledger/car.txt
+// (hole car :tags (physics vehicle) :sev unchecked :needs (rigid-body wheel drivetrain control-unit passengers loose-parts car-dataset)) the car body, read; ported: steering, brake walls, recovery and placement, air and zone drag, gyroscopic torque; the order its units run in is car-step's; ledger: ledger/car.txt
 
 // (hole force-feedback :tags (physics vehicle) :sev unchecked :needs (car wheel)) no steering wheel force feedback: the steered wheels' steering axis moments, summed and smoothed by speed for the device; output only, the physics never reads it; ledger: ledger/car.txt
 
