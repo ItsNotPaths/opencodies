@@ -3,6 +3,8 @@ package main
 import "core:fmt"
 
 CARS :: [?]string{"c_xsara", "h_accent", "mg_zr", "m_lancer", "p_206", "s_i2003", "t_coroll", "s_i2000"}
+// Each car's model folder under Cars/; Cars.ini lists the slots in the same order.
+CAR_FOLDERS :: [len(CARS)]string{"XSARA", "ACCENT", "ZR", "LANCER_EVO_VII", "PEUGEOT_206", "IMPREZA03", "COROLLA", "IMPREZA00"}
 SURFACES :: [?]string{"gravel", "snow", "tarmac"}
 
 Car_Files_Error :: enum {

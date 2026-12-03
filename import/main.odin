@@ -42,11 +42,6 @@ main :: proc() {
 	if failed do os.exit(1)
 }
 
-// (hole texture-export :tags asset :sev missing-system :needs (rbz-reader)) copy each car's and stage's DDS to textures/<owner>/, bytes as stored.
-export_textures :: proc(game_directory, output_directory: string) -> Export_Error {
-	return .Not_Built
-}
-
 // (hole car-model-export :tags asset :sev missing-system :needs (glb-writer)) Cars/<car>/<car>.sgc to cars/<car>.glb with the node names of docs/scene.md.
 export_car_models :: proc(game_directory, output_directory: string) -> Export_Error {
 	return .Not_Built
@@ -104,14 +99,14 @@ export_car_physics :: proc(game_directory, output_directory: string) -> Export_E
 	for problem in reader.problems do fmt.eprintln(problem)
 	if len(reader.problems) > 0 do return .Bad_Input
 
-	if os.make_directory_all(output_directory) != nil do return .Write_Failed
+	if !make_folder(output_directory) do return .Write_Failed
 	builder := strings.builder_make(context.temp_allocator)
 	write_forms(&builder, tyres^)
 	if !write_file_whole(path_join(output_directory, "tyres.forms"), builder.buf[:]) do return .Write_Failed
 	if !write_file_whole(path_join(output_directory, "damage.forms"), transmute([]u8)damage_forms(template^)) do return .Write_Failed
 	for car, car_index in CARS {
 		folder := path_join(output_directory, "cars", car)
-		if os.make_directory_all(folder) != nil do return .Write_Failed
+		if !make_folder(folder) do return .Write_Failed
 		shared, surfaces := car_forms(cars[car_index], car_notes(car))
 		if !write_file_whole(path_join(folder, "car.forms"), transmute([]u8)shared) do return .Write_Failed
 		for surface, surface_index in SURFACES {
@@ -149,7 +144,6 @@ archive_lsp :: proc(archive: []Rbz_Entry, name: string) -> (root: Lsp_List, erro
 	return nil, .Missing
 }
 
-@(private = "file")
 path_join :: proc(parts: ..string) -> string {
 	path, _ := filepath.join(parts, context.temp_allocator)
 	return path

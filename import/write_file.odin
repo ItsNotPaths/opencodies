@@ -19,3 +19,9 @@ write_file_whole :: proc(path: string, data: []u8) -> bool {
 	}
 	return true
 }
+
+// The folder and its parents; one already there is fine.
+make_folder :: proc(path: string) -> bool {
+	error := os.make_directory_all(path)
+	return error == nil || error == os.General_Error.Exist
+}

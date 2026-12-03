@@ -35,15 +35,24 @@ RBZ_MOST_ENTRIES :: 4096
 // .rbz is a plain zip (stored and deflate). Folders are left out.
 // (hole rbz-reader :tags asset :sev unchecked) archive, entry count and entry size capped; inflate cannot outgrow the size the archive gives; names stay inside.
 read_rbz :: proc(path: string, allocator := context.allocator) -> ([]Rbz_Entry, Read_Error) {
+	data, error := read_file_capped(path, RBZ_MOST_BYTES, context.temp_allocator)
+	if error != .None do return nil, error
+	return parse_rbz(data, allocator)
+}
+
+// A regular file of at most `most` bytes; it may not grow past that while it is read.
+read_file_capped :: proc(path: string, most: int, allocator := context.allocator) -> ([]u8, Read_Error) {
 	file, open_error := os.open(path)
 	if open_error != nil do return nil, .Missing
 	defer os.close(file)
-	size, size_error := os.file_size(file)
-	if size_error != nil do return nil, .Missing
-	if size > RBZ_MOST_BYTES do return nil, .Too_Large
-	data, read_error := os.read_entire_file_from_file(file, context.temp_allocator)
-	if read_error != nil do return nil, .Missing
-	return parse_rbz(data, allocator)
+	information, information_error := os.fstat(file, context.temp_allocator)
+	if information_error != nil || information.type != .Regular do return nil, .Missing
+	if information.size > i64(most) do return nil, .Too_Large
+	data := make([]u8, information.size + 1, allocator)
+	length, read_error := os.read_full(file, data)
+	if read_error != nil && read_error != .EOF && read_error != .Unexpected_EOF do return nil, .Missing
+	if length > int(information.size) do return nil, .Too_Large
+	return data[:length], .None
 }
 
 ZIP_END :: 0x06054b50
