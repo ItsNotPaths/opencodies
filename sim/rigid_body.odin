@@ -77,6 +77,14 @@ measure_accelerations :: proc(state: ^Body_State, step: f32) {
 	state.last_angular_velocity = state.angular_velocity
 }
 
+// -w x (I w): the torque that keeps the angular momentum of a body with unequal inertias as it spins; world
+// frame. The original added it for the car alone.
+gyroscopic_torque :: proc(body: Body, state: Body_State) -> [3]f32 {
+	local := linalg.quaternion_mul_vector3(conj(state.orientation), state.angular_velocity)
+	momentum := linalg.inverse(body.inverse_inertia) * local
+	return linalg.quaternion_mul_vector3(state.orientation, linalg.cross(momentum, local))
+}
+
 point_velocity :: proc(state: Body_State, point: [3]f32) -> [3]f32 {
 	return state.velocity + linalg.cross(state.angular_velocity, point - state.position)
 }

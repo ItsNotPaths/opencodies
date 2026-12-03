@@ -60,3 +60,56 @@ brake_wall_push :: proc(walls: Brake_Walls, wall: Brake_Wall_Contact, velocity: 
 	}
 	return velocity + wall.normal * removed
 }
+
+// The original left out the air's density, so its drag is that of air at 1 kg/m3; the cars were tuned on it.
+// (hole world-tunables :tags (physics world) :sev tune :needs (level-load)) move to the stage's weather
+AIR_DENSITY :: 1.0 // kg/m3
+
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
+DRAG_CENTRE_HEIGHT :: 0.05 // m above the centre of mass, along the car's up axis
+SPIN_DRAG_FROM :: 5.0 // rad/s
+SPIN_DRAG :: 5.0 // N m per (rad/s)^2 of spin past SPIN_DRAG_FROM
+
+// Air drag on the car and on its spin, world frame. No wind, lift or downforce.
+air_drag :: proc(drag_area: f32, state: Body_State) -> (force, torque: [3]f32) {
+	speed := linalg.length(state.velocity)
+	force = -state.velocity * (0.5 * AIR_DENSITY * drag_area * speed)
+	centre := linalg.quaternion_mul_vector3(state.orientation, [3]f32{0, 0, DRAG_CENTRE_HEIGHT})
+	torque = linalg.cross(centre, force)
+	spin := linalg.length(state.angular_velocity)
+	if spin > SPIN_DRAG_FROM {
+		over := spin - SPIN_DRAG_FROM
+		torque -= state.angular_velocity * (SPIN_DRAG * over * over / spin)
+	}
+	return
+}
+
+// (hole world-tunables :tags (physics world) :sev tune :needs (level-load)) move to the level's brake wall zones
+ZONE_FULL_DEPTH :: 1.0 / 3 // share of the zone from which the drag is full
+ZONE_SLOW_DRAG :: 0.3 // share of the load, full from ZONE_SLOW_SPEED
+ZONE_SLOW_SPEED :: 0.5 // m/s
+ZONE_FAST_DRAG :: 0.5 // share of the load, full at ZONE_FAST_SPEED
+ZONE_FAST_SPEED :: 100.0 // m/s
+ZONE_DRAG_DEPTH :: 0.3 // m below the centre of mass the drag pulls at
+ZONE_YAW_SPIN :: 0.4 // rad/s of yaw from which the yaw drag is full
+ZONE_SPEED_LIMIT :: 0.001 // m/s, slower is standing
+
+// A brake wall zone drags the car the deeper it goes in, as if wading, and damps its yaw; world frame. Every zone
+// drags, water or not. guess: the zones are water. support is the upward force the wheels put on the car this
+// step, so the drag works like ground friction on what the car stands on.
+zone_drag :: proc(wall: Brake_Wall_Contact, state: Body_State, support: f32) -> (force, torque: [3]f32) {
+	if wall.depth <= 0 || support < 0 do return
+	ground_velocity := [3]f32{state.velocity.x, state.velocity.y, 0}
+	speed := linalg.length(ground_velocity)
+	if speed <= ZONE_SPEED_LIMIT do return
+	immersion := min(wall.depth / ZONE_FULL_DEPTH, 1)
+	slow := min(speed / ZONE_SLOW_SPEED, 1)
+	fast := min(speed / ZONE_FAST_SPEED, 1)
+	// the original took the direction from the full velocity over the level speed, so a falling car dragged up
+	direction := ground_velocity / speed
+	force = -direction * ((ZONE_FAST_DRAG * fast + ZONE_SLOW_DRAG * slow) * immersion * support)
+	torque = linalg.cross([3]f32{0, 0, -ZONE_DRAG_DEPTH}, force)
+	yaw := clamp(state.angular_velocity.z / ZONE_YAW_SPIN, -1, 1)
+	torque.z -= ZONE_DRAG_DEPTH * yaw * slow * immersion * support
+	return
+}

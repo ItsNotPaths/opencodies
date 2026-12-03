@@ -111,3 +111,31 @@ impulse_turns_by_its_share :: proc(test: ^testing.T) {
 	gained := linalg.dot(sim.point_velocity(state, point) - sim.point_velocity(before, point), normal)
 	testing.expect(test, abs(gained - 600 * sim.inverse_mass_at(BOX, before, point, normal)) < 1e-5)
 }
+
+world_momentum :: proc(body: sim.Body, state: sim.Body_State) -> [3]f32 {
+	local := linalg.quaternion_mul_vector3(conj(state.orientation), state.angular_velocity)
+	return linalg.quaternion_mul_vector3(state.orientation, linalg.inverse(body.inverse_inertia) * local)
+}
+
+// a free body tumbling off its axes keeps its angular momentum and its spin energy
+@(test)
+tumbling_body_keeps_angular_momentum :: proc(test: ^testing.T) {
+	tumble :: proc(gyroscopic: bool) -> f32 {
+		state := at_rest()
+		state.angular_velocity = {2, 1, 0.5}
+		start := world_momentum(BOX, state)
+		for _ in 0 ..< 400 {
+			torque := sim.gyroscopic_torque(BOX, state) if gyroscopic else 0
+			_, angular := sim.accelerations(BOX, state, 0, torque)
+			step_body(&state, 0, angular)
+		}
+		return linalg.length(world_momentum(BOX, state) - start) / linalg.length(start)
+	}
+	drift := tumble(true)
+	testing.expectf(test, drift < 0.01, "momentum drifted by %v", drift)
+	testing.expect(test, tumble(false) > 10 * drift, "the torque made no difference")
+
+	state := at_rest()
+	state.angular_velocity = {2, 1, 0.5}
+	testing.expect(test, abs(linalg.dot(sim.gyroscopic_torque(BOX, state), state.angular_velocity)) < 1e-3)
+}
