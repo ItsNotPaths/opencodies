@@ -23,6 +23,7 @@ EXPORTS :: [?]Export {
 	{"textures", export_textures},
 	{"car models", export_car_models},
 	{"stage models", export_stage_models},
+	{"materials", export_materials},
 	{"levels", export_levels},
 	{"car physics", export_car_physics},
 }
@@ -127,7 +128,6 @@ car_notes :: proc(car: string) -> map[string]string {
 	return notes
 }
 
-@(private = "file")
 archive_lsp :: proc(archive: []Rbz_Entry, name: string) -> (root: Lsp_List, error: Read_Error) {
 	for entry in archive {
 		if entry.name != name do continue

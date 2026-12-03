@@ -55,6 +55,10 @@ export_levels :: proc(game_directory, output_directory: string) -> Export_Error 
 	defer close_exe(run)
 	reader := Field_Reader{"exe", make([dynamic]string, context.temp_allocator)}
 	names := extract_surface_names(run, &reader)
+	// a surface physics.lsp does not define read as Undefined in the game
+	defined := make(map[string]bool, context.temp_allocator)
+	for material in physics_materials(game_directory, &reader) do defined[material.name] = true
+	for &entry in names do if name, named := entry.?; named && !defined[name] do entry = names[UNDEFINED_SURFACE]
 	for problem in reader.problems do fmt.eprintln(problem)
 	if len(reader.problems) > 0 do return .Bad_Input
 
@@ -113,7 +117,7 @@ stage_problem :: proc(stem, file: string, error: Read_Error) -> Export_Error {
 	return .Bad_Input
 }
 
-// Surface ids to indexes into the names the stage uses, lowest id first; the maps as the game read them. A set's
+// Surface ids to indexes into the names the stage uses, each name once, lowest id first; the maps as the game read them. A set's
 // name ends in its wetness and wear, which the game matched to pick the set.
 stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names) -> (surfaces: Stage_Surfaces, error: Export_Error) {
 	if len(sets) == 0 || len(sets[0].maps) >= 256 {
@@ -132,8 +136,12 @@ stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names)
 			fmt.eprintfln("%s: surface id %d has no name in the exe", stem, id)
 			return {}, .Bad_Input
 		}
-		indexes[id] = u8(len(stage_names))
-		append(&stage_names, name)
+		index, listed := slice.linear_search(stage_names[:], name)
+		if !listed {
+			index = len(stage_names)
+			append(&stage_names, name)
+		}
+		indexes[id] = u8(index)
 	}
 	surfaces.names = stage_names[:]
 	surfaces.sets = make([]Stage_Surface_Set, len(sets), context.temp_allocator)
