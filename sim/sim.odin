@@ -17,7 +17,7 @@ Sim :: struct {
 	car: Car,
 }
 
-// (hole level-load :tags (physics level) :sev missing-system) no level; corners in metres, one surface code per triangle. A reset box (box id 200 in the original) asks for a respawn.
+// (hole level-load :tags (physics level) :sev missing-system) no level; corners in metres, one surface code per triangle. A reset box (box id 200 in the original) asks for a respawn. The driveline has at least 2 points, the stage at most 16 splits; brake walls come as a flat list of quads, the original's 2D box tree only decided which of two overlapping quads won.
 load_level :: proc(sim: ^Sim, corners: [][3][3]f32, codes: [][4]u8) -> bool {
 	return false
 }
