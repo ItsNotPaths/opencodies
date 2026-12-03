@@ -3,6 +3,7 @@ package tests
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:strings"
 import "core:testing"
 import importer "../import"
 import sim "../sim"
@@ -165,4 +166,25 @@ car_import_tyres :: proc(test: ^testing.T) {
 	testing.expect_value(test, michelin[.Snow].full_deflection, 0.09)
 	grip := michelin[.Tarmac_Dry].surface_grip
 	testing.expectf(test, grip == {.Rough = 0.8, .Gravel = 0.8, .Tarmac = 1.0, .Snow = 0.2, .Dirt = 0.8, .Grass = 0.7}, "grip %v", grip)
+}
+
+import_surfaces :: proc(test: ^testing.T, archive: []importer.Rbz_Entry, car: string) -> (cars: [len(importer.SURFACES)]sim.Car) {
+	for surface, index in importer.SURFACES do cars[index] = import_car(test, archive, car, surface)
+	return
+}
+
+@(test)
+car_forms_share_what_every_surface_has :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+	shared, surfaces := importer.car_forms(import_surfaces(test, archive, "c_xsara"), nil)
+	testing.expect(test, strings.contains(shared, "\n  :body (body"))
+	testing.expect(test, !strings.contains(shared, ":wheels"))
+	for text in surfaces {
+		testing.expect(test, strings.has_prefix(text, "(car") && strings.contains(text, "\n  :wheels (wheels"))
+		testing.expect(test, strings.has_suffix(text, "(from \"car.forms\" :car)\n"))
+	}
+	_, zr := importer.car_forms(import_surfaces(test, archive, "mg_zr"), nil)
+	testing.expect(test, strings.contains(zr[2], "\n  :body (body")) // its tarmac file's own body
 }

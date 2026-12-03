@@ -20,6 +20,8 @@ Tyre_Type :: enum {
 	Snow,
 }
 
+Tyre_Set :: [Tyre_Type]Tyre
+
 Tyre :: struct {
 	cornering_stiffness:   [8]f32, // N per rad, over load
 	traction_stiffness:    [8]f32, // N per unit slip ratio, over load

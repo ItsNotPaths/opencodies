@@ -2,6 +2,7 @@ package main
 
 import "base:runtime"
 import "core:reflect"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -11,7 +12,14 @@ import "core:strings"
 // keyed by the path of keys from the top ("steering.rack-ratio"), is written as a ; comment above its key.
 // Numbers are f32's shortest form, so the same value always gives the same text.
 write_forms :: proc(builder: ^strings.Builder, value: any, notes: map[string]string = nil) {
-	writer := Forms_Writer{builder, notes, make([dynamic]string, context.temp_allocator)}
+	writer := Forms_Writer{builder, notes, make([dynamic]string, context.temp_allocator), nil}
+	write_value(&writer, value, 0)
+	strings.write_byte(builder, '\n')
+}
+
+// A struct's form with only the fields named, by their keys.
+write_forms_fields :: proc(builder: ^strings.Builder, value: any, keys: []string, notes: map[string]string = nil) {
+	writer := Forms_Writer{builder, notes, make([dynamic]string, context.temp_allocator), keys}
 	write_value(&writer, value, 0)
 	strings.write_byte(builder, '\n')
 }
@@ -21,6 +29,7 @@ Forms_Writer :: struct {
 	builder: ^strings.Builder,
 	notes:   map[string]string,
 	path:    [dynamic]string,
+	keys:    []string, // the top form's fields to write; nil writes all
 }
 
 @(private = "file")
@@ -82,6 +91,7 @@ write_struct :: proc(writer: ^Forms_Writer, value: any, kind: runtime.Type_Info_
 	write_kebab(writer.builder, type_name(value.id))
 	for index in 0 ..< int(kind.field_count) {
 		if tag, _ := reflect.struct_tag_lookup(reflect.Struct_Tag(kind.tags[index]), "forms"); tag == "-" do continue
+		if depth == 0 && writer.keys != nil && !slice.contains(writer.keys, kebab(kind.names[index])) do continue
 		field := any{rawptr(uintptr(value.data) + kind.offsets[index]), kind.types[index].id}
 		write_key(writer, kind.names[index], depth + 1)
 		write_value(writer, field, depth + 1)
@@ -93,7 +103,7 @@ write_struct :: proc(writer: ^Forms_Writer, value: any, kind: runtime.Type_Info_
 @(private = "file")
 write_enumerated :: proc(writer: ^Forms_Writer, value: any, kind: runtime.Type_Info_Enumerated_Array, depth: int) {
 	strings.write_byte(writer.builder, '(')
-	write_kebab(writer.builder, writer.path[len(writer.path) - 1])
+	write_kebab(writer.builder, len(writer.path) > 0 ? writer.path[len(writer.path) - 1] : type_name(value.id))
 	index_kind := reflect.type_info_base(kind.index).variant.(runtime.Type_Info_Enum)
 	for position in 0 ..< kind.count {
 		name := ""
@@ -162,7 +172,6 @@ type_name :: proc(id: typeid) -> string {
 	return is_named ? named.name : "value"
 }
 
-@(private = "file")
 kebab :: proc(name: string) -> string {
 	lower, _ := strings.to_lower(name, context.temp_allocator)
 	result, _ := strings.replace_all(lower, "_", "-", context.temp_allocator)
