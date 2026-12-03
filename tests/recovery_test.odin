@@ -1,0 +1,86 @@
+package tests
+
+import "core:testing"
+import sim "../sim"
+
+RECOVERY_STEP :: f32(1.0 / 256)
+WALLS :: sim.Brake_Walls{buffer = 2, factor = 2}
+
+@(test)
+brake_wall_stops_the_car_before_it :: proc(test: ^testing.T) {
+	wall := sim.Brake_Wall_Contact{normal = {1, 0, 0}, distance = 10}
+	velocity := [3]f32{-20, 5, 0}
+	for _ in 0 ..< 2000 {
+		velocity = sim.brake_wall_push(WALLS, wall, velocity, RECOVERY_STEP)
+		wall.distance += velocity.x * RECOVERY_STEP
+		testing.expect(test, wall.distance > WALLS.buffer, "the car braked into the buffer")
+		if wall.distance <= WALLS.buffer do return
+	}
+	testing.expect(test, velocity.x >= 0, "still closing on the wall")
+	testing.expect_value(test, velocity.y, 5)
+
+	// inside the buffer all closing speed goes at once; leaving is free
+	wall.distance = 1
+	testing.expect_value(test, sim.brake_wall_push(WALLS, wall, {-3, 5, 0}, RECOVERY_STEP), [3]f32{0, 5, 0})
+	testing.expect_value(test, sim.brake_wall_push(WALLS, wall, {3, 5, 0}, RECOVERY_STEP), [3]f32{3, 5, 0})
+}
+
+@(test)
+respawn_waits_then_parks :: proc(test: ^testing.T) {
+	state: sim.Recovery_State
+	driver := sim.Controls{steering = 0.5, throttle = 1}
+	for _ in 0 ..< 384 do sim.update_recovery_timers(&state, 1, nil, RECOVERY_STEP)
+	sim.request_respawn(&state)
+	testing.expect_value(test, sim.held_controls(state, driver), sim.Controls{handbrake = 1})
+
+	placements := 0
+	steps := 0
+	for _ in 0 ..< 64 {
+		_, placed := sim.update_respawn(&state, RECOVERY_STEP).?
+		if placed do placements += 1
+		steps += 1
+	}
+	sim.request_respawn(&state) // ignored: one is already waiting
+	upright := false
+	for placements == 0 && steps < 1000 {
+		if placement, placed := sim.update_respawn(&state, RECOVERY_STEP).?; placed {
+			placements += 1
+			upright = placement.upright
+		}
+		steps += 1
+	}
+	testing.expect_value(test, steps, 128) // 0.5 s frozen
+	testing.expect(test, upright, "a car that was in the air is not placed upright")
+
+	parked := 0
+	for {
+		testing.expect_value(test, sim.held_controls(state, driver), sim.Controls{handbrake = 1})
+		_, placed := sim.update_respawn(&state, RECOVERY_STEP).?
+		if placed do placements += 1
+		parked += 1
+		if _, driving := state.phase.(sim.Driving); driving || parked > 2000 do break
+	}
+	testing.expect_value(test, parked, 1024) // 4 s parked
+	testing.expect_value(test, placements, 1)
+	testing.expect_value(test, sim.held_controls(state, driver), driver)
+}
+
+@(test)
+water_time_restarts_out_of_the_water :: proc(test: ^testing.T) {
+	state: sim.Recovery_State
+	water := sim.Brake_Wall_Contact{normal = {1, 0, 0}, distance = 1, depth = 0.8, water = true}
+	for _ in 0 ..< 230 do sim.update_recovery_timers(&state, 4, water, RECOVERY_STEP)
+	sim.update_recovery_timers(&state, 4, nil, RECOVERY_STEP)
+	for _ in 0 ..< 230 do sim.update_recovery_timers(&state, 4, water, RECOVERY_STEP)
+	testing.expect(test, !sim.stuck_in_water(state, true, 60), "a short second dip respawned the car")
+
+	for _ in 0 ..< 30 do sim.update_recovery_timers(&state, 4, water, RECOVERY_STEP)
+	testing.expect(test, sim.stuck_in_water(state, true, 60))
+	testing.expect(test, !sim.stuck_in_water(state, false, 60))
+	testing.expect(test, !sim.stuck_in_water(state, true, 4))
+
+	shallow := water
+	shallow.depth = 0.4
+	sim.update_recovery_timers(&state, 4, shallow, RECOVERY_STEP)
+	testing.expect_value(test, state.in_water, 0)
+}

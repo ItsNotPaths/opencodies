@@ -10,7 +10,7 @@ Controls :: struct {
 	brake:     f32,
 	handbrake: f32,
 	clutch:    f32,
-	gear:      i32,
+	gear:      Gear_Change,
 }
 
 Sim :: struct {
