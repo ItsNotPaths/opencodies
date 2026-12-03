@@ -11,15 +11,15 @@ TEXTURE_FOLDERS :: [?]struct {
 	source, owner: string,
 }{{"Textures", "common"}, {"Generic", "generic"}, {"SGS/textures", "sgs"}}
 
-// (hole texture-export :tags asset :sev unchecked :needs (rbz-reader)) every DDS the game has to textures/<owner>/, bytes as stored, paths lowercased; a car's owner is its name in CARS, a stage's its archive name (Maps/<stage>_textures.rbz), keeping the set folders (dry/new) inside it. Symlinks are not followed.
+// (hole texture-export :tags asset :sev unchecked :needs (rbz-reader)) every texture the game has to textures/<owner>/ as DDS, paths lowercased: a DDS bytes as stored, a TGA converted; a car's owner is its name in CARS, a stage's its archive name (Maps/<stage>_textures.rbz), keeping the set folders (dry/new) inside it. Symlinks are not followed.
 export_textures :: proc(game_directory, output_directory: string) -> Export_Error {
 	textures := path_join(output_directory, "textures")
 	cars := CARS
 	for folder, index in CAR_FOLDERS {
-		copy_dds_folder(path_join(game_directory, "Cars", folder, "textures"), path_join(textures, cars[index])) or_return
+		copy_texture_folder(path_join(game_directory, "Cars", folder, "textures"), path_join(textures, cars[index])) or_return
 	}
 	for folder in TEXTURE_FOLDERS {
-		copy_dds_folder(path_join(game_directory, folder.source), path_join(textures, folder.owner)) or_return
+		copy_texture_folder(path_join(game_directory, folder.source), path_join(textures, folder.owner)) or_return
 	}
 	maps := path_join(game_directory, "Maps")
 	entries, error := os.read_all_directory_by_path(maps, context.temp_allocator)
@@ -34,7 +34,7 @@ export_textures :: proc(game_directory, output_directory: string) -> Export_Erro
 }
 
 @(private = "file")
-copy_dds_folder :: proc(source, target: string) -> Export_Error {
+copy_texture_folder :: proc(source, target: string) -> Export_Error {
 	entries, error := os.read_all_directory_by_path(source, context.temp_allocator)
 	if error != nil do return .Bad_Input
 	for entry in entries {
@@ -42,12 +42,19 @@ copy_dds_folder :: proc(source, target: string) -> Export_Error {
 		name := strings.to_lower(entry.name, context.temp_allocator)
 		#partial switch entry.type {
 		case .Directory:
-			copy_dds_folder(entry.fullpath, path_join(target, name)) or_return
+			copy_texture_folder(entry.fullpath, path_join(target, name)) or_return
 		case .Regular:
-			if !strings.has_suffix(name, ".dds") do continue
+			is_dds, is_tga := strings.has_suffix(name, ".dds"), strings.has_suffix(name, ".tga")
+			if !is_dds && !is_tga do continue
 			data, read_error := read_file_capped(entry.fullpath, DDS_MOST_BYTES, context.temp_allocator)
 			if read_error != .None do return .Bad_Input
-			write_texture(path_join(target, name), data) or_return
+			if is_dds {
+				write_texture(path_join(target, name), data) or_return
+				continue
+			}
+			converted, convert_error := tga_to_dds(data, context.temp_allocator)
+			if convert_error != .None do return .Bad_Input
+			write_texture(path_join(target, strings.concatenate({strings.trim_suffix(name, ".tga"), ".dds"}, context.temp_allocator)), converted) or_return
 		}
 	}
 	return .None

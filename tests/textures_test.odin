@@ -1,7 +1,9 @@
 package tests
 
+import "core:encoding/endian"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:testing"
 import importer "../import"
 
@@ -18,7 +20,10 @@ textures_copy_every_dds_and_nothing_else :: proc(test: ^testing.T) {
 
 	put_file(test, fmt.tprintf("%s/Cars/XSARA/textures/Body.DDS", game), "body")
 	put_file(test, fmt.tprintf("%s/Textures/flare/Sun.dds", game), "sun")
-	put_file(test, fmt.tprintf("%s/Textures/seat.tga", game), "seat")
+	seat := tga_header(2, 1, 1, 24)
+	append(&seat, 1, 2, 3)
+	put_file(test, fmt.tprintf("%s/Textures/Seat.tga", game), string(seat[:]))
+	put_file(test, fmt.tprintf("%s/Textures/notes.txt", game), "notes")
 	put_file(test, fmt.tprintf("%s/outside.dds", root), "outside")
 	testing.expect(test, os.symlink(fmt.tprintf("%s/outside.dds", root), fmt.tprintf("%s/SGS/textures/link.dds", game)) == nil)
 	archive := build_zip(
@@ -33,9 +38,47 @@ textures_copy_every_dds_and_nothing_else :: proc(test: ^testing.T) {
 	expect_file(test, fmt.tprintf("%s/textures/c_xsara/body.dds", out), "body")
 	expect_file(test, fmt.tprintf("%s/textures/common/flare/sun.dds", out), "sun")
 	expect_file(test, fmt.tprintf("%s/textures/track-1_o/dry/new/road.dds", out), "road")
+	testing.expect(test, os.exists(fmt.tprintf("%s/textures/common/seat.dds", out)))
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/common/seat.tga", out)))
+	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/common/notes.txt", out)))
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/sgs/link.dds", out)))
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/track-1_o/shadow_0.dat", out)))
+}
+
+@(test)
+tga_becomes_top_down_bgra_dds :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// 2 x 2, rows stored bottom first, BGR
+	colour := tga_header(2, 2, 2, 24)
+	append(&colour, 0, 0, 255, 0, 255, 0) // bottom: red, green
+	append(&colour, 255, 0, 0, 9, 9, 9) // top: blue, grey
+	dds, error := importer.tga_to_dds(colour[:], context.temp_allocator)
+	testing.expect_value(test, error, importer.Convert_Error.None)
+	testing.expect_value(test, len(dds), importer.DDS_HEADER_BYTES + 16)
+	testing.expect_value(test, string(dds[:4]), "DDS ")
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[12:]), 2) // height
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[16:]), 2) // width
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[92:]), 0x00ff0000) // red mask: bytes B, G, R, A
+	testing.expect(test, slice.equal(dds[importer.DDS_HEADER_BYTES:], []u8{255, 0, 0, 255, 9, 9, 9, 255, 0, 0, 255, 255, 0, 255, 0, 255}))
+
+	grey := tga_header(3, 1, 1, 8)
+	append(&grey, 77)
+	grey_dds, grey_error := importer.tga_to_dds(grey[:], context.temp_allocator)
+	testing.expect(test, grey_error == .None && slice.equal(grey_dds[importer.DDS_HEADER_BYTES:], []u8{77, 77, 77, 255}))
+}
+
+@(test)
+tga_refuses_short_and_huge_images :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	short := tga_header(2, 4, 4, 32)
+	append(&short, 1, 2, 3)
+	_, short_error := importer.tga_to_dds(short[:], context.temp_allocator)
+	testing.expect_value(test, short_error, importer.Convert_Error.Bad_Image)
+	_, empty_error := importer.tga_to_dds({}, context.temp_allocator)
+	testing.expect_value(test, empty_error, importer.Convert_Error.Bad_Image)
+	huge := tga_header(2, 8192, 8192, 32)
+	_, huge_error := importer.tga_to_dds(huge[:], context.temp_allocator)
+	testing.expect_value(test, huge_error, importer.Convert_Error.Too_Large)
 }
 
 @(test)
@@ -49,6 +92,17 @@ capped_read_refuses_a_longer_file :: proc(test: ^testing.T) {
 	testing.expect_value(test, error, importer.Read_Error.Too_Large)
 	data, exact_error := importer.read_file_capped(path, 5, context.temp_allocator)
 	testing.expect(test, exact_error == .None && string(data) == "12345")
+}
+
+// No id, no colour map, origin bottom left.
+@(private = "file")
+tga_header :: proc(kind, width, height, bits: int) -> [dynamic]u8 {
+	header := make([dynamic]u8, 18, context.temp_allocator)
+	header[2] = u8(kind)
+	endian.unchecked_put_u16le(header[12:], u16(width))
+	endian.unchecked_put_u16le(header[14:], u16(height))
+	header[16] = u8(bits)
+	return header
 }
 
 @(private = "file")

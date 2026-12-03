@@ -15,7 +15,8 @@ frame scene drives the native host (openwavu, the raylib demo) and the web host 
 - `.glb`, glTF 2.0. Metres, Y up, right handed. A car faces +Z.
 - Code finds a glb node by its **name**, never by its index. Names are unique in a file. Re-exports
   keep names, so code keeps working.
-- Textures are `textures/<owner>/<name>.dds`: the game's bytes as stored, paths lowercased. `<name>` keeps
+- Textures are `textures/<owner>/<name>.dds`, paths lowercased: a DDS as the game stores it; a TGA converted
+  to an uncompressed 32 bit DDS. `<name>` keeps
   the set folders a stage's textures come in (`dry/new/road.dds`). A material points at its DDS
   through `MSFT_texture_dds` with a relative uri (as openwavu does now). The web build adds a KTX2 copy
   of each through `KHR_texture_basisu`; the importer never writes KTX2.
