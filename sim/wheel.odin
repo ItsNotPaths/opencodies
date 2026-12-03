@@ -131,6 +131,13 @@ Wheel :: struct {
 	tyre:          Tyre,
 }
 
+Corner :: enum {
+	Front_Left,
+	Front_Right,
+	Rear_Left,
+	Rear_Right,
+}
+
 Wheel_State :: struct {
 	travel:       f32, // m, the spring's extension
 	travel_speed: f32, // m/s, positive extending
@@ -150,7 +157,7 @@ Wheel_Contact :: struct {
 // What the car hands each wheel this step.
 Wheel_Input :: struct {
 	spin:               f32, // rad/s, from the drivetrain
-	drive_torque:       f32, // N m, drive and brake, from the drivetrain
+	drive_torque:       f32, // N m spinning the wheel up this step, from the drivetrain
 	car_spin:           [3]f32, // rad/s, the car's angular velocity, car frame
 	anti_roll:          f32, // N along the strut, from anti_roll_forces
 	damage_sensitivity: f32, // the damage setting's scale on damper wear
@@ -161,6 +168,7 @@ Wheel_Output :: struct {
 	force:       [3]f32, // N
 	moment:      [3]f32, // N m
 	spin_torque: f32, // N m, the tyre's on the wheel's spin, for the drivetrain
+	hold_torque: f32, // N m the standing tyre resists the spin with, for the drivetrain's brakes
 	touching:    bool,
 }
 
@@ -175,10 +183,10 @@ DROOP_STOP_PAST :: 0.02
 // (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 WHEEL_SPIN_INERTIA :: 0.14
 
-// The share of the drive and brake torque the car takes back about the axle. A rigid car would take it all
-// through the halfshafts and calipers. Less of it softens power-on squat, brake dive and torque steer, which
-// suits a game; part of the rest may come back through the drivetrain, whose reading decides. The original
-// had it as a bare -0.7.
+// The share of the torque spinning the wheel up that the car takes back about the axle. A rigid car would take it
+// all through the halfshafts and calipers. Less of it softens power-on squat, brake dive and torque steer, which
+// suits a game; nothing else of the drive reacts on the car. The original had it as a bare -0.7 times the spin's
+// acceleration, which only equals the torque because it spun every wheel at 1 kg m2.
 // (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
 DRIVE_REACTION_SHARE :: 0.7
 
@@ -200,6 +208,7 @@ update_wheel :: proc(wheel: Wheel, state: ^Wheel_State, pose: Wheel_Pose, contac
 			tyre_force = from_contact_frame(frame, result.force)
 			tyre_torque = from_contact_frame(frame, result.torque)
 			output.spin_torque = result.spin_torque
+			output.hold_torque = result.hold_torque
 			output.touching = true
 		}
 	} else {

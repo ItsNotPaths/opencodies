@@ -295,8 +295,12 @@ Tyre_Output :: struct {
 	torque:       [3]f32, // N m: about lateral, forward, normal
 	spin_torque:    f32, // N m on the wheel's spin: the patch's twist and rolling resistance
 	rolling_torque: f32, // N m, the rolling resistance part of it
+	hold_torque:    f32, // N m the standing patch resists the wheel turning with, for the drivetrain's brakes
 	slip_used:      f32, // largest of the slip shares, 0 to 2, for wear
 }
+
+// N m of hold per N of load on a standing patch
+PATCH_HOLD :: 0.1
 
 // The patch's forces this step. Below 1 m/s the static model holds the car, above 2 m/s the slip model drives it,
 // blended between.
@@ -353,6 +357,7 @@ tyre_forces :: proc(tyre: Tyre, state: ^Tyre_State, frame: Tyre_Frame, motion: T
 		torque = {twist, -contact.radius * frame.camber_cosine * lateral + contact.radius * frame.camber * contact.load, about_normal},
 		spin_torque = twist + rolling,
 		rolling_torque = rolling,
+		hold_torque = PATCH_HOLD * contact.load * holding,
 		slip_used = slipping * slip_used + holding * held_used,
 	}
 }
