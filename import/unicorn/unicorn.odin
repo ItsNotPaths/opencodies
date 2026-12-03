@@ -19,15 +19,28 @@ HOOK_MEM_UNMAPPED :: 1 << 4 | 1 << 5 | 1 << 6
 HOOK_INSN_INVALID :: 1 << 14
 
 Register :: enum i32 {
-	EAX = 19,
-	EBP = 20,
-	EBX = 21,
-	ECX = 22,
-	EDI = 23,
-	EDX = 24,
-	EIP = 26,
-	ESI = 29,
-	ESP = 30,
+	CS   = 11,
+	DS   = 17,
+	EAX  = 19,
+	EBP  = 20,
+	EBX  = 21,
+	ECX  = 22,
+	EDI  = 23,
+	EDX  = 24,
+	EIP  = 26,
+	ESI  = 29,
+	ESP  = 30,
+	FS   = 32,
+	SS   = 49,
+	GDTR = 243,
+}
+
+// a descriptor table register
+Table_Register :: struct {
+	selector: u16,
+	base:     u64,
+	limit:    u32,
+	flags:    u32,
 }
 
 Code_Hook :: #type proc "c" (engine: ^Engine, address: u64, size: u32, data: rawptr)
