@@ -26,6 +26,7 @@ Read_Error :: enum {
 	Too_Deep,
 	Unclosed_List,
 	Unclosed_Text,
+	Bad_Layout, // a count or offset past the file
 }
 
 RBZ_MOST_BYTES :: 64 << 20
@@ -177,18 +178,15 @@ capped_allocator :: proc(
 	return capped.backing.procedure(capped.backing.data, mode, size, alignment, old_memory, old_size, location)
 }
 
-@(private = "file")
 inside :: proc(data: []u8, start, length: int) -> bool {
 	return start >= 0 && length >= 0 && start <= len(data) && length <= len(data) - start
 }
 
-@(private = "file")
 word16 :: proc(data: []u8, at: int) -> u16 {
 	value, _ := endian.get_u16(data[at:], .Little)
 	return value
 }
 
-@(private = "file")
 word32 :: proc(data: []u8, at: int) -> u32 {
 	value, _ := endian.get_u32(data[at:], .Little)
 	return value

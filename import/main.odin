@@ -52,11 +52,6 @@ export_stage_models :: proc(game_directory, output_directory: string) -> Export_
 	return .Not_Built
 }
 
-// (hole level-export :tags level :sev missing-system :needs (glb-writer)) Maps/<stage>.col, .mat and .dls to stages/<stage>/collision.glb with surface codes and markers.
-export_levels :: proc(game_directory, output_directory: string) -> Export_Error {
-	return .Not_Built
-}
-
 // (hole car-physics-import :tags physics :sev unchecked :needs (rbz-reader lsp-reader car-dataset)) physics.rbz and the exe to cars/<car>/car.forms, the values shared by every surface, and <surface>.forms, its own values then (from "car.forms" :car); tyres.forms, the seven tyre types. Keys are the sim's field names in kebab case, SI units; the exe's values first, the files over them, as the game took them.
 export_car_physics :: proc(game_directory, output_directory: string) -> Export_Error {
 	archive, archive_error := read_rbz(path_join(game_directory, "physics.rbz"), context.temp_allocator)

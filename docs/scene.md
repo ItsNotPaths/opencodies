@@ -4,7 +4,7 @@ One way to store and draw a game's world, shared by rb-rowser, openwavu and open
 It has three parts:
 
 1. **Asset files**: what an importer writes. glTF 2.0 and DDS.
-2. **Level**: what a sim reads. Triangles, surface codes and markers.
+2. **Level**: what a sim reads. Triangles, surface data and the route.
 3. **Frame scene**: what a presenter sends to a renderer each frame. Plain data, the whole scene every time.
 
 The renderer keeps no game state: only loaded assets, and the last two scenes for blending. The same
@@ -48,7 +48,7 @@ one glb per piece, with an index that lists the pieces and their bounds:
 ```
 stages/<stage>/index.json        pieces: name, file, bounds; markers
 stages/<stage>/<piece>.glb
-stages/<stage>/collision.glb     the level (below)
+stages/<stage>/collision.glb     the level (below), with surfaces.forms and route.forms
 ```
 
 ## 2. Level
@@ -56,10 +56,16 @@ stages/<stage>/collision.glb     the level (below)
 What a sim needs from a stage. The sim never reads files: the host reads the level and hands the sim
 plain arrays (`load_level(corners, codes)`, as opencodies' `sim_load_mesh`).
 
-- `collision.glb`: triangles only. Each primitive's material name is a 4 byte surface code (`GRVL`),
-  the same codes as opencodies.
-- Markers are nodes with `extras.marker`: `start`, `split`, `finish`, `driveline`.
-- Surfaces: one table per game, code to parameters. The sim reads it with the car.
+- `collision.glb`: triangles only, in glTF's frame like every asset. When a triangle is one surface, each
+  primitive's material name is a 4 byte surface code (`GRVL`), the same codes as opencodies.
+- A game whose ground varies inside a triangle keeps its own data in custom vertex attributes (glTF's `_NAME`
+  rule), every triangle with three corners of its own. RBR's: `_SURFACE` (u8 map A, map B, weight A, weight B;
+  a weight's bit 7 is the game's flag beside that weight set) and `_SURFACE_UV` (u8 u, v on map A, then on
+  map B, 0..15). The maps are in `surfaces.forms`: the stage's surface names, then per wetness and wear the
+  16 x 16 maps as indexes into them. A map index past the set's maps reads as the game's `Undefined`.
+- `route.forms`, in the sim's frame (RBR: metres, Z up): the road's spline, the timing lines as distances
+  along it (a missing one is `none`), and the brake walls as quads.
+- Surfaces: one table per game, name or code to parameters. The sim reads it with the car.
 
 ## 3. Frame scene
 
@@ -93,5 +99,4 @@ effects. Both come over from `ow_scene.h` as they are.
 
 - Does three.js load `KHR_node_visibility` and `KHR_materials_variants` from a glb, or do we add the plugin?
 - How RBR splits a stage inside `.lbs` and `.trk`. That split decides the pieces.
-- The surface table's file format. openwavu keeps numbers in SQLite, opencodies in ZON. JSON reads
-  everywhere (Odin, JS, Zig).
+- The surface table's file format. openwavu keeps numbers in SQLite, opencodies in ZON; rb-rowser writes forms.
