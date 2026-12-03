@@ -1,5 +1,6 @@
 package tests
 
+import "core:math"
 import "core:math/linalg"
 import "core:testing"
 import importer "../import"
@@ -22,6 +23,8 @@ import_car :: proc(test: ^testing.T, archive: []importer.Rbz_Entry, car, surface
 	reader := importer.Field_Reader{car, make([dynamic]string, context.temp_allocator)}
 	result: sim.Car
 	importer.import_chassis(&result, files, &reader)
+	importer.import_drivetrain(&result.drivetrain, files, &reader)
+	importer.import_control_unit(&result.control_unit, result.drivetrain.forward_gears, files, &reader)
 	for problem in reader.problems do testing.expectf(test, false, "%s %s", surface, problem)
 	return result
 }
@@ -97,4 +100,42 @@ car_import_folds_the_hinge_frames :: proc(test: ^testing.T) {
 	// at rest the part's own frame is turned as its face is: the door's face is -z in its own frame
 	turned := linalg.quaternion_mul_vector3(door.rest, [3]f32{0, 0, -1})
 	testing.expectf(test, close_to(turned, door.face_normal), "rest turns -z to %v", turned)
+}
+
+near_ratio :: proc(value, expected: f32) -> bool {
+	return abs(value - expected) < 1e-4 * max(1, abs(expected))
+}
+
+@(test)
+car_import_powertrain :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+
+	xsara := import_car(test, archive, "c_xsara", "gravel")
+	testing.expect_value(test, xsara.drivetrain.forward_gears, 6)
+	testing.expectf(test, near_ratio(xsara.drivetrain.reverse, -32.0 / 14), "reverse %v", xsara.drivetrain.reverse)
+	testing.expectf(test, near_ratio(xsara.drivetrain.forward[0], 38.0 / 13), "first %v", xsara.drivetrain.forward[0])
+	testing.expectf(test, near_ratio(xsara.drivetrain.final_ratio, (35.0 / 9) / (22.0 / 28)), "final %v", xsara.drivetrain.final_ratio)
+	testing.expect_value(test, xsara.drivetrain.brakes[.Front_Left].handbrake_pressure, 0)
+	testing.expect_value(test, xsara.drivetrain.brakes[.Rear_Left].handbrake_pressure, 15e6)
+	_, shifts := xsara.control_unit.shift_points[0].up.?
+	testing.expect(test, !shifts)
+	testing.expect_value(test, xsara.control_unit.locks[.Centre].brake[1], 0.1)
+
+	// the Subarus' tarmac setup picks a shorter drop gear
+	subaru := import_car(test, archive, "s_i2003", "tarmac")
+	testing.expectf(test, near_ratio(subaru.drivetrain.final_ratio, (35.0 / 9) / (21.0 / 28)), "final %v", subaru.drivetrain.final_ratio)
+
+	testing.expect_value(test, import_car(test, archive, "p_206", "gravel").drivetrain.forward_gears, 5)
+
+	zr := import_car(test, archive, "mg_zr", "tarmac")
+	testing.expect_value(test, zr.drivetrain.layout, sim.Drive_Layout.Front_Wheels)
+	_, locked := zr.drivetrain.differentials[.Front].(sim.Locked_Differential)
+	testing.expect(test, locked)
+	testing.expect_value(test, zr.drivetrain.brakes[.Rear_Right].handbrake_pressure, 25e6) // its tarmac file's
+	up, has_up := zr.control_unit.shift_points[0].up.?
+	testing.expectf(test, has_up && near_ratio(up, 8300 * math.PI / 30), "up %v", up)
+	_, has_down := zr.control_unit.shift_points[0].down.?
+	testing.expect(test, !has_down) // 0 rpm is no shift
 }

@@ -44,6 +44,12 @@ Differential_Position :: enum {
 	Rear,
 }
 
+// (hole front-wheel-drive :tags (physics powertrain) :sev missing-system :needs (drivetrain)) the solve drives the mean of all four wheels; a front-driven car (the MG ZR) needs the gearbox on the front axle's mean and its centre and rear differentials left out, so the rear wheels roll free, but the shafts' inertia then sits off the solve's diagonal; give the gearbox output its own coordinate, held to the driven axle by a rigid coupling
+Drive_Layout :: enum {
+	All_Wheels,
+	Front_Wheels,
+}
+
 Brake :: struct {
 	foot_pressure:      f32, // Pa at full pedal
 	handbrake_pressure: f32, // Pa at full lever
@@ -55,6 +61,7 @@ Brake :: struct {
 }
 
 Drivetrain :: struct {
+	layout:         Drive_Layout,
 	reverse:        f32, // gearbox ratio, negative
 	forward:        [MAX_FORWARD_GEARS]f32,
 	forward_gears:  int,

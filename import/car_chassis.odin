@@ -18,7 +18,6 @@ Field_Reader :: struct {
 	problems: [dynamic]string,
 }
 
-@(private = "file")
 report :: proc(reader: ^Field_Reader, format: string, arguments: ..any) {
 	text := fmt.aprintf(format, ..arguments, allocator = reader.problems.allocator)
 	append(&reader.problems, fmt.aprintf("%s: %s", reader.car, text, allocator = reader.problems.allocator))
@@ -204,6 +203,11 @@ def_vector :: proc(reader: ^Field_Reader, files: Car_Files, instance: string, pa
 setup_number :: proc(reader: ^Field_Reader, files: Car_Files, path: ..string) -> f32 {
 	setup := []Lsp_List{files.setup}
 	return field_number(reader, setup, "setup", ..path)
+}
+
+options_number :: proc(reader: ^Field_Reader, files: Car_Files, path: ..string) -> f32 {
+	options := []Lsp_List{files.options}
+	return field_number(reader, options, "options", ..path)
 }
 
 setup_vector :: proc(reader: ^Field_Reader, files: Car_Files, path: ..string) -> [3]f32 {
