@@ -36,17 +36,21 @@ load_car :: proc(path: string, allocator := context.allocator) -> (car: sim.Car,
 
 // tyres.forms: the seven tyre types a stage picks from.
 load_tyres :: proc(path: string, allocator := context.allocator) -> (tyres: sim.Tyre_Set, error: Load_Error) {
+	return tyres, {load_form(path, tyres, allocator)}
+}
+
+// The one form a file holds, into target.
+load_form :: proc(path: string, target: any, allocator := context.allocator) -> string {
 	file := forms.read(strings.clone_to_cstring(path, context.temp_allocator))
 	defer forms.close(file)
-	if problem := forms.problem(file); problem != nil do return tyres, {strings.clone(string(problem), allocator)}
+	if problem := forms.problem(file); problem != nil do return strings.clone(string(problem), allocator)
 	all := forms.items(forms.all(file))
-	if len(all) != 1 do return tyres, {fmt.aprintf("%s: %d forms, not one", path, len(all), allocator = allocator)}
+	if len(all) != 1 do return fmt.aprintf("%s: %d forms, not one", path, len(all), allocator = allocator)
 	reader := Reader{file, make([dynamic]string, context.temp_allocator), allocator}
-	if problem := read_value(&reader, &all[0], tyres); problem != "" {
-		return tyres, {fmt.aprintf("%s: %s", path, problem, allocator = allocator)}
-	}
-	return tyres, {}
+	if problem := read_value(&reader, &all[0], target); problem != "" do return fmt.aprintf("%s: %s", path, problem, allocator = allocator)
+	return ""
 }
+
 
 @(private = "file")
 Reader :: struct {
@@ -98,6 +102,17 @@ read_value :: proc(reader: ^Reader, value: ^forms.Value, target: any) -> string 
 		}
 	case runtime.Type_Info_Union:
 		return read_union(reader, value, target, kind)
+	case runtime.Type_Info_String:
+		if value.type != forms.TEXT do return wrong(reader, "a text", value)
+		(^string)(target.data)^ = strings.clone(string(value.text)[:value.length], reader.allocator)
+	case runtime.Type_Info_Slice:
+		if value.type != forms.LIST do return wrong(reader, "a list", value)
+		items := forms.items(value)
+		data, _ := runtime.mem_alloc(len(items) * kind.elem.size, kind.elem.align, reader.allocator)
+		(^runtime.Raw_Slice)(target.data)^ = {raw_data(data), len(items)}
+		for &item, index in items {
+			if problem := read_value(reader, &item, any{rawptr(uintptr(raw_data(data)) + uintptr(index * kind.elem.size)), kind.elem.id}); problem != "" do return problem
+		}
 	case runtime.Type_Info_Array:
 		items := forms.items(value)
 		if value.type != forms.LIST || len(items) != kind.count do return wrong(reader, fmt.tprintf("a list of %d", kind.count), value)
