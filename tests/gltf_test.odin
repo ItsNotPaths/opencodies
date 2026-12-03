@@ -98,6 +98,7 @@ sample_scene :: proc() -> ^gltf.Gltf {
 	primitive := gltf.Primitive{material = 0}
 	primitive.attributes = make(map[string]int)
 	primitive.attributes["POSITION"] = gltf.add_positions(scene, positions)
+	primitive.attributes["TEXCOORD_0"] = gltf.add_accessor(scene, [][2]f32{{0, 0}, {1, 0}, {0.5, 1}}, "VEC2", gltf.ARRAY_BUFFER)
 	primitive.indices = gltf.add_accessor(scene, []u16{0, 1, 2}, "SCALAR", gltf.ELEMENT_ARRAY_BUFFER)
 	dry_variant, wet_variant := gltf.add_variant(scene, "dry"), gltf.add_variant(scene, "wet")
 	gltf.map_variant(scene, &primitive, dry_variant, 0)
