@@ -11,6 +11,16 @@ stages exported to standard formats, driven online against ghosts. Bring your ow
 
 Odin dev-2026-10 (`mise.toml`), as openwavu, so code moves between the two.
 
+## Build
+
+Tools from `mise.toml` (Odin, cmake, ninja), plus git and a C compiler.
+
+```
+./download-deps.sh   # vendor/: forms, and Unicorn 2.1.4 trimmed to x86
+./build.sh           # the vendored libraries, then build/rbr-import
+odin test tests -vet -strict-style
+```
+
 ## Data
 
 - `physics.rbz`: plain zip. Per car `Physics/<car>/common.lsp`, surface `gravel|tarmac|snow.lsp`,

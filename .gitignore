@@ -18,6 +18,7 @@ ledger/
 docs/physics.md
 docs/physics_schema.txt
 docs/local.md
+docs/*.new.md
 ws.md
 .mcp.json
 .claude/
