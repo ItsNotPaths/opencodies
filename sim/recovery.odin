@@ -50,6 +50,11 @@ stuck_in_water :: proc(state: Recovery_State, stuck: bool, stage_time: f32) -> b
 	return stuck && stage_time >= RECOVERY_START && state.in_water >= WATER_TIME
 }
 
+// A new car starts parked, as after a respawn.
+rest_recovery :: proc() -> Recovery_State {
+	return {phase = Parked{hold = RESPAWN_HOLD}}
+}
+
 // A respawn asked while one is already waiting is ignored.
 request_respawn :: proc(state: ^Recovery_State) {
 	if _, waiting := state.phase.(Respawning); waiting do return

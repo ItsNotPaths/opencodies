@@ -84,3 +84,16 @@ water_time_restarts_out_of_the_water :: proc(test: ^testing.T) {
 	sim.update_recovery_timers(&state, 4, shallow, RECOVERY_STEP)
 	testing.expect_value(test, state.in_water, 0)
 }
+
+@(test)
+new_car_starts_parked_for_the_hold :: proc(test: ^testing.T) {
+	state := sim.rest_recovery()
+	testing.expect_value(test, sim.held_controls(state, {throttle = 1}), sim.Controls{handbrake = 1})
+	steps := 0
+	for {
+		if _, driving := state.phase.(sim.Driving); driving do break
+		sim.update_respawn(&state, 0.25)
+		steps += 1
+	}
+	testing.expect_value(test, steps, int(sim.RESPAWN_HOLD / 0.25))
+}

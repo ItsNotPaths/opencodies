@@ -22,6 +22,6 @@ load_level :: proc(sim: ^Sim, corners: [][3][3]f32, codes: [][4]u8) -> bool {
 	return false
 }
 
-// (hole car-step :tags (physics world) :sev missing-system :needs (car-dataset level-load car collision damage stage)) the car does not move: fixed tick, step order, collision passes; ledger: ledger/step.txt
+// (hole car-step :tags (physics world) :sev missing-system :needs (car-dataset level-load car collision damage stage)) the car does not move: fixed tick, step order, collision passes. Outputs for the dashboard, sound and replay: engine speed, gear, road speed, boost, coolant temperature, oil level, brakes, battery volts, engine running, steering feedback, distance driven (speed times step; the original summed speed per step with no step), stage time; lamps follow from the controls; ledger: ledger/step.txt
 step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) {
 }
