@@ -125,10 +125,10 @@ basis :: proc(axis, side: [3]f32) -> matrix[3, 3]f32 {
 	}
 }
 
+// The tyre is the stage's, the same on all four, so the wheel takes it each step.
 Wheel :: struct {
 	suspension:    Suspension,
 	spring_damper: Spring_Damper,
-	tyre:          Tyre,
 }
 
 Corner :: enum {
@@ -192,10 +192,10 @@ DRIVE_REACTION_SHARE :: 0.7
 
 // One step of a wheel in the original's order, after the car has placed it and searched for the ground: the
 // tyre, the travel with the springs, damper and anti-roll bar, then the forces to the car and the wheel's turn.
-update_wheel :: proc(wheel: Wheel, state: ^Wheel_State, pose: Wheel_Pose, contact: Maybe(Wheel_Contact), input: Wheel_Input, step: f32) -> (output: Wheel_Output) {
+update_wheel :: proc(wheel: Wheel, tyre: Tyre, state: ^Wheel_State, pose: Wheel_Pose, contact: Maybe(Wheel_Contact), input: Wheel_Input, step: f32) -> (output: Wheel_Output) {
 	tyre_force, tyre_torque: [3]f32
 	if touch, has := contact.?; has {
-		tyre := Tyre_Touch {
+		touching := Tyre_Touch {
 			normal      = touch.normal,
 			axle        = pose.axle,
 			velocity    = touch.velocity,
@@ -203,7 +203,7 @@ update_wheel :: proc(wheel: Wheel, state: ^Wheel_State, pose: Wheel_Pose, contac
 			hub_height  = touch.hub_height,
 			wheel_angle = state.angle,
 		}
-		if result, pressed := update_tyre(wheel.tyre, &state.tyre, touch.ground, tyre, step); pressed {
+		if result, pressed := update_tyre(tyre, &state.tyre, touch.ground, touching, step); pressed {
 			frame, _ := contact_frame(touch.normal, pose.axle)
 			tyre_force = from_contact_frame(frame, result.force)
 			tyre_torque = from_contact_frame(frame, result.torque)

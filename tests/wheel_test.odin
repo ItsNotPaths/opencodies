@@ -117,7 +117,7 @@ anti_roll_bar_levels_the_axle :: proc(test: ^testing.T) {
 }
 
 lifted :: proc() -> (sim.Wheel, sim.Wheel_State) {
-	return {suspension = FRONT_LEFT, spring_damper = GRAVEL_SPRINGS, tyre = TARMAC}, {travel = REST_TRAVEL}
+	return {suspension = FRONT_LEFT, spring_damper = GRAVEL_SPRINGS}, {travel = REST_TRAVEL}
 }
 
 // a hard stop sits just past each rubber, measured from the platform as the rubbers are: 2 cm past the droop
@@ -126,10 +126,10 @@ lifted :: proc() -> (sim.Wheel, sim.Wheel_State) {
 travel_stops_past_the_rubbers :: proc(test: ^testing.T) {
 	wheel, state := lifted()
 	state.travel_speed = 100
-	sim.update_wheel(wheel, &state, pose_at(state.travel, 0), nil, {damage_sensitivity = 1}, 0.01)
+	sim.update_wheel(wheel, TARMAC, &state, pose_at(state.travel, 0), nil, {damage_sensitivity = 1}, 0.01)
 	testing.expect_value(test, math.round((state.travel + 0.01) * 1000), 430)
 	state.travel_speed = -100
-	sim.update_wheel(wheel, &state, pose_at(state.travel, 0), nil, {damage_sensitivity = 1}, 0.01)
+	sim.update_wheel(wheel, TARMAC, &state, pose_at(state.travel, 0), nil, {damage_sensitivity = 1}, 0.01)
 	testing.expect_value(test, math.round((state.travel + 0.01) * 1000), 120)
 }
 
@@ -138,7 +138,7 @@ travel_stops_past_the_rubbers :: proc(test: ^testing.T) {
 car_feels_the_spinning_wheel :: proc(test: ^testing.T) {
 	moment :: proc(input: sim.Wheel_Input) -> [3]f32 {
 		wheel, state := lifted()
-		return sim.update_wheel(wheel, &state, pose_at(REST_TRAVEL, 0), nil, input, 0.0025).moment
+		return sim.update_wheel(wheel, TARMAC, &state, pose_at(REST_TRAVEL, 0), nil, input, 0.0025).moment
 	}
 	pose := pose_at(REST_TRAVEL, 0)
 	still := moment({spin = 50})
@@ -155,7 +155,7 @@ car_feels_the_spinning_wheel :: proc(test: ^testing.T) {
 @(test)
 wheel_turn_stays_within_a_turn :: proc(test: ^testing.T) {
 	wheel, state := lifted()
-	for _ in 0 ..< 1000 do sim.update_wheel(wheel, &state, pose_at(state.travel, 0), nil, {spin = -90}, 0.0025)
+	for _ in 0 ..< 1000 do sim.update_wheel(wheel, TARMAC, &state, pose_at(state.travel, 0), nil, {spin = -90}, 0.0025)
 	testing.expect(test, abs(state.angle) < math.TAU, "the angle left the turn")
 	testing.expect(test, abs(math.cos(state.angle) - math.cos(f32(-225))) < 1e-2 && abs(math.sin(state.angle) - math.sin(f32(-225))) < 1e-2, "the angle lost its place")
 }

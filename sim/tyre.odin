@@ -37,6 +37,7 @@ Tyre :: struct {
 	vertical_stiffness:    f32, // N/m, the carcass's own, besides the air
 	pressure_ratio:        f32, // share of the air pressure the patch carries
 	full_deflection:       f32, // m of sideways patch deflection that counts as full, for the plough
+	hub_offset:            f32, // m the hub sits out along the axle from the strut's hub point
 	// m, the same 0.315 for every tyre in the original, apart from the patch's own radius; the importer fills it
 	rolling_radius:        f32,
 	tread_rubber:          Thermal_Mass, // one of the eight tread zones
