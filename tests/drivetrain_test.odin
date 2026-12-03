@@ -23,6 +23,8 @@ xsara_drivetrain :: proc() -> sim.Drivetrain {
 		output_inertia = 0.01,
 		wheel_inertia = 1,
 		clutch = 900,
+		gear_torque_least = -8000,
+		gear_torque_most = 10000,
 		shift_out = 0.01,
 		shift_in = 0.03,
 		differentials = {
@@ -40,6 +42,7 @@ SOUND_DRIVETRAIN :: sim.Drivetrain_Health {
 	brakes  = true,
 	starter = true,
 	battery = 1,
+	gears   = 1,
 }
 ENGINE_INERTIA :: 0.1
 FIRST :: sim.Forward_Gear{0}
@@ -184,4 +187,24 @@ shift_cuts_drive_then_engages :: proc(test: ^testing.T) {
 
 	_, beyond := sim.gear_ratio(drivetrain, sim.Forward_Gear{6})
 	testing.expect(test, !beyond, "a gear the box does not have is no gear")
+}
+
+// one step in first at a held engine torque, wheels free; the clutch passes about 0.55 of it to the gearbox
+gear_after_a_step :: proc(health: sim.Drivetrain_Health, engine_torque: f32) -> sim.Gear {
+	drivetrain := xsara_drivetrain()
+	state := rolling_drivetrain(10, FIRST)
+	state.engine_speed = drivetrain.forward[0] * drivetrain.final_ratio * 10
+	state.last_engine_torque = sim.ENGINE_TORQUE_GAIN * engine_torque
+	wheels: [sim.Corner]sim.Wheel_Drag
+	sim.step_drivetrain(drivetrain, ENGINE_INERTIA, &state, {gear = FIRST}, health, wheels, engine_torque, STEP)
+	return state.gear
+}
+
+@(test)
+damaged_gears_jump_out_under_load :: proc(test: ^testing.T) {
+	testing.expect_value(test, gear_after_a_step(SOUND_DRIVETRAIN, 500), sim.Gear(FIRST))
+	worn := SOUND_DRIVETRAIN
+	worn.gears = 0.02 // holds -160 to 200 N m
+	testing.expect_value(test, gear_after_a_step(worn, 310), sim.Gear(FIRST))
+	testing.expect_value(test, gear_after_a_step(worn, 500), sim.Gear(sim.Neutral{}))
 }

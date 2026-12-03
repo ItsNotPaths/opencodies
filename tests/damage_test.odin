@@ -17,7 +17,7 @@ targets_of :: proc(damaged: ^Damaged) -> sim.Damage_Targets {
 	return {engine = &damaged.engine, drivetrain = &damaged.drivetrain, corners = &damaged.corners}
 }
 
-// zone 6: the radiator and the brakes; zone 7: the starter; zone 1: the body around it, reaching zone 6 at 0.5 and denting 2 and 3 a little
+// zone 6: the radiator and the brakes; zone 7: the starter; zone 8: the gears; zone 1: the body around it, reaching zone 6 at 0.5 and denting 2 and 3 a little
 damage_table :: proc() -> ^sim.Damage_Table {
 	table := new(sim.Damage_Table)
 	table[6] = {
@@ -25,6 +25,7 @@ damage_table :: proc() -> ^sim.Damage_Table {
 		entry_count = 2,
 	}
 	table[7] = {entries = {0 = {effect = .Starter, threshold = 100}}, entry_count = 1}
+	table[8] = {entries = {0 = {effect = .Gears, threshold = 1000, gain = 0.0001}}, entry_count = 1}
 	table[1] = {
 		reaches = {0 = {zone = 6, weight = 0.5}},
 		reach_count = 1,
@@ -114,4 +115,16 @@ hard_hit_sets_the_engine_on_fire :: proc(test: ^testing.T) {
 	testing.expect(test, medium.engine.cylinders[0].spark && medium.drivetrain.starter)
 	for cylinder in full.engine.cylinders do testing.expect(test, !cylinder.spark)
 	testing.expect(test, !full.drivetrain.starter)
+}
+
+@(test)
+gears_wear_down_to_a_least_per_setting :: proc(test: ^testing.T) {
+	table := damage_table()
+	defer free(table)
+	state: sim.Damage_State
+	medium, full := sound_car(), sound_car()
+	sim.report_hit(table, .Medium, &state, targets_of(&medium), 8, nil, 50000)
+	sim.report_hit(table, .Full, &state, targets_of(&full), 8, nil, 50000)
+	testing.expect_value(test, medium.drivetrain.gears, 0.4)
+	testing.expect_value(test, full.drivetrain.gears, 0)
 }

@@ -1,6 +1,6 @@
 package sim
 
-// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, brakes, starter and corners, ported; gear wear, pop out and wheels coming off wait on the drivetrain; doors, bonnet and bumpers wait on loose-parts; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
+// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, gears, brakes, starter and corners, ported; wheels' drive coming off and a broken gearbox wait on the drivetrain; doors, bonnet and bumpers wait on loose-parts; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
 
 // The game's damage setting. Off is no damage at all; the original still dented the body then.
 Damage_Mode :: enum {
@@ -14,6 +14,7 @@ Damage_Setting :: struct {
 	hit_scale:          f32, // of every hit's impulse
 	mechanical:         bool, // hits reach the engine, clutch, starter and cooling
 	radiator_hole_most: f32,
+	gears_least:        f32, // the gears' health wears no lower
 	engine_fire:        bool, // a hard enough hit kills the electrics
 	cylinders_break:    bool, // for the engine's health
 	corner_sensitivity: f32, // to the corner's own loads
@@ -28,6 +29,7 @@ DAMAGE_SETTINGS := [Damage_Mode]Damage_Setting {
 		hit_scale = 0.7,
 		mechanical = true,
 		radiator_hole_most = 0.6,
+		gears_least = 0.4,
 		corner_sensitivity = 0.8,
 		damper_sensitivity = 0.95,
 		drivetrain_wear = 0.6,
@@ -53,6 +55,7 @@ Damage_Effect :: enum u8 {
 	Starter,
 	Brakes,
 	Clutch, // slips at CLUTCH_DAMAGED of its grip
+	Gears, // hold less torque before they jump out, wears
 	Corner_Side, // the corner's top mount pushed sideways, grows
 }
 
@@ -155,6 +158,9 @@ apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Dama
 		drivetrain.brakes = false
 	case .Clutch:
 		if setting.mechanical do drivetrain.clutch = min(drivetrain.clutch, CLUTCH_DAMAGED)
+	case .Gears:
+		// at 0 every gear jumps out at once and the car cannot drive
+		if setting.mechanical do drivetrain.gears = clamp(drivetrain.gears - grown, setting.gears_least, 1)
 	case .Corner_Side:
 		side := &targets.corners[entry.corner].top_mount_side
 		side^ = min(side^ + grown, 1)

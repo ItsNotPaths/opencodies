@@ -2,7 +2,7 @@ package sim
 
 import "core:math"
 
-// (hole drivetrain :tags (physics powertrain) :sev unchecked :needs (engine)) ported: gears and shifting, clutch, differentials, brakes, starter, one coupled solve; gear wear and torque pop out wait on the damage unit; ledger: ledger/drivetrain.txt
+// (hole drivetrain :tags (physics powertrain) :sev unchecked :needs (engine)) ported: gears and shifting, clutch, differentials, brakes, starter, one coupled solve; gears jump out past their torque; gear wear has no lock event to measure in the one solve, the wheels' drive coming off needs its own coordinate in it, and what a broken gearbox stops is not read (the operable test); ledger: ledger/drivetrain.txt
 
 // The engine turns the gearbox through the clutch; the gearbox drives the centre differential, which splits to the
 // front and rear differentials, each splitting to its two wheels. The clutch, the differentials' plates and the
@@ -64,6 +64,9 @@ Drivetrain :: struct {
 	// kg m2 each; the original never read the car's WheelInertia (2.0) and spun every wheel at 1.0
 	wheel_inertia:  f32,
 	clutch:         f32, // N m the clutch holds with the pedal up
+	// N m through the clutch a gear holds, against the engine braking and driving; past them it jumps out
+	gear_torque_least: f32,
+	gear_torque_most:  f32,
 	shift_out:      f32, // s from the start of a shift until the old gear is out
 	shift_in:       f32, // s until the new one is in
 	differentials:  [Differential_Position]Differential,
@@ -98,6 +101,7 @@ Drivetrain_Health :: struct {
 	brakes:  bool,
 	starter: bool,
 	battery: f32, // 0 to 1
+	gears:   f32, // 1 sound; the share of their torque limits the gears still hold
 }
 
 // what each wheel's tyre does to its spin this step
@@ -219,6 +223,10 @@ step_drivetrain :: proc(
 
 	for coordinate in 0 ..< COORDINATES do speeds[coordinate] += forces[coordinate] / inertia[coordinate] * step
 	solve_couplings(couplings[:count], inertia, &speeds, step)
+	if engaged {
+		through := -couplings[0].applied / step
+		if through < health.gears * drivetrain.gear_torque_least || through > health.gears * drivetrain.gear_torque_most do state.gear = Neutral{}
+	}
 
 	old_spins := state.spins
 	state.engine_speed = speeds[0]
