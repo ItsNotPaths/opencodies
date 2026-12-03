@@ -3,12 +3,6 @@ package sim
 import "core:math"
 import "core:math/linalg"
 
-// A triangle of the stage's ground, corners in metres, and the material it is made of.
-Ground_Triangle :: struct {
-	corners:  [3][3]f32,
-	material: u8, // into Level.materials
-}
-
 // Everything about one car that changes as it drives.
 Car_State :: struct {
 	body:              Body_State,
@@ -130,46 +124,15 @@ wheel_contact :: proc(level: Level, tyre: Tyre, body: Body_State, pose: Wheel_Po
 	down := linalg.quaternion_mul_vector3(body.orientation, pose.strut_axis)
 	hit, found := ground_hit(level, hub - down * GROUND_SEARCH_REACH, down, 2 * GROUND_SEARCH_REACH)
 	if !found do return nil
-	material := level.materials[hit.material]
+	surface_a, surface_b := level.materials[hit.surfaces[0]], level.materials[hit.surfaces[1]]
 	point := hub - down * GROUND_SEARCH_REACH + down * hit.distance
-	_, soil := soil_height(material, material, 0, point.xy)
+	_, soil := soil_height(surface_a, surface_b, hit.blend, point.xy)
 	to_car := conj(body.orientation)
 	wear := wheel.tyre.wear[tread_zone(wheel.angle)]
 	return Wheel_Contact {
 		normal = linalg.quaternion_mul_vector3(to_car, hit.normal),
 		velocity = linalg.quaternion_mul_vector3(to_car, point_velocity(body, point)),
 		hub_height = linalg.dot(hub - point, hit.normal) - soil,
-		ground = blend_ground(tyre, wear, material, material, 0),
+		ground = blend_ground(tyre, wear, surface_a, surface_b, hit.blend),
 	}
-}
-
-Ground_Hit :: struct {
-	distance: f32, // m along the search
-	normal:   [3]f32, // unit, facing the search's start
-	material: u8,
-}
-
-// The nearest triangle a line from start along direction meets within length; both faces count.
-ground_hit :: proc(level: Level, start, direction: [3]f32, length: f32) -> (nearest: Ground_Hit, found: bool) {
-	nearest.distance = length
-	for triangle in level.ground {
-		a, b, c := triangle.corners[0], triangle.corners[1], triangle.corners[2]
-		edge_one, edge_two := b - a, c - a
-		across := linalg.cross(direction, edge_two)
-		determinant := linalg.dot(edge_one, across)
-		if abs(determinant) < 1e-9 do continue
-		offset := start - a
-		u := linalg.dot(offset, across) / determinant
-		if u < 0 || u > 1 do continue
-		turned := linalg.cross(offset, edge_one)
-		v := linalg.dot(direction, turned) / determinant
-		if v < 0 || u + v > 1 do continue
-		distance := linalg.dot(edge_two, turned) / determinant
-		if distance < 0 || distance >= nearest.distance do continue
-		normal := linalg.normalize(linalg.cross(edge_one, edge_two))
-		if linalg.dot(normal, direction) > 0 do normal = -normal
-		nearest = {distance, normal, triangle.material}
-		found = true
-	}
-	return
 }

@@ -11,6 +11,7 @@ FLAT_GRAVEL := [?]sim.Ground_Triangle {
 	{corners = {{-200, -200, 0}, {200, -200, 0}, {200, 200, 0}}},
 	{corners = {{-200, -200, 0}, {200, 200, 0}, {-200, 200, 0}}},
 }
+FLAT_SURFACE_MAPS := [1]sim.Surface_Map{} // every cell material 0
 FLAT_MATERIALS := [?]sim.Material {
 	{kind = .Gravel, static_friction = 1, kinetic_friction = 0.8, soil_static_friction = 1, soil_kinetic_friction = 0.8, response = sim.Bounce{}},
 }
@@ -38,7 +39,12 @@ built_xsara :: proc(test: ^testing.T) -> (car: ^sim.Car, tyre: sim.Tyre, built: 
 }
 
 drive :: proc(car: ^sim.Car, tyre: sim.Tyre, state: ^sim.Car_State, controls: sim.Controls, seconds: f32) {
-	level := sim.Level{ground = FLAT_GRAVEL[:], materials = FLAT_MATERIALS[:]}
+	level := sim.Level {
+		ground       = FLAT_GRAVEL[:],
+		ground_grid  = sim.build_ground_grid(FLAT_GRAVEL[:], context.temp_allocator),
+		surface_maps = FLAT_SURFACE_MAPS[:],
+		materials    = FLAT_MATERIALS[:],
+	}
 	for _ in 0 ..< int(seconds / sim.STEP_TIME) do sim.step_car(car^, tyre, level, {.Clutch_Help}, state, controls, sim.STEP_TIME)
 }
 

@@ -1,7 +1,7 @@
 // The car sim: no files, no game values. The host hands it a car and a level as plain data.
 package sim
 
-// (hole car-dataset :tags (physics base) :sev missing-system) the car's values; the fields follow the step. Engines are their own data files that a car names, held by value. The files carry comments where an imported value keeps an original oddity (the MG ZR's front diff never unlocked, so it imports as locked; it only slipped with one front wheel held by its brake). Control unit: shift points in rpm become rad/s, a 0 point becomes none. The damage table, the engine's values (all but its volumetric efficiency, turbo or not, and rev limit) and the tyres' heat masses are the same for every car and live only in the exe: the importer finds them in the player's exe by pattern. Tyres are their own file of seven types (tarmac, gravel dry, intermediate, wet; snow); the stage's pick goes on all four wheels. The hull and other body points import in the car frame, centred on the centre of gravity, shifted once; the original shifted the shared shape in place on each car's first step; ledger: ledger/dataset.txt
+// (hole car-dataset :tags (physics base) :sev unchecked) the car's values, which rbr-import writes and the loader reads; the fields follow the step. Engines are their own data files that a car names, held by value. The files carry comments where an imported value keeps an original oddity (the MG ZR's front diff never unlocked, so it imports as locked; it only slipped with one front wheel held by its brake). Control unit: shift points in rpm become rad/s, a 0 point becomes none. The damage table, the engine's values (all but its volumetric efficiency, turbo or not, and rev limit) and the tyres' heat masses are the same for every car and live only in the exe: the importer finds them in the player's exe by pattern. Tyres are their own file of seven types (tarmac, gravel dry, intermediate, wet; snow); the stage's pick goes on all four wheels. The hull and other body points import in the car frame, centred on the centre of gravity, shifted once; the original shifted the shared shape in place on each car's first step; ledger: ledger/dataset.txt
 // One car, as its data files give it.
 Car :: struct {
 	body:            Body,
@@ -30,7 +30,9 @@ Controls :: struct {
 // The stage as plain data the host keeps.
 Level :: struct {
 	ground:       []Ground_Triangle,
-	materials:    []Material, // by the triangles' material number
+	ground_grid:  Ground_Grid, // build_ground_grid of ground
+	surface_maps: []Surface_Map,
+	materials:    []Material, // by the surface maps' cells
 	route_spline: []Route_Point, // the road's centre line
 	lines:        Stage_Lines,
 	brake_walls:  []Brake_Wall_Quad,
