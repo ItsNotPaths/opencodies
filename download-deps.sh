@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 # vendor/<name>  repo  commit
 pins='
-forms  https://github.com/cornucopia-desktop/forms  f5b64d0eb9646b388e97d7a7fd496acdf7e887fc
+forms  https://github.com/cornucopia-desktop/forms  66b622bf3fcb3c7ee09a4338dd1409163139b94b
 '
 
 clones=$(mktemp -d)
