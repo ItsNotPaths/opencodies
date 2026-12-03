@@ -9,6 +9,17 @@ import "core:math/linalg"
 TYRE_LOAD_AXIS :: [8]f32{0, 2000, 3000, 4000, 5000, 6000, 9000, 20000}
 
 // The tyre as the car files give it.
+// The seven tyres a stage picks from: dry, intermediate or wet on tarmac and gravel, one for snow.
+Tyre_Type :: enum {
+	Tarmac_Dry,
+	Tarmac_Intermediate,
+	Tarmac_Wet,
+	Gravel_Dry,
+	Gravel_Intermediate,
+	Gravel_Wet,
+	Snow,
+}
+
 Tyre :: struct {
 	cornering_stiffness:   [8]f32, // N per rad, over load
 	traction_stiffness:    [8]f32, // N per unit slip ratio, over load

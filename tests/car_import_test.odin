@@ -1,5 +1,6 @@
 package tests
 
+import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
@@ -138,4 +139,30 @@ car_import_powertrain :: proc(test: ^testing.T) {
 	testing.expectf(test, has_up && near_ratio(up, 8300 * math.PI / 30), "up %v", up)
 	_, has_down := zr.control_unit.shift_points[0].down.?
 	testing.expect(test, !has_down) // 0 rpm is no shift
+}
+
+import_tyres_of :: proc(test: ^testing.T, archive: []importer.Rbz_Entry, brand: string) -> (tyres: [sim.Tyre_Type]sim.Tyre) {
+	for entry in archive {
+		if entry.name != fmt.tprintf("Physics/%s/tyres.lsp", brand) do continue
+		file, _ := importer.read_lsp(string(entry.data), context.temp_allocator)
+		root, is_root := importer.file_root(file)
+		testing.expect(test, is_root)
+		reader := importer.Field_Reader{brand, make([dynamic]string, context.temp_allocator)}
+		importer.import_tyres(&tyres, root, &reader)
+		for problem in reader.problems do testing.expectf(test, false, "%s", problem)
+	}
+	return
+}
+
+@(test)
+car_import_tyres :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+	michelin := import_tyres_of(test, archive, "michelin")
+	testing.expect(test, michelin == import_tyres_of(test, archive, "pirelli"))
+	testing.expect_value(test, michelin[.Tarmac_Dry].full_deflection, 0.045)
+	testing.expect_value(test, michelin[.Snow].full_deflection, 0.09)
+	grip := michelin[.Tarmac_Dry].surface_grip
+	testing.expectf(test, grip == {.Rough = 0.8, .Gravel = 0.8, .Tarmac = 1.0, .Snow = 0.2, .Dirt = 0.8, .Grass = 0.7}, "grip %v", grip)
 }

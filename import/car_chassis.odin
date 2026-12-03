@@ -216,7 +216,6 @@ setup_vector :: proc(reader: ^Field_Reader, files: Car_Files, path: ..string) ->
 }
 
 // One number, or a problem.
-@(private = "file")
 field_number :: proc(reader: ^Field_Reader, layers: []Lsp_List, where_from: string, path: ..string) -> f32 {
 	values, found := layered_field(layers, ..path)
 	if found && len(values) == 1 {
