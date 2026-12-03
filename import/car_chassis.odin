@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:math/linalg"
 import sim "../sim"
 
 // One car on one surface as the game merged it: the car's common file, then its surface file, in the def table;
@@ -30,6 +31,13 @@ CORNER_NAMES := [sim.Corner]string {
 	.Rear_Right  = "RB",
 }
 
+HINGED_NAMES := [sim.Hinged_Part]string {
+	.Door_Left  = "CAR_DOOR_L",
+	.Door_Right = "CAR_DOOR_R",
+	.Bonnet     = "CAR_BONNET",
+	.Exhaust    = "CAR_EXHAUSTPIPE",
+}
+
 MOUNTED_NAMES := [sim.Mounted_Part]string {
 	.Front_Bumper = "CAR_BUMPER_F",
 	.Rear_Bumper  = "CAR_BUMPER_B",
@@ -51,6 +59,7 @@ import_chassis :: proc(car: ^sim.Car, files: Car_Files, reader: ^Field_Reader) {
 		rack_ratio = def_number(reader, files, "CAR_ROOT", "SteeringRackRatio"),
 	}
 	for &wheel, corner in car.wheels do wheel = import_wheel(reader, files, corner, centre)
+	for &hinge, part in car.hinges do hinge = import_hinge(reader, files, HINGED_NAMES[part], centre)
 	for &mount, part in car.mounts do mount = def_vector(reader, files, MOUNTED_NAMES[part], "vecBasePoint_PRF") - centre
 }
 
@@ -104,6 +113,57 @@ import_wheel :: proc(reader: ^Field_Reader, files: Car_Files, corner: sim.Corner
 	return {suspension, spring_damper}
 }
 
+// The files give the hinge in two frames, the car's and the part's own, each by an axis and a zero direction; at
+// angle 0 the part's frame turns into the car's by the one basis times the other's inverse.
+@(private = "file")
+import_hinge :: proc(reader: ^Field_Reader, files: Car_Files, name: string, centre: [3]f32) -> sim.Hinge {
+	axis := linalg.normalize(def_vector(reader, files, name, "vecHingeAxis_RF"))
+	car_basis := hinge_basis(axis, def_vector(reader, files, name, "vecZeroAxis_RF"))
+	part_basis := hinge_basis(def_vector(reader, files, name, "vecHingeAxis_BF"), def_vector(reader, files, name, "vecZeroAxis_BF"))
+	part_to_car := car_basis * linalg.transpose(part_basis)
+	hinge := sim.Hinge {
+		axis    = axis,
+		point   = def_vector(reader, files, name, "vecHingePoint_RF") - centre,
+		lever   = part_to_car * -def_vector(reader, files, name, "vecHingePoint_BF"),
+		rest    = linalg.quaternion_from_matrix3_f32(part_to_car),
+		least   = def_number(reader, files, name, "HingeMinAngle"),
+		most    = def_number(reader, files, name, "HingeMaxAngle"),
+		start   = def_number(reader, files, name, "HingeDefaultAngle"),
+		inertia = def_number(reader, files, name, "InertiaHingeAxis"),
+		mass    = 1 / def_number(reader, files, name, "InverseMass"),
+		// restitution: only in the exe
+	}
+	// a part with no face, the exhaust, takes no air
+	if def_has(files, name, "FaceArea") {
+		hinge.face_area = def_number(reader, files, name, "FaceArea")
+		hinge.face_normal = part_to_car * def_vector(reader, files, name, "vecFaceNormal_BF")
+	}
+	if def_has(files, name, "Spring0Type") && def_number(reader, files, name, "Spring0Type") == 2 {
+		hinge.stop = sim.Hinge_Stop {
+			centre     = def_number(reader, files, name, "Spring0Pos"),
+			half_width = def_number(reader, files, name, "Spring0Span"),
+			stiffness  = def_number(reader, files, name, "Spring0Stiff"),
+			damping    = def_number(reader, files, name, "Spring0Damp"),
+			give       = def_number(reader, files, name, "Spring0MaxDisp"),
+		}
+	}
+	hinge.starts_free = def_has(files, name, "Unlocked") && def_number(reader, files, name, "Unlocked") != 0
+	return hinge
+}
+
+// Columns: the axis, the zero direction made square to it, and their cross.
+@(private = "file")
+hinge_basis :: proc(axis, zero: [3]f32) -> matrix[3, 3]f32 {
+	first := linalg.normalize(axis)
+	second := linalg.normalize(zero - first * linalg.dot(first, zero))
+	third := linalg.cross(first, second)
+	return {
+		first.x, second.x, third.x,
+		first.y, second.y, third.y,
+		first.z, second.z, third.z,
+	}
+}
+
 // The setup's own top mount; a setup without one names a slot of the setup menu's list.
 @(private = "file")
 top_mount :: proc(reader: ^Field_Reader, files: Car_Files, corner: sim.Corner) -> [3]f32 {
@@ -114,6 +174,13 @@ top_mount :: proc(reader: ^Field_Reader, files: Car_Files, corner: sim.Corner) -
 	slot := int(setup_number(reader, files, setup_wheel, "TopMountSlot"))
 	options := []Lsp_List{files.options}
 	return field_vector(reader, options, "options", fmt.tprintf("WheelOptions%s", CORNER_NAMES[corner]), fmt.tprintf("vecTopMount%02d", slot))
+}
+
+def_has :: proc(files: Car_Files, instance: string, path: ..string) -> bool {
+	def, known := files.defs[instance]
+	if !known do return false
+	_, found := layered_field(def.layers[:], ..path)
+	return found
 }
 
 def_number :: proc(reader: ^Field_Reader, files: Car_Files, instance: string, path: ..string) -> f32 {

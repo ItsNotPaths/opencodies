@@ -1,5 +1,6 @@
 package tests
 
+import "core:math/linalg"
 import "core:testing"
 import importer "../import"
 import sim "../sim"
@@ -74,4 +75,26 @@ car_import_names_what_is_missing :: proc(test: ^testing.T) {
 	importer.import_chassis(&car, files, &reader)
 	testing.expect(test, len(reader.problems) > 50)
 	testing.expect_value(test, car.body.inverse_mass, 0) // two numbers where one belongs is no value
+}
+
+@(test)
+car_import_folds_the_hinge_frames :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+	xsara := import_car(test, archive, "c_xsara", "gravel")
+	door := xsara.hinges[.Door_Left]
+	// the door hangs back from its hinge and its face looks out to the left (+x)
+	testing.expectf(test, close_to(door.lever, {0, 0.5, 0}), "lever %v", door.lever)
+	testing.expectf(test, close_to(door.face_normal, {1, 0, 0}), "face %v", door.face_normal)
+	testing.expect_value(test, door.mass, 20)
+	_, has_stop := door.stop.?
+	testing.expect(test, has_stop && !door.starts_free)
+
+	exhaust := xsara.hinges[.Exhaust]
+	testing.expect(test, exhaust.starts_free)
+	testing.expect_value(test, exhaust.face_area, 0)
+	// at rest the part's own frame is turned as its face is: the door's face is -z in its own frame
+	turned := linalg.quaternion_mul_vector3(door.rest, [3]f32{0, 0, -1})
+	testing.expectf(test, close_to(turned, door.face_normal), "rest turns -z to %v", turned)
 }
