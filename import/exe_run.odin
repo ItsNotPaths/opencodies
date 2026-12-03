@@ -306,3 +306,8 @@ read_memory :: proc(run: ^Exe_Run, address: u32, size: u32, allocator := context
 	if unicorn.mem_read(run.engine, u64(address), raw_data(block), u64(size)) != unicorn.OK do return nil, .Bad_Access
 	return block, .None
 }
+
+// A 32 bit value in the code itself, as an instruction's immediate.
+code_u32 :: proc(run: ^Exe_Run, address: u32) -> (u32, Exe_Error) {
+	return read32(run.image, int(address) - int(run.base))
+}

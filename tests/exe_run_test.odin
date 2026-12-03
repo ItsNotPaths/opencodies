@@ -111,3 +111,33 @@ exe_engine_is_the_shipped_engine :: proc(test: ^testing.T) {
 	testing.expect_value(test, turbo.manifold_volume, 0.03)
 	testing.expect_value(test, turbo.boost_limit[0], 285000)
 }
+
+@(test)
+exe_car_and_tyre_constants :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	run := game_exe()
+	if run == nil do return
+	defer importer.close_exe(run)
+	reader := importer.Field_Reader{"exe", make([dynamic]string, context.temp_allocator)}
+	car: sim.Car
+	tyres: sim.Tyre_Set
+	importer.extract_car_constants(run, &car, &reader)
+	importer.extract_tyre_constants(run, &tyres, &reader)
+	for problem in reader.problems do testing.expectf(test, false, "%s", problem)
+
+	testing.expect_value(test, car.wheels[.Rear_Right].spring_damper.droop_stiffness, 600000)
+	testing.expect_value(test, car.hinges[.Bonnet].restitution, 0.05)
+	testing.expect_value(test, car.drivetrain.wheel_inertia, 1)
+	testing.expect_value(test, car.drivetrain.clutch, 900)
+	testing.expect_value(test, car.drivetrain.starter, 80)
+	testing.expect_value(test, car.drivetrain.shift_out, 0.01)
+	testing.expectf(test, abs(car.drivetrain.shift_in - 0.03) < 1e-6, "shift in %v", car.drivetrain.shift_in)
+	testing.expect_value(test, car.drivetrain.brakes[.Rear_Left].radius, 0.25)
+	testing.expectf(test, abs(car.drivetrain.brakes[.Front_Left].friction - 0.398) < 1e-3, "friction %v", car.drivetrain.brakes[.Front_Left].friction)
+	testing.expect_value(test, car.control_unit.up_hold, 0.7)
+	testing.expect_value(test, car.control_unit.down_hold, 0.2)
+	testing.expect_value(test, car.control_unit.clutch_closing, 4)
+	testing.expect_value(test, tyres[.Snow].rolling_radius, 0.315)
+	testing.expect_value(test, tyres[.Gravel_Wet].tread_rubber, sim.Thermal_Mass{0.02, 2000, 1})
+	testing.expect_value(test, tyres[.Gravel_Wet].rim, sim.Thermal_Mass{9, 2000, 2})
+}
