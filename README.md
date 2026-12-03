@@ -8,6 +8,7 @@ stages exported to standard formats, driven online against ghosts. Bring your ow
 - `scene/`: the frame scene types of `docs/scene.md`, the standard for assets, levels and drawing.
 - `import/`: `rbr-import <game> <out>`, the game's files to glb, dds, levels and the car dataset.
 - `sim/`: the car sim. No files, no game values.
+- `loader/`: the importer's forms files into sim values, for the host (libforms).
 
 Odin dev-2026-10 (`mise.toml`), as openwavu, so code moves between the two.
 
