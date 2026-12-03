@@ -10,6 +10,9 @@ Read_Error :: enum {
 	Not_Built,
 	Bad_Archive,
 	Too_Large,
+	Too_Deep,
+	Unclosed_List,
+	Unclosed_Text,
 }
 
 // .rbz is a plain zip (stored and deflate).
