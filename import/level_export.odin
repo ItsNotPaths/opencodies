@@ -9,6 +9,7 @@ import sim "../sim"
 import "gltf"
 
 // stages/<stage>/surfaces.forms: the surface maps of each wetness and wear, as indexes into the stage's names.
+// The last map of each set is all Undefined.
 Stage_Surfaces :: struct {
 	names: []string, // the game's surface names
 	sets:  []Stage_Surface_Set,
@@ -23,6 +24,8 @@ Surface_Map :: struct {
 	width, height: int,
 	surfaces:      []u8, // into names, row by row
 }
+UNDEFINED_SURFACE :: 0 // the surface id the game fell back to
+
 Wetness :: enum {
 	Dry,
 	Damp,
@@ -89,6 +92,9 @@ export_level :: proc(stem, folder: string, names: ^Surface_Names) -> Export_Erro
 	lines, lines_error := read_timing_lines(files[3], context.temp_allocator)
 	if lines_error != .None do return stage_problem(stem, "dls", lines_error)
 	surfaces := stage_surfaces(stem, sets, names) or_return
+	// a map index past the maps read as Undefined in the game; it now names the Undefined map stage_surfaces adds
+	undefined_map := u8(len(sets[0].maps))
+	for &triangle in ground do for &index in triangle.maps do index = min(index, undefined_map)
 
 	if !make_folder(folder) do return .Write_Failed
 	write_glb(path_join(folder, "collision.glb"), ground_gltf(ground)) or_return
@@ -107,11 +113,15 @@ stage_problem :: proc(stem, file: string, error: Read_Error) -> Export_Error {
 	return .Bad_Input
 }
 
-// Surface ids to indexes into the names the stage uses, lowest id first. A set's name ends in its wetness and
-// wear, which the game matched to pick the set.
-@(private = "file")
+// Surface ids to indexes into the names the stage uses, lowest id first; the maps as the game read them. A set's
+// name ends in its wetness and wear, which the game matched to pick the set.
 stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names) -> (surfaces: Stage_Surfaces, error: Export_Error) {
+	if len(sets) == 0 || len(sets[0].maps) >= 256 {
+		fmt.eprintfln("%s: %d surface sets, %d maps in the first", stem, len(sets), len(sets) > 0 ? len(sets[0].maps) : 0)
+		return {}, .Bad_Input
+	}
 	used: [256]bool
+	used[UNDEFINED_SURFACE] = true
 	for set in sets do for surface_map in set.maps do for id in surface_map do used[id] = true
 	indexes: [256]u8
 	stage_names := make([dynamic]string, context.temp_allocator)
@@ -135,10 +145,23 @@ stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names)
 			fmt.eprintfln("%s: surface set %q names no wetness and wear", stem, set.name)
 			return {}, .Bad_Input
 		}
-		maps := make([]Surface_Map, len(set.maps), context.temp_allocator)
+		if len(set.maps) != len(sets[0].maps) {
+			fmt.eprintfln("%s: surface set %q has %d maps, the first %d", stem, set.name, len(set.maps), len(sets[0].maps))
+			return {}, .Bad_Input
+		}
+		maps := make([]Surface_Map, len(set.maps) + 1, context.temp_allocator)
 		for &surface_map, slot in maps {
 			surface_map = {SURFACE_MAP_SIDE, SURFACE_MAP_SIDE, make([]u8, SURFACE_MAP_BYTES, context.temp_allocator)}
-			for id, cell in set.maps[slot] do surface_map.surfaces[cell] = indexes[id]
+			if slot == len(set.maps) {
+				slice.fill(surface_map.surfaces, indexes[UNDEFINED_SURFACE])
+				continue
+			}
+			// the game read cell (u, u), never v: every row is the diagonal, so a (u, v) read finds what it found
+			for row in 0 ..< SURFACE_MAP_SIDE {
+				for column in 0 ..< SURFACE_MAP_SIDE {
+					surface_map.surfaces[row * SURFACE_MAP_SIDE + column] = indexes[set.maps[slot][column * SURFACE_MAP_SIDE + column]]
+				}
+			}
 		}
 		surfaces.sets[index] = {set.name, wetness, wear, maps}
 	}

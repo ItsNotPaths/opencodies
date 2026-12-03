@@ -277,3 +277,23 @@ surface_names_come_from_the_exe :: proc(test: ^testing.T) {
 	testing.expect_value(test, names[0].? or_else "none", "Undefined")
 	testing.expect_value(test, names[17].? or_else "none", "Gravel_Fine_Shallow_Dry") // as physics.lsp's ;id comment
 }
+
+@(test)
+surface_maps_read_by_u_and_v_give_the_game_s_cells :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	names: importer.Surface_Names
+	names[0], names[5], names[9] = "Undefined", "Gravel", "Grass"
+	// gravel on the diagonal but at column 3, grass everywhere else: the game only ever read the diagonal
+	painted: [256]u8
+	for row in 0 ..< 16 do for column in 0 ..< 16 do painted[16 * row + column] = row == column && column != 3 ? 5 : 9
+	maps := [][256]u8{painted}
+	sets := []importer.Surface_Set{{"school standard damp worn", maps}}
+	surfaces, error := importer.stage_surfaces("test", sets, &names)
+	testing.expect_value(test, error, importer.Export_Error.None)
+	testing.expect(test, slice.equal(surfaces.names, []string{"Undefined", "Gravel", "Grass"}))
+	read := surfaces.sets[0].maps[0].surfaces
+	for row in 0 ..< 16 do for column in 0 ..< 16 do testing.expect_value(test, read[16 * row + column], column == 3 ? 2 : 1)
+	testing.expect_value(test, surfaces.sets[0].wetness, importer.Wetness.Damp)
+	testing.expect_value(test, len(surfaces.sets[0].maps), 2)
+	testing.expect(test, slice.all_of(surfaces.sets[0].maps[1].surfaces, 0))
+}
