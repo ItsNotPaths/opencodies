@@ -183,7 +183,7 @@ enum_by_name :: proc($Kind: typeid, word: string) -> (Kind, bool) {
 }
 
 // One primitive, three corners of its own per triangle so each triangle keeps its surface data:
-// _SURFACE (map A, map B, weight A, weight B; a weight's bit 7 is the triangle's flag beside that weight set) and
+// _SURFACE (map A, map B, the blend toward B, the ray weight; bit 7 of the last two is the triangle's flag beside it) and
 // _SURFACE_UV (u, v on map A, then on map B).
 ground_gltf :: proc(triangles: []Stage_Triangle) -> ^gltf.Gltf {
 	context.allocator = context.temp_allocator

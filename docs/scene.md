@@ -59,9 +59,10 @@ plain arrays (`load_level(corners, codes)`, as opencodies' `sim_load_mesh`).
 - `collision.glb`: triangles only, in glTF's frame like every asset. When a triangle is one surface, each
   primitive's material name is a 4 byte surface code (`GRVL`), the same codes as opencodies.
 - A game whose ground varies inside a triangle keeps its own data in custom vertex attributes (glTF's `_NAME`
-  rule), every triangle with three corners of its own. RBR's: `_SURFACE` (u8 map A, map B, weight A, weight B;
-  a weight's bit 7 is the game's flag beside that weight set) and `_SURFACE_UV` (u8 u, v on map A, then on
-  map B, 0..15). The maps are in `surfaces.forms`: the stage's surface names, then per wetness and wear the
+  rule), every triangle with three corners of its own. RBR's: `_SURFACE` (u8 map A, map B, the blend from A's
+  surface to B's, 0..31, and a weight only the rigid body's ray down reads; bit 7 of those two is the game's
+  flag beside each) and `_SURFACE_UV` (u8 u, v on map A, then on map B, 0..15). The maps are in
+  `surfaces.forms`: the stage's surface names, then per wetness and wear the
   16 x 16 maps as indexes into them, the cell at (16 u, 16 v), clamped. The importer stores them as the game
   read them (it read only each map's diagonal) and adds an all-`Undefined` map for triangles that named none.
 - `route.forms`, in the sim's frame (RBR: metres, Z up): the road's spline, the timing lines as distances

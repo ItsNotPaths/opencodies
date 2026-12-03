@@ -21,8 +21,10 @@ Stage_Triangle :: struct {
 	corners: [3][3]f32,
 	maps:    [2]u8, // A and B, into the surface set's maps; an index past them reads as the game's Undefined
 	uvs:     [3][4]u8, // per corner: u, v on map A, then on map B, 0..15
-	weights: [3][2]u8, // per corner: A, B, 0..31
-	flags:   [2]bool, // the bit beside each weight set; what reads it is not known
+	// per corner, 0..31: the blend from map A's surface to map B's, then a weight only the rigid body's ray down
+	// reads, for what is not known
+	weights: [3][2]u8,
+	flags:   [2]bool, // the bit beside each weight; what reads it is not known
 }
 
 // One set of surface maps: the surface ids each 16 x 16 map holds, row by row.
