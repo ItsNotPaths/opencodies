@@ -1,3 +1,162 @@
 package sim
 
-// (hole damage :tags (physics vehicle) :sev unread :needs (car)) damage to engine, gearbox, suspension and tyres. A hit's zone comes from the car's own hull, by a ray from the centre out 10 m through the hit point, not from the contact; ledger: ledger/damage.txt
+// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, brakes, starter and corners, ported; gear wear, pop out and wheels coming off wait on the drivetrain; doors, bonnet and bumpers wait on loose-parts; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
+
+// The game's damage setting. Off is no damage at all; the original still dented the body then.
+Damage_Mode :: enum {
+	Off,
+	Light,
+	Medium,
+	Full,
+}
+
+Damage_Setting :: struct {
+	hit_scale:          f32, // of every hit's impulse
+	mechanical:         bool, // hits reach the engine, clutch, starter and cooling
+	radiator_hole_most: f32,
+	engine_fire:        bool, // a hard enough hit kills the electrics
+	cylinders_break:    bool, // for the engine's health
+	corner_sensitivity: f32, // to the corner's own loads
+	damper_sensitivity: f32, // to the damper's own loads
+	drivetrain_wear:    f32,
+}
+
+DAMAGE_SETTINGS := [Damage_Mode]Damage_Setting {
+	.Off = {},
+	.Light = {hit_scale = 0.2, corner_sensitivity = 0.5, damper_sensitivity = 0.5, drivetrain_wear = 0.2},
+	.Medium = {
+		hit_scale = 0.7,
+		mechanical = true,
+		radiator_hole_most = 0.6,
+		corner_sensitivity = 0.8,
+		damper_sensitivity = 0.95,
+		drivetrain_wear = 0.6,
+	},
+	.Full = {
+		hit_scale = 1,
+		mechanical = true,
+		radiator_hole_most = 0.9,
+		engine_fire = true,
+		cylinders_break = true,
+		corner_sensitivity = 1,
+		damper_sensitivity = 1,
+		drivetrain_wear = 1,
+	},
+}
+
+Damage_Effect :: enum u8 {
+	Radiator_Hole, // grows with the hit past the threshold
+	Intake_Leak, // grows
+	Oil_Line_Leak, // grows
+	Oil_Pump, // wears
+	Coolant_Circuit, // broken outright
+	Starter,
+	Brakes,
+	Clutch, // slips at CLUTCH_DAMAGED of its grip
+	Corner_Side, // the corner's top mount pushed sideways, grows
+}
+
+Damage_Entry :: struct {
+	effect:    Damage_Effect,
+	threshold: f32, // N s of hit
+	gain:      f32, // per N s past the threshold, for the effects that grow or wear
+	corner:    Corner,
+}
+
+Damage_Link :: struct {
+	zone:   u8,
+	weight: f32,
+}
+
+// A zone of the body, as the car's hull numbers it. A hit names two: the part it struck and the body around it.
+Damage_Zone :: struct {
+	entries:      [4]Damage_Entry, // set off when the zone is the part struck
+	entry_count:  int,
+	reaches:      [4]Damage_Link, // zones whose entries a hit on this body zone also sets off, weighted
+	reach_count:  int,
+	spreads:      [4]Damage_Link, // neighbours dented with it, weighted
+	spread_count: int,
+	dent_scale:   f32, // dent per N s
+	fire_share:   f32, // of the hit that counts toward an engine fire
+}
+
+// Every byte a hull can name; the shipped cars use the first 64.
+Damage_Table :: [256]Damage_Zone
+
+Damage_State :: struct {
+	dents: [256]f32, // 0 to 1, how bent each zone of the body looks
+	seed:  u32,
+}
+
+Damage_Targets :: struct {
+	engine:     ^Engine_Health,
+	drivetrain: ^Drivetrain_Health,
+	corners:    ^[Corner]Corner_Damage,
+}
+
+HIT_SCATTER :: 0.1 // each entry takes the hit up to this share stronger or weaker
+ENGINE_FIRE_IMPULSE :: 11000.0 // N s
+CLUTCH_DAMAGED :: 0.3
+
+// One hit on the body, with the impulse of the collision, N s.
+report_hit :: proc(
+	table: ^Damage_Table,
+	mode: Damage_Mode,
+	state: ^Damage_State,
+	targets: Damage_Targets,
+	part_zone, body_zone: Maybe(u8),
+	impulse: f32,
+) {
+	if mode == .Off do return
+	setting := DAMAGE_SETTINGS[mode]
+	strength := setting.hit_scale * impulse
+	if part, struck := part_zone.?; struck do set_off(&table[part], setting, state, targets, strength)
+	body, struck := body_zone.?
+	if !struck do return
+	zone := &table[body]
+	// the original stopped denting the neighbours at the first one it raised
+	dent(state, body, zone.dent_scale * impulse)
+	for link in zone.spreads[:zone.spread_count] do dent(state, link.zone, link.weight * zone.dent_scale * impulse)
+	for link in zone.reaches[:zone.reach_count] do set_off(&table[link.zone], setting, state, targets, link.weight * strength)
+	if setting.engine_fire && zone.fire_share * strength > ENGINE_FIRE_IMPULSE {
+		for &cylinder in targets.engine.cylinders do cylinder.spark = false
+		targets.drivetrain.starter = false
+	}
+}
+
+dent :: proc(state: ^Damage_State, zone: u8, amount: f32) {
+	state.dents[zone] = max(state.dents[zone], min(amount, 1))
+}
+
+set_off :: proc(zone: ^Damage_Zone, setting: Damage_Setting, state: ^Damage_State, targets: Damage_Targets, strength: f32) {
+	for entry in zone.entries[:zone.entry_count] {
+		hit := strength * (1 - HIT_SCATTER + 2 * HIT_SCATTER * next_random(&state.seed))
+		if hit > entry.threshold do apply_damage(entry, setting, targets, hit - entry.threshold)
+	}
+}
+
+apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Damage_Targets, past: f32) {
+	engine, drivetrain := targets.engine, targets.drivetrain
+	grown := past * entry.gain
+	switch entry.effect {
+	case .Radiator_Hole:
+		if setting.mechanical do engine.radiator_hole = min(engine.radiator_hole + grown, setting.radiator_hole_most)
+	case .Intake_Leak:
+		engine.intake_leak = min(engine.intake_leak + grown, 1)
+	case .Oil_Line_Leak:
+		if setting.mechanical do engine.oil_line_leak = min(engine.oil_line_leak + grown, 1)
+	case .Oil_Pump:
+		if setting.mechanical do engine.oil_pump = max(engine.oil_pump - grown, 0)
+	case .Coolant_Circuit:
+		if setting.mechanical do engine.coolant_flows = false
+	case .Starter:
+		if setting.mechanical do drivetrain.starter = false
+	case .Brakes:
+		drivetrain.brakes = false
+	case .Clutch:
+		if setting.mechanical do drivetrain.clutch = min(drivetrain.clutch, CLUTCH_DAMAGED)
+	case .Corner_Side:
+		side := &targets.corners[entry.corner].top_mount_side
+		side^ = min(side^ + grown, 1)
+	}
+}
