@@ -2,7 +2,7 @@ package sim
 
 import "core:math"
 
-// (hole engine :tags (physics powertrain) :sev unchecked :needs (math)) the cycle and the turbo are ported: work table from the cylinder geometry, crank, charge, firing, valves, compressor, turbine, shaft; heat, oil, damage friction and the damage roll are not; ledger: ledger/engine.txt
+// (hole engine :tags (physics powertrain) :sev unchecked :needs (math)) ported: work table from the cylinder geometry, crank, charge, firing, turbo, oil, friction, heat, cracking; not yet checked against the original; ledger: ledger/engine.txt
 
 // A four stroke cycle per cylinder: the crank turns 4 pi per cycle and each cylinder's work along it comes from a
 // table built once from its geometry. Torque is the work done over the angle swept.
@@ -72,6 +72,10 @@ Engine :: struct {
 	throttle_fill:         [17]f32,
 	rev_limit:             f32, // rad/s, where the control unit starts cutting cylinders
 	inertia:               f32, // kg m2 of the crank, which the drivetrain turns
+	backward_friction:     f32, // N m per rad/s turning backwards
+	block:                 Engine_Block,
+	cooling:               Cooling,
+	lubrication:           Lubrication,
 	turbo:                 Maybe(Turbo),
 }
 
@@ -81,6 +85,7 @@ Cylinder :: struct {
 	back_pressure: f32, // Pa
 	air:           f32, // kg drawn this cycle
 	burn:          Maybe([Burn_Kind]f32), // weights when it fired; nil when it only pumps
+	damage:        f32, // 0 to 1, cracks from pressure the block could not hold
 }
 
 Engine_State :: struct {
@@ -88,8 +93,12 @@ Engine_State :: struct {
 	speed:          f32, // rad/s, as last given
 	smoothed_speed: f32,
 	cylinders:      [CYLINDERS]Cylinder,
-	random:         u32,
-	turbo:          Maybe(Turbo_State), // with the engine's turbo
+	random:            u32,
+	block_temperature: f32, // K
+	jacket:            Coolant, // in the engine
+	radiator:          Coolant,
+	oil:               f32, // share of a full sump
+	turbo:             Maybe(Turbo_State), // with the engine's turbo
 }
 
 Engine_Controls :: struct {
@@ -98,15 +107,21 @@ Engine_Controls :: struct {
 	fire:     [CYLINDERS]bool, // the control unit cuts cylinders to limit the revs
 }
 
-// the damage unit's view of each cylinder
+// the damage unit's view of the engine; leaks and holes run 0 to 1
 Cylinder_Health :: struct {
-	damage: f32, // 0 to 1
-	spark:  bool,
+	spark:    bool,
+	oil_leak: f32,
 }
 
 Engine_Health :: struct {
-	cylinders:   [CYLINDERS]Cylinder_Health,
-	intake_leak: f32, // 0 to 1, boost lost through a damaged intake
+	cylinders:       [CYLINDERS]Cylinder_Health,
+	intake_leak:     f32, // boost lost through a damaged intake
+	turbo_oil_leak:  f32,
+	oil_line_leak:   f32,
+	oil_pump:        f32, // 1 sound, 0 broken
+	radiator_hole:   f32,
+	coolant_flows:   bool, // the coolant circuit is whole
+	cylinders_break: bool, // the game's damage setting lets cylinders crack
 }
 
 // An engine at rest at a crank angle: pumping only, the cylinders full of still air.
@@ -122,6 +137,7 @@ rest_engine :: proc(engine: Engine, crank_angle: f32, random_seed: u32) -> Engin
 		}
 		cylinder.work = cylinder_work(engine, cylinder, cycle_angle(state.crank_angle + cylinder_phase(index)))
 	}
+	rest_engine_health(engine, &state)
 	if turbo, turbocharged := engine.turbo.?; turbocharged do state.turbo = rest_turbo(turbo)
 	return state
 }
@@ -215,13 +231,15 @@ cylinder_phase :: proc(cylinder: int) -> f32 {
 	return f32(cylinder) * CYCLE / CYLINDERS
 }
 
-// One step of the crank at the speed the drivetrain gives. Returns the torque on the crank in N m.
+// One step of the engine at the crank speed the drivetrain gives, with airflow in m/s through the radiator.
+// Returns the torque on the crank in N m.
 turn_engine :: proc(
 	engine: Engine,
 	state: ^Engine_State,
 	controls: Engine_Controls,
 	health: Engine_Health,
 	speed: f32,
+	airflow: f32,
 	step: f32,
 ) -> f32 {
 	state.speed = clamp(speed, -MAX_ENGINE_SPEED, MAX_ENGINE_SPEED)
@@ -229,14 +247,35 @@ turn_engine :: proc(
 	if turbo_state, turbocharged := &state.turbo.?; turbocharged {
 		spin_turbo(engine.turbo.?, turbo_state, state.speed, health.intake_leak, step)
 	}
-	swept := state.speed * step
+	// The original pumped oil every 20th step and cooled every 10th, after the friction had read last time's
+	// flows; here both run every step, the oil before the friction.
+	flow := pump_oil(engine.lubrication, state, health, engine.turbo != nil, step)
+	torque, heat := turn_crank(engine, state, controls, health, step)
+	friction := engine_friction(engine, state^, flow)
+	torque -= math.sign(state.speed) * friction
+	// the original only counted friction heat above 100 rad/s
+	heat += friction * abs(state.speed) * step
+	cool_engine(engine.cooling, engine.block, state, health, heat, airflow, step)
+	return torque
+}
 
+// Returns the gas torque on the crank in N m and the heat the burns gave the block in J.
+turn_crank :: proc(
+	engine: Engine,
+	state: ^Engine_State,
+	controls: Engine_Controls,
+	health: Engine_Health,
+	step: f32,
+) -> (
+	torque: f32,
+	heat: f32,
+) {
+	swept := state.speed * step
 	if swept == 0 {
-		torque: f32
 		for cylinder, index in state.cylinders {
 			torque += cylinder_torque(engine, cylinder, cycle_angle(state.crank_angle + cylinder_phase(index)))
 		}
-		return torque
+		return torque, 0
 	}
 
 	// Work is tracked the same way turning either way, so a crank rocking back and forth does no net work.
@@ -247,9 +286,8 @@ turn_engine :: proc(
 		angle := cycle_angle(state.crank_angle + cylinder_phase(index)) + swept
 		for angle >= CYCLE {
 			work += cylinder_work(engine, cylinder, CYCLE) - cylinder.work
-			cylinder_health := health.cylinders[index]
-			may_fire := controls.ignition && controls.fire[index] && cylinder_health.spark
-			start_cycle(engine, state, &cylinder, controls.pedal, may_fire, cylinder_health.damage)
+			may_fire := controls.ignition && controls.fire[index] && health.cylinders[index].spark
+			heat += start_cycle(engine, state, &cylinder, controls.pedal, may_fire, health.cylinders_break)
 			cylinder.work = 0
 			angle -= CYCLE
 		}
@@ -263,7 +301,7 @@ turn_engine :: proc(
 		cylinder.work = reached
 	}
 	state.crank_angle = cycle_angle(state.crank_angle + swept)
-	return work / swept
+	return work / swept, heat
 }
 
 cycle_angle :: proc(angle: f32) -> f32 {
@@ -271,8 +309,8 @@ cycle_angle :: proc(angle: f32) -> f32 {
 	return wrapped < 0 ? wrapped + CYCLE : wrapped
 }
 
-// Fills a cylinder for its next cycle and decides whether it fires.
-start_cycle :: proc(engine: Engine, state: ^Engine_State, cylinder: ^Cylinder, pedal: f32, may_fire: bool, damage: f32) {
+// Fills a cylinder for its next cycle and decides whether it fires. Returns the heat the burn gives the block in J.
+start_cycle :: proc(engine: Engine, state: ^Engine_State, cylinder: ^Cylinder, pedal: f32, may_fire: bool, breakable: bool) -> f32 {
 	intake_pressure, intake_temperature: f32 = ATMOSPHERE, AMBIENT_AIR_TEMPERATURE
 	cylinder.back_pressure = BACK_PRESSURE_SHARE * ATMOSPHERE
 	turbo_state, turbocharged := &state.turbo.?
@@ -311,10 +349,16 @@ start_cycle :: proc(engine: Engine, state: ^Engine_State, cylinder: ^Cylinder, p
 		turbo_state.throttle_pressure = intake_pressure * fill
 	}
 
-	misfire := 1 - 0.995 * clamp((cylinder.charge - 500) / 4300, 0, 1) + square(damage / 0.7)
+	misfire := 1 - 0.995 * clamp((cylinder.charge - 500) / 4300, 0, 1) + square(cylinder.damage / CYLINDER_BROKEN)
 	fires := may_fire && state.smoothed_speed > FIRING_SPEED && next_random(&state.random) > misfire
 	cylinder.burn = nil
-	if fires do cylinder.burn = burn_weights(BURN_QUALITY)
+	heat: f32
+	if fires {
+		cylinder.burn = burn_weights(BURN_QUALITY)
+		heat = FUEL_PER_AIR * cylinder.air * BLOCK_HEAT_PER_FUEL
+	}
+	if breakable do crack_cylinder(engine.block, cylinder, state.block_temperature, &state.random)
+	return heat
 }
 
 @(rodata)
