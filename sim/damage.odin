@@ -1,6 +1,6 @@
 package sim
 
-// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, gears, brakes, starter and corners, ported; wheels' drive coming off and a broken gearbox wait on the drivetrain; doors, bonnet and bumpers wait on loose-parts; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
+// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, gears, brakes, starter and corners, ported; latches, hinges and mounts of the loose parts, ported; wheels' drive coming off and a broken gearbox wait on the drivetrain; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
 
 // The game's damage setting. Off is no damage at all; the original still dented the body then.
 Damage_Mode :: enum {
@@ -57,13 +57,23 @@ Damage_Effect :: enum u8 {
 	Clutch, // slips at CLUTCH_DAMAGED of its grip
 	Gears, // hold less torque before they jump out, wears
 	Corner_Side, // the corner's top mount pushed sideways, grows
+	Latch, // a hinged part comes unlatched and swings
+	Hard_Latch, // the same, only to mechanical damage (the bonnet's)
+	Hinge, // a swinging part is torn off
+	Mount, // a fixed part comes loose, or off from twice the threshold; a loose one comes off
+}
+
+Damage_Target :: union {
+	Corner,
+	Hinged_Part,
+	Mounted_Part,
 }
 
 Damage_Entry :: struct {
 	effect:    Damage_Effect,
 	threshold: f32, // N s of hit
 	gain:      f32, // per N s past the threshold, for the effects that grow or wear
-	corner:    Corner,
+	target:    Damage_Target,
 }
 
 Damage_Link :: struct {
@@ -95,6 +105,8 @@ Damage_Targets :: struct {
 	engine:     ^Engine_Health,
 	drivetrain: ^Drivetrain_Health,
 	corners:    ^[Corner]Corner_Damage,
+	hinges:     ^[Hinged_Part]Hinge_State,
+	mounts:     ^[Mounted_Part]Mount_State,
 }
 
 HIT_SCATTER :: 0.1 // each entry takes the hit up to this share stronger or weaker
@@ -134,13 +146,16 @@ dent :: proc(state: ^Damage_State, zone: u8, amount: f32) {
 set_off :: proc(zone: ^Damage_Zone, setting: Damage_Setting, state: ^Damage_State, targets: Damage_Targets, strength: f32) {
 	for entry in zone.entries[:zone.entry_count] {
 		hit := strength * (1 - HIT_SCATTER + 2 * HIT_SCATTER * next_random(&state.seed))
-		if hit > entry.threshold do apply_damage(entry, setting, targets, hit - entry.threshold)
+		apply_damage(entry, setting, targets, hit)
 	}
 }
 
-apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Damage_Targets, past: f32) {
+apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Damage_Targets, hit: f32) {
 	engine, drivetrain := targets.engine, targets.drivetrain
-	grown := past * entry.gain
+	// latches and mounts see the hit before the setting scaled it
+	reached := hit / setting.hit_scale if entry.effect == .Latch || entry.effect == .Hard_Latch || entry.effect == .Mount else hit
+	if reached <= entry.threshold do return
+	grown := (hit - entry.threshold) * entry.gain
 	switch entry.effect {
 	case .Radiator_Hole:
 		if setting.mechanical do engine.radiator_hole = min(engine.radiator_hole + grown, setting.radiator_hole_most)
@@ -162,7 +177,30 @@ apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Dama
 		// at 0 every gear jumps out at once and the car cannot drive
 		if setting.mechanical do drivetrain.gears = clamp(drivetrain.gears - grown, setting.gears_least, 1)
 	case .Corner_Side:
-		side := &targets.corners[entry.corner].top_mount_side
+		corner, named := entry.target.(Corner)
+		if !named do return
+		side := &targets.corners[corner].top_mount_side
 		side^ = min(side^ + grown, 1)
+	case .Latch, .Hard_Latch:
+		part, named := entry.target.(Hinged_Part)
+		if !named || (entry.effect == .Hard_Latch && !setting.mechanical) do return
+		hinge := &targets.hinges[part]
+		if hinge.phase == .Latched do hinge.phase = .Swinging
+	case .Hinge:
+		part, named := entry.target.(Hinged_Part)
+		if !named do return
+		hinge := &targets.hinges[part]
+		if hinge.phase == .Swinging do hinge.phase = .Torn_Off
+	case .Mount:
+		part, named := entry.target.(Mounted_Part)
+		if !named do return
+		mount := &targets.mounts[part]
+		switch mount.phase {
+		case .Fixed:
+			mount.phase = .Gone if reached > 2 * entry.threshold else .Loose
+		case .Loose:
+			mount.phase = .Gone
+		case .Gone:
+		}
 	}
 }

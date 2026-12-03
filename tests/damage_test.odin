@@ -7,6 +7,8 @@ Damaged :: struct {
 	engine:     sim.Engine_Health,
 	drivetrain: sim.Drivetrain_Health,
 	corners:    [sim.Corner]sim.Corner_Damage,
+	hinges:     [sim.Hinged_Part]sim.Hinge_State,
+	mounts:     [sim.Mounted_Part]sim.Mount_State,
 }
 
 sound_car :: proc() -> Damaged {
@@ -14,7 +16,13 @@ sound_car :: proc() -> Damaged {
 }
 
 targets_of :: proc(damaged: ^Damaged) -> sim.Damage_Targets {
-	return {engine = &damaged.engine, drivetrain = &damaged.drivetrain, corners = &damaged.corners}
+	return {
+		engine = &damaged.engine,
+		drivetrain = &damaged.drivetrain,
+		corners = &damaged.corners,
+		hinges = &damaged.hinges,
+		mounts = &damaged.mounts,
+	}
 }
 
 // zone 6: the radiator and the brakes; zone 7: the starter; zone 8: the gears; zone 1: the body around it, reaching zone 6 at 0.5 and denting 2 and 3 a little
