@@ -121,8 +121,11 @@ start_engine :: proc(run: ^Exe_Run) -> Exe_Error {
 	if unicorn.open(unicorn.ARCH_X86, unicorn.MODE_32, &run.engine) != unicorn.OK do return .Engine_Failed
 	regions := [?]struct {
 		base, size: u64,
-	}{{u64(run.base), u64(len(run.image))}, {HEAP_BASE, HEAP_SIZE}, {STACK_BASE, STACK_SIZE}, {STUB_BASE, STUB_SIZE}, {THREAD_BASE, PAGE}, {GDT_BASE, PAGE}}
+	}{{u64(run.base), u64(len(run.image))}, {0, u64(run.base)}, {HEAP_BASE, HEAP_SIZE}, {STACK_BASE, STACK_SIZE}, {STUB_BASE, STUB_SIZE}, {THREAD_BASE, PAGE}, {GDT_BASE, PAGE}}
+	// below the image, zeros: the game objects a constructor reads through are not built, so a read through
+	// their null pointers finds zero, as flags never set
 	for region in regions {
+		if region.size == 0 do continue
 		size := (region.size + PAGE - 1) / PAGE * PAGE
 		if unicorn.mem_map(run.engine, region.base, size, unicorn.PROT_ALL) != unicorn.OK do return .Engine_Failed
 	}
@@ -287,4 +290,19 @@ text_at :: proc(data: []u8, at: int) -> (string, Exe_Error) {
 	for end < len(rest) && rest[end] != 0 do end += 1
 	if end == len(rest) do return "", .Bad_Layout
 	return string(rest[:end]), .None
+}
+
+// The f32 a code operand points at: the operand is the absolute address of a constant in the image.
+pool_f32 :: proc(run: ^Exe_Run, operand: u32) -> (value: f32, error: Exe_Error) {
+	address := read32(run.image, int(operand) - int(run.base)) or_return
+	bits := read32(run.image, int(address) - int(run.base)) or_return
+	return transmute(f32)bits, .None
+}
+
+// The run's memory after it ran, where a constructor left blocks it built on the heap.
+read_memory :: proc(run: ^Exe_Run, address: u32, size: u32, allocator := context.allocator) -> ([]u8, Exe_Error) {
+	if size > HEAP_SIZE do return nil, .Too_Large
+	block := make([]u8, size, allocator)
+	if unicorn.mem_read(run.engine, u64(address), raw_data(block), u64(size)) != unicorn.OK do return nil, .Bad_Access
+	return block, .None
 }

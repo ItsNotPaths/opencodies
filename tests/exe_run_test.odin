@@ -1,9 +1,11 @@
 package tests
 
 import "core:encoding/endian"
+import "core:math"
 import "core:os"
 import "core:testing"
 import importer "../import"
+import sim "../sim"
 
 game_exe :: proc() -> ^importer.Exe_Run {
 	data, error := os.read_entire_file_from_path("game/RichardBurnsRally_SSE.exe", context.temp_allocator)
@@ -72,4 +74,40 @@ exe_load_refuses_broken_headers :: proc(test: ^testing.T) {
 		if run != nil do importer.close_exe(run)
 		testing.expectf(test, load_error != .None, "a %d byte file loaded", size)
 	}
+}
+
+@(test)
+exe_engine_is_the_shipped_engine :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	run := game_exe()
+	if run == nil do return
+	defer importer.close_exe(run)
+	reader := importer.Field_Reader{"exe", make([dynamic]string, context.temp_allocator)}
+	engine: sim.Engine
+	importer.extract_engine(run, &engine, &reader)
+	for problem in reader.problems do testing.expectf(test, false, "%s", problem)
+
+	expected := test_engine()
+	close :: proc(value, wanted: f32) -> bool {return abs(value - wanted) <= 1e-4 * max(1, abs(wanted))}
+	testing.expectf(test, close(engine.block.strength, expected.block.strength), "strength %v", engine.block.strength)
+	testing.expectf(test, close(engine.block.hot_strength, expected.block.hot_strength), "hot %v", engine.block.hot_strength)
+	testing.expectf(test, close(engine.block.strong_below, expected.block.strong_below), "strong below %v", engine.block.strong_below)
+	cooling := engine.cooling
+	testing.expectf(test, close(cooling.block_to_coolant, expected.cooling.block_to_coolant), "coolant %v", cooling.block_to_coolant)
+	cooling.block_to_coolant = expected.cooling.block_to_coolant // 400 times the f32 0.3, as the original took it
+	testing.expect_value(test, cooling, expected.cooling)
+	testing.expect_value(test, engine.lubrication, expected.lubrication)
+	testing.expect_value(test, engine.volumetric_efficiency, expected.volumetric_efficiency)
+	testing.expect_value(test, engine.throttle_fill, expected.throttle_fill)
+	testing.expect_value(test, engine.idle_opening, expected.idle_opening)
+	testing.expect_value(test, engine.backward_friction, expected.backward_friction)
+	for speed, point in engine.speed_axis do testing.expectf(test, close(speed, expected.speed_axis[point]), "speed %d %v", point, speed)
+	testing.expectf(test, close(engine.rev_limit, 7800 * math.PI / 30), "rev limit %v", engine.rev_limit)
+
+	turbo, has_turbo := engine.turbo.?
+	testing.expect(test, has_turbo)
+	testing.expectf(test, close(turbo.compressor[1].speed, 2617.9939), "compressor %v", turbo.compressor[1].speed)
+	testing.expectf(test, close(turbo.turbine[2].speed, 15707.9639), "turbine %v", turbo.turbine[2].speed)
+	testing.expect_value(test, turbo.manifold_volume, 0.03)
+	testing.expect_value(test, turbo.boost_limit[0], 285000)
 }
