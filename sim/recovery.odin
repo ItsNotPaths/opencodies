@@ -3,7 +3,7 @@ package sim
 // A car that is reset, or stuck in water, respawns: it waits frozen, the stage places it back on the road at its
 // progress in first gear, then it stays parked with the handbrake on before the driver has it back.
 
-// (hole stuck-recovery :tags (physics vehicle) :sev unchecked :needs (stage)) the stage's stuck sampling feeds stuck_in_water; what the game does with a car stuck or in the air over 8 s is not traced; ledger: ledger/car.txt
+// (hole stuck-recovery :tags (physics vehicle) :sev unchecked :needs (stage)) the stage's stuck sampling feeds stuck_in_water; what the game does with a car stuck or in the air over 8 s is not traced; a reset box respawns after 0.5 s with an outside assistance penalty, or, in a mode not traced, after 30 s with none; ledger: ledger/car.txt
 
 RESPAWN_DELAY :: 0.5 // s frozen before the placement
 RESPAWN_HOLD :: 4.0 // s parked after it
