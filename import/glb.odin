@@ -1,11 +1,9 @@
 package main
 
-Glb :: struct {
-	json:   []u8,
-	binary: []u8,
-}
+import "gltf"
 
-// (hole glb-writer :tags asset :sev missing-system) lift openwavu src/gltf/glb.odin; add MSFT_texture_dds, KHR_materials_variants, EXT_mesh_gpu_instancing, KHR_node_visibility.
-write_glb :: proc(path: string, glb: Glb) -> Export_Error {
-	return .Not_Built
+write_glb :: proc(path: string, scene: ^gltf.Gltf) -> Export_Error {
+	data, error := gltf.encode_glb(scene, context.temp_allocator)
+	if error != nil do return .Write_Failed
+	return write_file_whole(path, data) ? .None : .Write_Failed
 }
