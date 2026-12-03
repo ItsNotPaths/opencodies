@@ -1,0 +1,58 @@
+// The files rbr-import writes and the loader reads: their forms, and the frame their glbs use.
+package dataset
+
+import sim "../sim"
+
+// materials.forms: every surface the game defined, by the name the stages' surfaces.forms use.
+Material_Table :: struct {
+	materials: []Named_Material,
+}
+Named_Material :: struct {
+	name:     string,
+	material: sim.Material,
+}
+
+// stages/<stage>/surfaces.forms: the surface maps of each wetness and wear, as indexes into the stage's names.
+// The last map of each set is all Undefined.
+Stage_Surfaces :: struct {
+	names: []string, // the game's surface names
+	sets:  []Stage_Surface_Set,
+}
+Stage_Surface_Set :: struct {
+	name:    string,
+	wetness: Wetness,
+	wear:    Wear,
+	maps:    []Surface_Map,
+}
+Surface_Map :: struct {
+	width, height: int,
+	surfaces:      []u8, // into names, row by row
+}
+Wetness :: enum {
+	Dry,
+	Damp,
+	Wet,
+}
+Wear :: enum {
+	New,
+	Normal,
+	Worn,
+}
+
+// stages/<stage>/route.forms, in the stage's frame (metres, Z up) as the sim takes it.
+Stage_Route :: struct {
+	spline:      []sim.Route_Point,
+	start:       Maybe(f32), // m along the spline
+	finish:      Maybe(f32),
+	splits:      []f32,
+	brake_walls: []sim.Brake_Wall_Quad,
+}
+
+// The stage's frame (Z up, Y forward) and glTF's (Y up, Z forward): turned, not mirrored.
+stage_to_gltf :: proc(position: [3]f32) -> [3]f32 {
+	return {-position.x, position.z, position.y}
+}
+
+gltf_to_stage :: proc(position: [3]f32) -> [3]f32 {
+	return {-position.x, position.z, position.y}
+}

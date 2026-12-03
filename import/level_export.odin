@@ -5,46 +5,10 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import sim "../sim"
+import "../dataset"
 import "gltf"
 
-// stages/<stage>/surfaces.forms: the surface maps of each wetness and wear, as indexes into the stage's names.
-// The last map of each set is all Undefined.
-Stage_Surfaces :: struct {
-	names: []string, // the game's surface names
-	sets:  []Stage_Surface_Set,
-}
-Stage_Surface_Set :: struct {
-	name:    string,
-	wetness: Wetness,
-	wear:    Wear,
-	maps:    []Surface_Map,
-}
-Surface_Map :: struct {
-	width, height: int,
-	surfaces:      []u8, // into names, row by row
-}
 UNDEFINED_SURFACE :: 0 // the surface id the game fell back to
-
-Wetness :: enum {
-	Dry,
-	Damp,
-	Wet,
-}
-Wear :: enum {
-	New,
-	Normal,
-	Worn,
-}
-
-// stages/<stage>/route.forms, in the stage's frame (metres, Z up) as the sim takes it.
-Stage_Route :: struct {
-	spline:      []sim.Route_Point,
-	start:       Maybe(f32), // m along the spline
-	finish:      Maybe(f32),
-	splits:      []f32,
-	brake_walls: []sim.Brake_Wall_Quad,
-}
 
 // (hole level-export :tags level :sev unchecked :needs (glb-writer)) each Maps/<stage>.col, .mat, .trk and .dls to stages/<stage>/: collision.glb (the ground, every triangle with its surface maps, uvs and weights), surfaces.forms (the maps of each wetness and wear, by surface name), route.forms (spline, timing lines, brake wall quads). The .trk's prop meshes and the root chunk's two record arrays are not exported yet.
 export_levels :: proc(game_directory, output_directory: string) -> Export_Error {
@@ -106,7 +70,7 @@ export_level :: proc(stem, folder: string, names: ^Surface_Names) -> Export_Erro
 	write_forms(&builder, surfaces)
 	if !write_file_whole(path_join(folder, "surfaces.forms"), builder.buf[:]) do return .Write_Failed
 	strings.builder_reset(&builder)
-	write_forms(&builder, Stage_Route{spline, lines.start, lines.finish, lines.splits, walls})
+	write_forms(&builder, dataset.Stage_Route{spline, lines.start, lines.finish, lines.splits, walls})
 	if !write_file_whole(path_join(folder, "route.forms"), builder.buf[:]) do return .Write_Failed
 	return .None
 }
@@ -119,7 +83,7 @@ stage_problem :: proc(stem, file: string, error: Read_Error) -> Export_Error {
 
 // Surface ids to indexes into the names the stage uses, each name once, lowest id first; the maps as the game read them. A set's
 // name ends in its wetness and wear, which the game matched to pick the set.
-stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names) -> (surfaces: Stage_Surfaces, error: Export_Error) {
+stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names) -> (surfaces: dataset.Stage_Surfaces, error: Export_Error) {
 	if len(sets) == 0 || len(sets[0].maps) >= 256 {
 		fmt.eprintfln("%s: %d surface sets, %d maps in the first", stem, len(sets), len(sets) > 0 ? len(sets[0].maps) : 0)
 		return {}, .Bad_Input
@@ -144,11 +108,11 @@ stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names)
 		indexes[id] = u8(index)
 	}
 	surfaces.names = stage_names[:]
-	surfaces.sets = make([]Stage_Surface_Set, len(sets), context.temp_allocator)
+	surfaces.sets = make([]dataset.Stage_Surface_Set, len(sets), context.temp_allocator)
 	for set, index in sets {
 		words := strings.fields(set.name, context.temp_allocator)
-		wetness, has_wetness := enum_by_name(Wetness, len(words) >= 2 ? words[len(words) - 2] : "")
-		wear, has_wear := enum_by_name(Wear, len(words) >= 1 ? words[len(words) - 1] : "")
+		wetness, has_wetness := enum_by_name(dataset.Wetness, len(words) >= 2 ? words[len(words) - 2] : "")
+		wear, has_wear := enum_by_name(dataset.Wear, len(words) >= 1 ? words[len(words) - 1] : "")
 		if !has_wetness || !has_wear {
 			fmt.eprintfln("%s: surface set %q names no wetness and wear", stem, set.name)
 			return {}, .Bad_Input
@@ -157,7 +121,7 @@ stage_surfaces :: proc(stem: string, sets: []Surface_Set, names: ^Surface_Names)
 			fmt.eprintfln("%s: surface set %q has %d maps, the first %d", stem, set.name, len(set.maps), len(sets[0].maps))
 			return {}, .Bad_Input
 		}
-		maps := make([]Surface_Map, len(set.maps) + 1, context.temp_allocator)
+		maps := make([]dataset.Surface_Map, len(set.maps) + 1, context.temp_allocator)
 		for &surface_map, slot in maps {
 			surface_map = {SURFACE_MAP_SIDE, SURFACE_MAP_SIDE, make([]u8, SURFACE_MAP_BYTES, context.temp_allocator)}
 			if slot == len(set.maps) {
@@ -193,7 +157,7 @@ ground_gltf :: proc(triangles: []Stage_Triangle) -> ^gltf.Gltf {
 		// the game's triangles turn clockwise seen from above; glTF's front face turns the other way
 		for corner, slot in ([3]int{0, 2, 1}) {
 			vertex := 3 * index + slot
-			positions[vertex] = to_gltf(triangle.corners[corner])
+			positions[vertex] = dataset.stage_to_gltf(triangle.corners[corner])
 			weights := triangle.weights[corner]
 			surfaces[vertex] = {triangle.maps[0], triangle.maps[1], weights[0] | u8(triangle.flags[0]) << 7, weights[1] | u8(triangle.flags[1]) << 7}
 			uvs[vertex] = triangle.uvs[corner]
@@ -211,9 +175,4 @@ ground_gltf :: proc(triangles: []Stage_Triangle) -> ^gltf.Gltf {
 	append(&scene.scenes, gltf.Scene{})
 	append(&scene.scenes[0].nodes, 0)
 	return scene
-}
-
-// The stage's frame (Z up, Y forward) to glTF's (Y up, Z forward), turned, not mirrored.
-to_gltf :: proc(position: [3]f32) -> [3]f32 {
-	return {-position.x, position.z, position.y}
 }
