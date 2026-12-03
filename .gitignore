@@ -21,3 +21,6 @@ docs/local.md
 ws.md
 .mcp.json
 .claude/
+
+# pinned deps, filled by download-deps.sh
+vendor/
