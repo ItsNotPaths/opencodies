@@ -141,3 +141,41 @@ exe_car_and_tyre_constants :: proc(test: ^testing.T) {
 	testing.expect_value(test, tyres[.Gravel_Wet].tread_rubber, sim.Thermal_Mass{0.02, 2000, 1})
 	testing.expect_value(test, tyres[.Gravel_Wet].rim, sim.Thermal_Mass{9, 2000, 2})
 }
+
+@(test)
+exe_damage_table :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	run := game_exe()
+	if run == nil do return
+	defer importer.close_exe(run)
+	reader := importer.Field_Reader{"exe", make([dynamic]string, context.temp_allocator)}
+	table := new(sim.Damage_Table, context.temp_allocator)
+	importer.extract_damage(run, table, &reader)
+	for problem in reader.problems do testing.expectf(test, false, "%s", problem)
+
+	total := 0
+	for zone in table do total += zone.entry_count
+	testing.expect_value(test, total, 40) // 69 in the original, less the lamps, gearbox, wheel drive and flags
+
+	eight := table[8]
+	testing.expect_value(test, eight.entry_count, 3)
+	testing.expect_value(test, eight.entries[0], sim.Damage_Entry{effect = .Radiator_Hole, threshold = 1500, gain = 0.0002})
+	testing.expect_value(test, eight.entries[1], sim.Damage_Entry{effect = .Gears, threshold = 2000, gain = 0.0001})
+	testing.expect_value(test, eight.entries[2].effect, sim.Damage_Effect.Starter)
+	testing.expect_value(test, table[5].entry_count, 1)
+	testing.expect_value(test, table[5].entries[0], sim.Damage_Entry{effect = .Mount, threshold = 2500, gain = 1, target = sim.Mounted_Part.Front_Bumper})
+	testing.expect_value(test, table[42].entries[0], sim.Damage_Entry{effect = .Hard_Latch, threshold = 10000, gain = 1, target = sim.Hinged_Part.Bonnet})
+	testing.expect_value(test, table[17].entries[0], sim.Damage_Entry{effect = .Hinge, threshold = 8000, gain = 1, target = sim.Hinged_Part.Door_Right})
+	testing.expect_value(test, table[16].entries[0].target, sim.Damage_Target(sim.Corner.Front_Right))
+
+	one := table[1]
+	testing.expect_value(test, one.fire_share, 1)
+	testing.expect_value(test, one.spread_count, 4)
+	testing.expect_value(test, one.spreads[0], sim.Damage_Link{13, 0.7})
+	testing.expect_value(test, one.spreads[3], sim.Damage_Link{10, 0.5})
+	testing.expect_value(test, one.reach_count, 3)
+	testing.expect_value(test, one.reaches[2], sim.Damage_Link{54, 0.3})
+	testing.expect_value(test, table[24].fire_share, 0.5)
+	testing.expect_value(test, table[24].dent_scale, 0.0005)
+	testing.expect_value(test, table[24].reaches[2], sim.Damage_Link{19, 0.4})
+}

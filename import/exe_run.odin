@@ -158,6 +158,19 @@ start_engine :: proc(run: ^Exe_Run) -> Exe_Error {
 run_constructor :: proc(run: ^Exe_Run, address: u32, size: u32) -> ([]u8, Exe_Error) {
 	this := allocate(run, size)
 	if this == 0 do return nil, .Out_Of_Heap
+	if error := run_method(run, address, this); error != .None do return nil, error
+	return read_memory(run, this, size, run.allocator)
+}
+
+// A fresh, zeroed block on the run's heap, for methods that build into one object in turn.
+new_block :: proc(run: ^Exe_Run, size: u32) -> (u32, Exe_Error) {
+	this := allocate(run, size)
+	return this, this == 0 ? .Out_Of_Heap : .None
+}
+
+// A thiscall method with no arguments on this, run to its return.
+run_method :: proc(run: ^Exe_Run, address: u32, this: u32) -> Exe_Error {
+	this := this
 	stack := u32(STACK_BASE + STACK_SIZE - 64)
 	stop := u32(STOP_ADDRESS)
 	unicorn.mem_write(run.engine, u64(stack), &stop, 4)
@@ -166,14 +179,10 @@ run_constructor :: proc(run: ^Exe_Run, address: u32, size: u32) -> ([]u8, Exe_Er
 	run.failure = .None
 	result := unicorn.emu_start(run.engine, u64(address), STOP_ADDRESS, 0, RUN_MOST_INSTRUCTIONS)
 	unicorn.reg_read(run.engine, .EIP, &run.stopped_at)
-	if run.failure != .None do return nil, run.failure
-	if result != unicorn.OK do return nil, .Bad_Access
-	reached: u32
-	unicorn.reg_read(run.engine, .EIP, &reached)
-	if reached != STOP_ADDRESS do return nil, .Too_Long
-	block := make([]u8, size, run.allocator)
-	unicorn.mem_read(run.engine, u64(this), raw_data(block), u64(size))
-	return block, .None
+	if run.failure != .None do return run.failure
+	if result != unicorn.OK do return .Bad_Access
+	if run.stopped_at != STOP_ADDRESS do return .Too_Long
+	return .None
 }
 
 // A zeroed block from the run's heap; 0 when it is spent.
