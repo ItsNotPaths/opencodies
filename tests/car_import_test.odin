@@ -1,0 +1,77 @@
+package tests
+
+import "core:testing"
+import importer "../import"
+import sim "../sim"
+
+close_to :: proc(value, expected: [3]f32) -> bool {
+	difference := value - expected
+	return abs(difference.x) < 1e-5 && abs(difference.y) < 1e-5 && abs(difference.z) < 1e-5
+}
+
+// The game's archive, or nil when this copy has none.
+game_archive :: proc() -> []importer.Rbz_Entry {
+	archive, error := importer.read_rbz("game/physics.rbz", context.temp_allocator)
+	return error == .None ? archive : nil
+}
+
+import_car :: proc(test: ^testing.T, archive: []importer.Rbz_Entry, car, surface: string) -> sim.Car {
+	files, name, error := importer.read_car_files(archive, car, surface, context.temp_allocator)
+	testing.expectf(test, error == .None, "%s: %v", name, error)
+	reader := importer.Field_Reader{car, make([dynamic]string, context.temp_allocator)}
+	result: sim.Car
+	importer.import_chassis(&result, files, &reader)
+	for problem in reader.problems do testing.expectf(test, false, "%s %s", surface, problem)
+	return result
+}
+
+@(test)
+car_import_every_car_and_surface :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+	for car in importer.CARS {
+		for surface in importer.SURFACES do import_car(test, archive, car, surface)
+	}
+}
+
+@(test)
+car_import_merges_as_the_game :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+
+	xsara := import_car(test, archive, "c_xsara", "gravel")
+	testing.expect_value(test, xsara.steering.lock, 1.4) // the setup's, over the common file's 2.35
+	joint := xsara.wheels[.Front_Left].suspension.joint_mount
+	testing.expectf(test, close_to(joint, {0.38, -1.13, -0.165}), "joint %v", joint) // from the centre of gravity
+
+	// the MG ZR's tarmac and snow files carry their own body over the common file's
+	testing.expect_value(test, import_car(test, archive, "mg_zr", "gravel").body.inverse_mass, 0.000869)
+	testing.expect_value(test, import_car(test, archive, "mg_zr", "tarmac").body.inverse_mass, 0.000714)
+
+	// the Subarus' tarmac file flips the rack with its own wheels
+	gravel := import_car(test, archive, "s_i2003", "gravel")
+	tarmac := import_car(test, archive, "s_i2003", "tarmac")
+	testing.expect_value(test, gravel.steering.rack_ratio, -0.04)
+	testing.expect_value(test, tarmac.steering.rack_ratio, 0.04)
+
+	// no top mount of its own: the setup's slot 2 of the setup menu's list
+	top := gravel.wheels[.Front_Left].suspension.top_mount
+	testing.expectf(test, close_to(top, {0.54, -1.085, 0.49}), "top mount %v", top)
+}
+
+@(test)
+car_import_names_what_is_missing :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	file, _ := importer.read_lsp(`(("PhysicsEngine" DefManager (("Car" ("CAR_ROOT" InverseMass 1 2)))))`, context.temp_allocator)
+	files := importer.Car_Files {
+		defs = make(importer.Def_Table, context.temp_allocator),
+	}
+	importer.load_defs(&files.defs, file)
+	reader := importer.Field_Reader{"test", make([dynamic]string, context.temp_allocator)}
+	car: sim.Car
+	importer.import_chassis(&car, files, &reader)
+	testing.expect(test, len(reader.problems) > 50)
+	testing.expect_value(test, car.body.inverse_mass, 0) // two numbers where one belongs is no value
+}
