@@ -2,44 +2,44 @@ package sim
 
 import "core:math/linalg"
 
-// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) driveline, stage clock, stuck sampling and the brake wall point test, ported; the segment test against a wall's barrier edge waits on who asks it (step); the go is the host's, the original's default noon start was never found set; ledger: ledger/stage.txt
+// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; the segment test against a wall's barrier edge waits on who asks it (step); the go is the host's, the original's default noon start was never found set; ledger: ledger/stage.txt
 
 // The road's centre line as control points one progress unit apart. A progress is the index of the control point
 // at or behind the car plus the Hermite parameter into the next segment. The level gives at least 2 points.
-Driveline_Point :: struct {
+Route_Point :: struct {
 	position:  [3]f32,
 	direction: [3]f32, // Hermite tangent, per progress unit
 	distance:  f32, // m along the road (guess: metres)
 }
 
-// The original read past the last point, gave the first point's distance outside the line and ran a progress
+// The original read past the last point, gave the first point's distance outside the spline and ran a progress
 // just below 0 backwards off the curve.
-driveline_segment :: proc(line: []Driveline_Point, progress: f32) -> (index: int, along: f32) {
-	clamped := clamp(progress, 0, f32(len(line) - 1))
-	index = min(int(clamped), len(line) - 2)
+route_segment :: proc(route: []Route_Point, progress: f32) -> (index: int, along: f32) {
+	clamped := clamp(progress, 0, f32(len(route) - 1))
+	index = min(int(clamped), len(route) - 2)
 	along = clamped - f32(index)
 	return
 }
 
-hermite :: proc(from, to: Driveline_Point, along: f32) -> [3]f32 {
+hermite :: proc(from, to: Route_Point, along: f32) -> [3]f32 {
 	cubic := 2 * from.position - 2 * to.position + from.direction + to.direction
 	square := -3 * from.position + 3 * to.position - 2 * from.direction - to.direction
 	return from.position + along * (from.direction + along * (square + along * cubic))
 }
 
-driveline_position :: proc(line: []Driveline_Point, progress: f32) -> [3]f32 {
-	index, along := driveline_segment(line, progress)
-	return hermite(line[index], line[index + 1], along)
+route_position :: proc(route: []Route_Point, progress: f32) -> [3]f32 {
+	index, along := route_segment(route, progress)
+	return hermite(route[index], route[index + 1], along)
 }
 
-driveline_direction :: proc(line: []Driveline_Point, progress: f32) -> [3]f32 {
-	index, along := driveline_segment(line, progress)
-	return line[index].direction + (line[index + 1].direction - line[index].direction) * along
+route_direction :: proc(route: []Route_Point, progress: f32) -> [3]f32 {
+	index, along := route_segment(route, progress)
+	return route[index].direction + (route[index + 1].direction - route[index].direction) * along
 }
 
-driveline_distance :: proc(line: []Driveline_Point, progress: f32) -> f32 {
-	index, along := driveline_segment(line, progress)
-	return line[index].distance + (line[index + 1].distance - line[index].distance) * along
+route_distance :: proc(route: []Route_Point, progress: f32) -> f32 {
+	index, along := route_segment(route, progress)
+	return route[index].distance + (route[index + 1].distance - route[index].distance) * along
 }
 
 NEAREST_REACH_FROM :: 6.0 // m from its last point before the search looks past the neighbours
@@ -48,18 +48,18 @@ NEAREST_TOLERANCE :: 0.01 // of the tangent along the miss
 NEAREST_TRIES :: 10
 
 // The progress nearest a point, searched around the last one: the nearest control point, then halving the segment.
-nearest_progress :: proc(line: []Driveline_Point, position: [3]f32, last: f32) -> f32 {
-	stray := linalg.length(driveline_position(line, last) - position)
+nearest_progress :: proc(route: []Route_Point, position: [3]f32, last: f32) -> f32 {
+	stray := linalg.length(route_position(route, last) - position)
 	reach := max(1, int((stray - NEAREST_REACH_FROM) / NEAREST_REACH_SPACING))
-	centre := int(clamp(last, 0, f32(len(line) - 1)))
+	centre := int(clamp(last, 0, f32(len(route) - 1)))
 	best := max(centre - reach, 0)
-	for index in best + 1 ..= min(centre + reach, len(line) - 1) {
-		if linalg.length2(line[index].position - position) < linalg.length2(line[best].position - position) do best = index
+	for index in best + 1 ..= min(centre + reach, len(route) - 1) {
+		if linalg.length2(route[index].position - position) < linalg.length2(route[best].position - position) do best = index
 	}
-	behind := best > 0 && linalg.dot(line[best].direction, position - line[best].position) < 0
-	if best == len(line) - 1 || behind do best -= 1
+	behind := best > 0 && linalg.dot(route[best].direction, position - route[best].position) < 0
+	if best == len(route) - 1 || behind do best -= 1
 
-	from, to := line[best], line[best + 1]
+	from, to := route[best], route[best + 1]
 	low, high, middle: f32 = 0, 1, 0
 	for _ in 0 ..< NEAREST_TRIES {
 		middle = (low + high) / 2
@@ -74,7 +74,7 @@ nearest_progress :: proc(line: []Driveline_Point, position: [3]f32, last: f32) -
 
 MAX_SPLITS :: 16 // the original dropped split lines past this many
 
-// The stage's timing lines, m along the driveline.
+// The stage's timing lines, m along the route spline.
 Stage_Lines :: struct {
 	start:       f32,
 	finish:      f32,

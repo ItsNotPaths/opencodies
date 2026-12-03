@@ -112,7 +112,7 @@ driver_reset_only_when_nearly_still :: proc(test: ^testing.T) {
 
 @(test)
 placed_car_faces_along_the_road_above_it :: proc(test: ^testing.T) {
-	line := straight_driveline()
+	line := straight_route()
 	position, orientation := sim.place_car(line[:], 3.5, [3]f32{7, 0, 1}, false)
 	testing.expect_value(test, position, [3]f32{7, 0, 1.4})
 	forward := linalg.quaternion_mul_vector3(orientation, [3]f32{0, -1, 0})

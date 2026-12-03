@@ -4,8 +4,8 @@ import "core:testing"
 import sim "../sim"
 
 // a straight road along x, a control point every 2 m
-straight_driveline :: proc() -> [11]sim.Driveline_Point {
-	line: [11]sim.Driveline_Point
+straight_route :: proc() -> [11]sim.Route_Point {
+	line: [11]sim.Route_Point
 	for &point, index in line {
 		point = {position = {2 * f32(index), 0, 0}, direction = {2, 0, 0}, distance = 2 * f32(index)}
 	}
@@ -13,18 +13,18 @@ straight_driveline :: proc() -> [11]sim.Driveline_Point {
 }
 
 @(test)
-driveline_stays_on_the_road_past_its_ends :: proc(test: ^testing.T) {
-	line := straight_driveline()
-	testing.expect_value(test, sim.driveline_distance(line[:], 3.5), 7)
-	testing.expect_value(test, sim.driveline_distance(line[:], 12), 20)
-	testing.expect_value(test, sim.driveline_distance(line[:], -0.5), 0)
-	testing.expect_value(test, sim.driveline_position(line[:], 12), [3]f32{20, 0, 0})
-	testing.expect_value(test, sim.driveline_position(line[:], -0.5), [3]f32{0, 0, 0})
+route_stays_on_the_road_past_its_ends :: proc(test: ^testing.T) {
+	line := straight_route()
+	testing.expect_value(test, sim.route_distance(line[:], 3.5), 7)
+	testing.expect_value(test, sim.route_distance(line[:], 12), 20)
+	testing.expect_value(test, sim.route_distance(line[:], -0.5), 0)
+	testing.expect_value(test, sim.route_position(line[:], 12), [3]f32{20, 0, 0})
+	testing.expect_value(test, sim.route_position(line[:], -0.5), [3]f32{0, 0, 0})
 }
 
 @(test)
 nearest_progress_finds_the_car_beside_the_road :: proc(test: ^testing.T) {
-	line := straight_driveline()
+	line := straight_route()
 	testing.expect(test, abs(sim.nearest_progress(line[:], {7.3, 1, 0}, 3) - 3.65) < 0.01)
 	// just behind a control point the search steps back a segment
 	testing.expect(test, abs(sim.nearest_progress(line[:], {5.9, -1, 0}, 3) - 2.95) < 0.01)

@@ -69,16 +69,16 @@ ask_reset :: proc(state: ^Recovery_State, speed: f32) -> bool {
 	return true
 }
 
-// Facing along the driveline, level across it, above the road found at the driveline there, or above the driveline
+// Facing along the route spline, level across it, above the road found at the spline there, or above the spline
 // itself when no road was found. Cars face their -y axis.
-place_car :: proc(line: []Driveline_Point, progress: f32, road: Maybe([3]f32), tilted: bool) -> (position: [3]f32, orientation: quaternion128) {
-	back := -linalg.normalize0(driveline_direction(line, progress))
+place_car :: proc(route: []Route_Point, progress: f32, road: Maybe([3]f32), tilted: bool) -> (position: [3]f32, orientation: quaternion128) {
+	back := -linalg.normalize0(route_direction(route, progress))
 	side := linalg.normalize0(linalg.cross(back, [3]f32{0, 0, 1}))
 	top := linalg.cross(side, back)
 	axes: matrix[3, 3]f32
 	axes[0], axes[1], axes[2] = side, back, top
 	orientation = linalg.quaternion_from_matrix3(axes)
-	position = road.? or_else driveline_position(line, progress)
+	position = road.? or_else route_position(route, progress)
 	position += PLACEMENT_HEIGHT * top
 	if tilted {
 		tilt := quaternion(real = 1, imag = -TILT * back.x, jmag = -TILT * back.y, kmag = -TILT * back.z)
