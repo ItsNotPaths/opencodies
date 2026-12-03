@@ -2,7 +2,7 @@ package sim
 
 import "core:math"
 
-// (hole engine :tags (physics powertrain) :sev unchecked :needs (math)) the cycle is ported: work table from the cylinder geometry, crank, charge, firing; the turbo, heat, oil and damage friction are not; ledger: ledger/engine.txt
+// (hole engine :tags (physics powertrain) :sev unchecked :needs (math)) the cycle and the turbo are ported: work table from the cylinder geometry, crank, charge, firing, valves, compressor, turbine, shaft; heat, oil, damage friction and the damage roll are not; ledger: ledger/engine.txt
 
 // A four stroke cycle per cylinder: the crank turns 4 pi per cycle and each cylinder's work along it comes from a
 // table built once from its geometry. Torque is the work done over the angle swept.
@@ -20,6 +20,8 @@ AMBIENT_AIR_TEMPERATURE :: 293.14 // K
 CRANKCASE_PRESSURE :: 100000.0 // Pa
 // back pressure on the exhaust stroke over the pressure in the exhaust
 BACK_PRESSURE_SHARE :: 1.15
+// a cylinder's gas blows into the exhaust at this many times its charge pressure
+SPENT_CHARGE_PRESSURE :: 4.75
 
 // a firing cylinder burns mostly fast; the original always asked for this quality
 BURN_QUALITY :: 0.95
@@ -68,6 +70,9 @@ Engine :: struct {
 	throttle_flow:         f32, // scales the throttle area against the air a cylinder asks for
 	// how full a cylinder gets by how well the throttle keeps up, over 0 to 2
 	throttle_fill:         [17]f32,
+	rev_limit:             f32, // rad/s, where the control unit starts cutting cylinders
+	inertia:               f32, // kg m2 of the crank, which the drivetrain turns
+	turbo:                 Maybe(Turbo),
 }
 
 Cylinder :: struct {
@@ -84,6 +89,7 @@ Engine_State :: struct {
 	smoothed_speed: f32,
 	cylinders:      [CYLINDERS]Cylinder,
 	random:         u32,
+	turbo:          Maybe(Turbo_State), // with the engine's turbo
 }
 
 Engine_Controls :: struct {
@@ -96,6 +102,11 @@ Engine_Controls :: struct {
 Cylinder_Health :: struct {
 	damage: f32, // 0 to 1
 	spark:  bool,
+}
+
+Engine_Health :: struct {
+	cylinders:   [CYLINDERS]Cylinder_Health,
+	intake_leak: f32, // 0 to 1, boost lost through a damaged intake
 }
 
 // An engine at rest at a crank angle: pumping only, the cylinders full of still air.
@@ -111,6 +122,7 @@ rest_engine :: proc(engine: Engine, crank_angle: f32, random_seed: u32) -> Engin
 		}
 		cylinder.work = cylinder_work(engine, cylinder, cycle_angle(state.crank_angle + cylinder_phase(index)))
 	}
+	if turbo, turbocharged := engine.turbo.?; turbocharged do state.turbo = rest_turbo(turbo)
 	return state
 }
 
@@ -208,12 +220,15 @@ turn_engine :: proc(
 	engine: Engine,
 	state: ^Engine_State,
 	controls: Engine_Controls,
-	health: [CYLINDERS]Cylinder_Health,
+	health: Engine_Health,
 	speed: f32,
 	step: f32,
 ) -> f32 {
 	state.speed = clamp(speed, -MAX_ENGINE_SPEED, MAX_ENGINE_SPEED)
 	state.smoothed_speed = 0.3 * state.speed + 0.7 * state.smoothed_speed
+	if turbo_state, turbocharged := &state.turbo.?; turbocharged {
+		spin_turbo(engine.turbo.?, turbo_state, state.speed, health.intake_leak, step)
+	}
 	swept := state.speed * step
 
 	if swept == 0 {
@@ -232,8 +247,9 @@ turn_engine :: proc(
 		angle := cycle_angle(state.crank_angle + cylinder_phase(index)) + swept
 		for angle >= CYCLE {
 			work += cylinder_work(engine, cylinder, CYCLE) - cylinder.work
-			may_fire := controls.ignition && controls.fire[index] && health[index].spark
-			start_cycle(engine, state, &cylinder, controls.pedal, may_fire, health[index].damage)
+			cylinder_health := health.cylinders[index]
+			may_fire := controls.ignition && controls.fire[index] && cylinder_health.spark
+			start_cycle(engine, state, &cylinder, controls.pedal, may_fire, cylinder_health.damage)
 			cylinder.work = 0
 			angle -= CYCLE
 		}
@@ -259,6 +275,23 @@ cycle_angle :: proc(angle: f32) -> f32 {
 start_cycle :: proc(engine: Engine, state: ^Engine_State, cylinder: ^Cylinder, pedal: f32, may_fire: bool, damage: f32) {
 	intake_pressure, intake_temperature: f32 = ATMOSPHERE, AMBIENT_AIR_TEMPERATURE
 	cylinder.back_pressure = BACK_PRESSURE_SHARE * ATMOSPHERE
+	turbo_state, turbocharged := &state.turbo.?
+	if turbocharged {
+		// Last cycle's gas goes to the exhaust whether or not it fired, so a cut cylinder keeps the turbo spinning
+		// as if its fuel lit in the exhaust. None before the first fill: the original started each cylinder with
+		// 0.01 kg at 0 Pa, which chilled the exhaust to about 150 K.
+		if cylinder.air > 0 {
+			spent := Gas {
+				mass     = cylinder.air,
+				pressure = SPENT_CHARGE_PRESSURE * cylinder.charge,
+				volume   = engine.geometry.displacement,
+			}
+			spent.temperature = gas_temperature(spent, AIR_GAS_CONSTANT)
+			merge_gas(&turbo_state.exhaust, spent, AIR_GAS_CONSTANT)
+		}
+		cylinder.back_pressure = BACK_PRESSURE_SHARE * turbo_state.exhaust.pressure
+		intake_pressure, intake_temperature = turbo_state.intake.pressure, turbo_state.intake.temperature
+	}
 
 	opening := 1 - math.cos(clamp(pedal, engine.idle_opening, 1) * math.PI / 2)
 	efficiency := sample_curve(engine.speed_axis, engine.volumetric_efficiency, state.speed)
@@ -273,6 +306,10 @@ start_cycle :: proc(engine: Engine, state: ^Engine_State, cylinder: ^Cylinder, p
 	cylinder.charge = intake_pressure * fill * efficiency
 	density := intake_pressure / (AIR_GAS_CONSTANT * intake_temperature)
 	cylinder.air = math.pow(fill * efficiency, 1 / ADIABATIC_INDEX) * engine.geometry.displacement * density
+	if turbocharged {
+		remove_gas(&turbo_state.intake, cylinder.air, AIR_GAS_CONSTANT)
+		turbo_state.throttle_pressure = intake_pressure * fill
+	}
 
 	misfire := 1 - 0.995 * clamp((cylinder.charge - 500) / 4300, 0, 1) + square(damage / 0.7)
 	fires := may_fire && state.smoothed_speed > FIRING_SPEED && next_random(&state.random) > misfire

@@ -35,7 +35,9 @@ test_engine :: proc() -> sim.Engine {
 	return engine
 }
 
-HEALTHY :: [sim.CYLINDERS]sim.Cylinder_Health{{spark = true}, {spark = true}, {spark = true}, {spark = true}}
+HEALTHY :: sim.Engine_Health {
+	cylinders = {{spark = true}, {spark = true}, {spark = true}, {spark = true}},
+}
 RUNNING :: sim.Engine_Controls {
 	pedal    = 1,
 	ignition = true,
@@ -144,4 +146,125 @@ long_step_stays_in_the_cycle :: proc(test: ^testing.T) {
 	testing.expect(test, state.crank_angle >= 0 && state.crank_angle < sim.CYCLE)
 	torque = sim.turn_engine(engine, &state, RUNNING, HEALTHY, -sim.MAX_ENGINE_SPEED, 0.05)
 	testing.expect(test, !math.is_nan(torque) && state.crank_angle >= 0 && state.crank_angle < sim.CYCLE)
+}
+
+// the shipped turbo; the maps are the original's
+TEST_TURBO :: sim.Turbo {
+	compressor = {
+		{speed = 0.0, points = {{1, 0, 0.5}, {0.980000019, 0.0362039991, 0.5}, {0.959999979, 0.0565687492, 0.5}, {0.930000007, 0.0746707469, 0.5}, {0.899999976, 0.0905099958, 0.5}, {0.699999988, 0.167443499, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 2617.9939, points = {{1.15999997, 0.0181019995, 0.600000024}, {1.13999999, 0.052043248, 0.680000007}, {1.10000002, 0.0746707469, 0.74000001}, {1.04999995, 0.101823747, 0.680000007}, {1, 0.119925752, 0.5}, {0.75999999, 0.181019992, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 5235.98779, points = {{1.27999997, 0.0271530002, 0.649999976}, {1.25999999, 0.0678824931, 0.699999988}, {1.23000002, 0.0950354934, 0.75999999}, {1.14999998, 0.124451242, 0.699999988}, {1.09000003, 0.147078738, 0.5}, {0.829999983, 0.190070987, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 7853.98193, points = {{1.48000002, 0.0384667479, 0.680000007}, {1.45000005, 0.0814589933, 0.699999988}, {1.38999999, 0.119925752, 0.75999999}, {1.27999997, 0.158392489, 0.699999988}, {1.19000006, 0.17875725, 0.5}, {0.920000017, 0.205910251, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 10471.9756, points = {{1.64999998, 0.0452549979, 0.680000007}, {1.63999999, 0.0972982496, 0.699999988}, {1.57000005, 0.142553255, 0.75}, {1.40999997, 0.183282748, 0.699999988}, {1.29999995, 0.203647494, 0.5}, {1.10000002, 0.219486728, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 11519.1738, points = {{1.85000002, 0.052043248, 0.670000017}, {1.83000004, 0.11540024, 0.699999988}, {1.71000004, 0.160655245, 0.75}, {1.52999997, 0.196859241, 0.699999988}, {1.39999998, 0.210435748, 0.5}, {1.20000005, 0.224012226, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 12356.9316, points = {{2.02999997, 0.0610942468, 0.670000017}, {2.01999998, 0.133502245, 0.689999998}, {1.91999996, 0.181019992, 0.74000001}, {1.73000002, 0.210435748, 0.689999998}, {1.58000004, 0.221749499, 0.5}, {1.25, 0.225143611, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 13089.9697, points = {{2.23000002, 0.0791962445, 0.660000026}, {2.20000005, 0.151604235, 0.670000017}, {2.07999992, 0.187808245, 0.730000019}, {1.85000002, 0.219486728, 0.649999976}, {1.64999998, 0.224012226, 0.5}, {1.35000002, 0.225143611, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 13823.0078, points = {{2.41000009, 0.101823747, 0.620000005}, {2.38000011, 0.171968997, 0.639999986}, {2.28999996, 0.199121997, 0.720000029}, {2.07999992, 0.221749499, 0.620000005}, {1.70000005, 0.224917337, 0.5}, {1.45000005, 0.225596175, 0.5}, {0, 0.226274997, 0.5}}},
+		{speed = 14660.7666, points = {{2.8499999, 0.194596499, 0.5}, {2.82999992, 0.199121997, 0.550000012}, {2.79999995, 0.208172992, 0.600000024}, {2.3900001, 0.224012226, 0.550000012}, {1.79999995, 0.225143611, 0.5}, {1.54999995, 0.225822434, 0.5}, {0, 0.226274997, 0.5}}},
+	},
+	turbine = {
+		{speed = 0.0, points = {{1, 0, 0.699999988}, {1.04999995, 0.0360000022, 0.699999988}, {1.29999995, 0.0720000044, 0.699999988}, {1.85000002, 0.0899999961, 0.699999988}, {2.6500001, 0.107999995, 0.699999988}, {3.70000005, 0.117600001, 0.699999988}, {5, 0.119999997, 0.699999988}}},
+		{speed = 4822.34473, points = {{1.29999995, 0, 0.699999988}, {1.35000002, 0.0360000022, 0.699999988}, {1.60000002, 0.0720000044, 0.699999988}, {2.1500001, 0.0899999961, 0.699999988}, {2.95000005, 0.107999995, 0.699999988}, {4.05000019, 0.117600001, 0.699999988}, {5, 0.119999997, 0.699999988}}},
+		{speed = 15707.9639, points = {{1.5, 0, 0.699999988}, {1.54999995, 0.0360000022, 0.699999988}, {1.79999995, 0.0720000044, 0.699999988}, {2.3499999, 0.0899999961, 0.699999988}, {3.1500001, 0.107999995, 0.699999988}, {4.25, 0.117600001, 0.699999988}, {5, 0.119999997, 0.699999988}}},
+	},
+	boost_speed_axis = {52.3598785, 104.719757, 157.079636, 209.439514, 261.799408, 314.159271, 366.519165, 418.879028, 471.238922, 523.598816, 575.958679, 628.318542, 680.678406, 733.03833, 785.398193, 837.758057},
+	boost_limit = {285000, 285000, 285000, 285000, 285000, 285000, 285000, 285000, 275000, 250000, 225000, 209999.984, 180000, 169000, 162500, 156500},
+	inertia = 0.00104,
+	friction = 0.0005,
+	manifold_volume = 0.03,
+	blow_off_start = 20000,
+	blow_off_full = 40000,
+	blow_off_opening = 0.0001,
+	wastegate_opening = 0.00004,
+	leak_opening = 0.005,
+}
+
+turbo_engine :: proc() -> sim.Engine {
+	engine := test_engine()
+	engine.turbo = TEST_TURBO
+	return engine
+}
+
+// mean intake pressure over a second after spooling at full pedal for some seconds
+spooled_boost :: proc(engine: sim.Engine, health: sim.Engine_Health, speed: f32, seconds: int) -> f32 {
+	state := sim.rest_engine(engine, 0, 1)
+	state.smoothed_speed = speed
+	for _ in 0 ..< seconds * 400 do sim.turn_engine(engine, &state, RUNNING, health, speed, STEP)
+	pressure: f32
+	for _ in 0 ..< 400 {
+		sim.turn_engine(engine, &state, RUNNING, health, speed, STEP)
+		pressure += state.turbo.?.intake.pressure / 400
+	}
+	return pressure
+}
+
+@(test)
+turbo_holds_the_boost_limit :: proc(test: ^testing.T) {
+	engine := turbo_engine()
+	turbo := engine.turbo.?
+	for rpm in ([]f32{3500, 6000, 7500}) {
+		limit := sim.sample_curve(turbo.boost_speed_axis, turbo.boost_limit, rpm * RPM)
+		boost := spooled_boost(engine, HEALTHY, rpm * RPM, 3)
+		testing.expectf(test, abs(boost - limit) < 20000, "%v rpm: %v Pa against a %v Pa limit", rpm, boost, limit)
+	}
+	boosted := mean_torque(engine, RUNNING, 4500 * RPM)
+	breathing := mean_torque(test_engine(), RUNNING, 4500 * RPM)
+	testing.expectf(test, boosted > 2 * breathing, "boost %v N m against %v", boosted, breathing)
+}
+
+@(test)
+turbo_lags_and_blows_off :: proc(test: ^testing.T) {
+	engine := turbo_engine()
+	speed := f32(3500) * RPM
+	state := sim.rest_engine(engine, 0, 1)
+	state.smoothed_speed = speed
+	for _ in 0 ..< 40 do sim.turn_engine(engine, &state, RUNNING, HEALTHY, speed, STEP)
+	testing.expectf(test, state.turbo.?.intake.pressure < 120000, "boost after 0.1 s: %v Pa", state.turbo.?.intake.pressure)
+	for _ in 0 ..< 360 do sim.turn_engine(engine, &state, RUNNING, HEALTHY, speed, STEP)
+	testing.expectf(test, state.turbo.?.intake.pressure > 250000, "boost after 1 s: %v Pa", state.turbo.?.intake.pressure)
+	spooled := state.turbo.?.speed
+
+	lifted := RUNNING
+	lifted.pedal = 0
+	for _ in 0 ..< 200 do sim.turn_engine(engine, &state, lifted, HEALTHY, speed, STEP)
+	testing.expectf(test, state.turbo.?.intake.pressure < 130000, "boost 0.5 s after lifting: %v Pa", state.turbo.?.intake.pressure)
+	testing.expectf(test, state.turbo.?.speed < spooled / 3, "shaft %v rad/s against %v spooled", state.turbo.?.speed, spooled)
+}
+
+@(test)
+intake_leak_loses_boost :: proc(test: ^testing.T) {
+	engine := turbo_engine()
+	leaking := HEALTHY
+	leaking.intake_leak = 1
+	sound := spooled_boost(engine, HEALTHY, 4500 * RPM, 2)
+	leaked := spooled_boost(engine, leaking, 4500 * RPM, 2)
+	testing.expectf(test, leaked < sound - 30000, "leaking %v Pa against %v", leaked, sound)
+}
+
+@(test)
+ideal_compressor_heats_air_adiabatically :: proc(test: ^testing.T) {
+	expected := sim.AMBIENT_AIR_TEMPERATURE * math.pow(f32(2), f32(0.4 / 1.4))
+	testing.expectf(test, abs(sim.compressor_outlet(2, 1) - expected) < 0.01, "%v K against %v", sim.compressor_outlet(2, 1), expected)
+	// a real compressor wastes the rest as heat
+	testing.expect(test, sim.compressor_outlet(2, 0.7) > expected)
+}
+
+@(test)
+turbo_maps_hold_at_their_edges :: proc(test: ^testing.T) {
+	line := TEST_TURBO.compressor[4].points
+	_, stalled := sim.compressor_point(line, line[0].ratio)
+	testing.expect(test, stalled, "a compressor at its first ratio is stalled")
+	choked, choke_stalled := sim.compressor_point(line, -1)
+	testing.expect(test, !choke_stalled && choked.flow == line[sim.TURBO_POINTS - 1].flow, "below the last ratio it gives the last point")
+	middle, _ := sim.compressor_point(line, (line[1].ratio + line[2].ratio) / 2)
+	testing.expect(test, abs(middle.flow - (line[1].flow + line[2].flow) / 2) < 1e-6)
+
+	fastest := sim.blend_lines(TEST_TURBO.compressor, 1e9)
+	testing.expect(test, fastest == TEST_TURBO.compressor[9].points, "past the last line it uses the last line")
+	standing := sim.blend_lines(TEST_TURBO.compressor, -5)
+	testing.expect(test, standing == TEST_TURBO.compressor[0].points, "below the first line it uses the first line")
+
+	turbine := TEST_TURBO.turbine[1].points
+	testing.expect(test, sim.turbine_point(turbine, 1).flow == 0, "no flow below the turbine's first ratio")
+	testing.expect(test, sim.turbine_point(turbine, 50).flow == turbine[sim.TURBO_POINTS - 1].flow)
 }
