@@ -51,6 +51,7 @@ car_import_merges_as_the_game :: proc(test: ^testing.T) {
 
 	xsara := import_car(test, archive, "c_xsara", "gravel")
 	testing.expect_value(test, xsara.steering.lock, 1.4) // the setup's, over the common file's 2.35
+	testing.expect_value(test, xsara.wheels[.Rear_Right].tyre_pressure, 220000)
 	joint := xsara.wheels[.Front_Left].suspension.joint_mount
 	testing.expectf(test, close_to(joint, {0.38, -1.13, -0.165}), "joint %v", joint) // from the centre of gravity
 

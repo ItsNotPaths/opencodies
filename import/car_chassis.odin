@@ -119,7 +119,7 @@ import_wheel :: proc(reader: ^Field_Reader, files: Car_Files, corner: sim.Corner
 	if break_speed != 0 {
 		spring_damper.fast_bump = sim.Fast_Damping{break_speed, setup_number(reader, files, springs, "DampingBumpHighSpeed")}
 	}
-	return {suspension, spring_damper}
+	return {suspension, spring_damper, setup_number(reader, files, fmt.tprintf("Tyre%s", CORNER_NAMES[corner]), "Pressure")}
 }
 
 // The files give the hinge in two frames, the car's and the part's own, each by an axis and a zero direction; at

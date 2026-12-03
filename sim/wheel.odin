@@ -129,6 +129,7 @@ basis :: proc(axis, side: [3]f32) -> matrix[3, 3]f32 {
 Wheel :: struct {
 	suspension:    Suspension,
 	spring_damper: Spring_Damper,
+	tyre_pressure: f32, // Pa, the setup's, at the tyre's starting temperature
 }
 
 Corner :: enum {
