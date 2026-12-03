@@ -100,3 +100,10 @@ penetration_wall_does_not_push :: proc(test: ^testing.T) {
 	quads := []sim.Brake_Wall_Quad{{corners = BRAKE_WALL_CORNERS, kind = .Penetration}, {corners = BRAKE_WALL_CORNERS}}
 	testing.expect_value(test, sim.find_brake_wall(quads, {5, 5, 0}), sim.Brake_Wall_Hit(sim.Brake_Wall_Penetration{}))
 }
+
+@(test)
+stage_goes_after_the_countdown :: proc(test: ^testing.T) {
+	clock := sim.rest_stage_clock()
+	testing.expect_value(test, sim.tick_stage(STAGE_LINES, &clock, 0, sim.COUNTDOWN - 2, STAGE_STEP), nil)
+	testing.expect_value(test, sim.tick_stage(STAGE_LINES, &clock, 0, sim.COUNTDOWN, STAGE_STEP), sim.Stage_Event(sim.Stage_Start{}))
+}

@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; the segment test against a wall's barrier edge waits on who asks it (step); the go is the host's, the original's default noon start was never found set; ledger: ledger/stage.txt
+// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; the segment test against a wall's barrier edge waits on who asks it (step); the go comes 15 s after the world starts unless the host sets it; ledger: ledger/stage.txt
 
 // The road's centre line as control points one progress unit apart. A progress is the index of the control point
 // at or behind the car plus the Hermite parameter into the next segment. The level gives at least 2 points.
@@ -115,6 +115,13 @@ Stage_Event :: union {
 	Stage_Start,
 	Stage_Split,
 	Stage_Finish,
+}
+
+// s from the world's start to the go: the original's world clock started at 11:59:45 and a stage at noon
+COUNTDOWN :: 15.0
+
+rest_stage_clock :: proc() -> Stage_Clock {
+	return {go = COUNTDOWN}
 }
 
 JUMP_START_WINDOW :: 1.5 // s before the go in which rolling counts as a start
