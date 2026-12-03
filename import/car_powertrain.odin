@@ -98,3 +98,16 @@ picked_ratio :: proc(reader: ^Field_Reader, files: Car_Files, id_name: string) -
 	}
 	return options_number(reader, files, "DriveOptions", fmt.tprintf("%sGear", entry)) / pinion
 }
+
+// The car's own engine values over the exe's: its volumetric efficiency, turbo or none, rev limit and inertia.
+import_engine :: proc(engine: ^sim.Engine, files: Car_Files, reader: ^Field_Reader) {
+	engine.inertia = def_number(reader, files, "CAR_ROOT", "Drive", "EngineInertia")
+	for &efficiency, point in engine.volumetric_efficiency {
+		name := fmt.tprintf("VE%02d", point)
+		if def_has(files, "CAR_ROOT", "Engine", name) do efficiency = def_number(reader, files, "CAR_ROOT", "Engine", name)
+	}
+	if def_has(files, "CAR_ROOT", "Engine", "Turbo") && def_number(reader, files, "CAR_ROOT", "Engine", "Turbo") == 0 do engine.turbo = nil
+	if def_has(files, "CAR_ROOT", "ControlUnit", "RPMLimit") {
+		engine.rev_limit = def_number(reader, files, "CAR_ROOT", "ControlUnit", "RPMLimit") * math.PI / 30
+	}
+}

@@ -57,8 +57,18 @@ import_chassis :: proc(car: ^sim.Car, files: Car_Files, reader: ^Field_Reader) {
 		lock       = setup_number(reader, files, "Car", "MaxSteeringLock"),
 		rack_ratio = def_number(reader, files, "CAR_ROOT", "SteeringRackRatio"),
 	}
-	for &wheel, corner in car.wheels do wheel = import_wheel(reader, files, corner, centre)
-	for &hinge, part in car.hinges do hinge = import_hinge(reader, files, HINGED_NAMES[part], centre)
+	// the exe's values, already in the car, that the files do not give
+	for &wheel, corner in car.wheels {
+		from_exe := wheel
+		wheel = import_wheel(reader, files, corner, centre)
+		wheel.suspension.bent_camber = from_exe.suspension.bent_camber
+		wheel.spring_damper.droop_stiffness = from_exe.spring_damper.droop_stiffness
+	}
+	for &hinge, part in car.hinges {
+		restitution := hinge.restitution
+		hinge = import_hinge(reader, files, HINGED_NAMES[part], centre)
+		hinge.restitution = restitution
+	}
 	for &mount, part in car.mounts do mount = def_vector(reader, files, MOUNTED_NAMES[part], "vecBasePoint_PRF") - centre
 }
 

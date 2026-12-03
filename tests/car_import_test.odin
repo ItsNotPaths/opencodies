@@ -3,8 +3,10 @@ package tests
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:strings"
 import "core:testing"
+import forms "../vendor/forms/libforms/src"
 import importer "../import"
 import sim "../sim"
 
@@ -187,4 +189,35 @@ car_forms_share_what_every_surface_has :: proc(test: ^testing.T) {
 	}
 	_, zr := importer.car_forms(import_surfaces(test, archive, "mg_zr"), nil)
 	testing.expect(test, strings.contains(zr[2], "\n  :body (body")) // its tarmac file's own body
+}
+
+// The files layer as a forms read sees them: the surface's own value first, then car.forms, then damage.forms.
+@(test)
+car_forms_read_back_through_libforms :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	archive := game_archive()
+	if archive == nil do return
+	folder := fmt.tprintf("/dev/shm/rbr-forms-test-%d", os.get_pid())
+	defer os.remove_all(folder)
+	testing.expect(test, os.make_directory_all(fmt.tprintf("%s/cars/mg_zr", folder)) == nil)
+	cars := import_surfaces(test, archive, "mg_zr")
+	cars[0].damage[9].fire_share = 0.25 // a mark to find in damage.forms
+	shared, surfaces := importer.car_forms(cars, nil)
+	write :: proc(path, text: string) -> bool {return importer.write_file_whole(path, transmute([]u8)text)}
+	testing.expect(test, write(fmt.tprintf("%s/damage.forms", folder), importer.damage_forms(cars[0])))
+	testing.expect(test, write(fmt.tprintf("%s/cars/mg_zr/car.forms", folder), shared))
+	testing.expect(test, write(fmt.tprintf("%s/cars/mg_zr/tarmac.forms", folder), surfaces[2]))
+
+	file := forms.read(strings.clone_to_cstring(fmt.tprintf("%s/cars/mg_zr/tarmac.forms", folder), context.temp_allocator))
+	defer forms.close(file)
+	testing.expectf(test, forms.problem(file) == nil, "%s", forms.problem(file))
+	mass := forms.field(file, forms.find(file, "body"), "inverse-mass")
+	number: f64
+	testing.expect(test, forms.decimal(mass, &number) && abs(number - 0.000714) < 1e-9) // tarmac's own body
+	testing.expect_value(test, forms.find_text(file, "drag-area"), "1") // shared, from car.forms
+	damage := forms.find(file, "damage")
+	testing.expect(test, damage != nil && damage.type == forms.LIST)
+	if damage == nil do return
+	zone := &forms.items(damage)[9]
+	testing.expect_value(test, forms.field_text(file, zone, "fire-share"), "0.25") // from damage.forms, two froms away
 }
