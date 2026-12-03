@@ -59,7 +59,7 @@ export_levels :: proc(game_directory, output_directory: string) -> Export_Error 
 	return .Not_Built
 }
 
-// (hole car-physics-import :tags physics :sev missing-system :needs (rbz-reader lsp-reader car-dataset)) physics.rbz Physics/<car>/*.lsp to the sim's car dataset.
+// (hole car-physics-import :tags physics :sev missing-system :needs (rbz-reader lsp-reader car-dataset)) physics.rbz Physics/<car>/*.lsp to the sim's car dataset, written as clean forms files (kind, then :key value) read with libforms, vendored to vendor/forms by download-deps.sh at a pinned commit, as cornucopia does.
 export_car_physics :: proc(game_directory, output_directory: string) -> Export_Error {
 	return .Not_Built
 }
