@@ -77,15 +77,10 @@ read_items :: proc(reader: ^Lsp_Reader, depth: int) -> (Lsp_List, Read_Error) {
 lsp_word :: proc(word: string) -> Lsp_Value {
 	digits, points := 0, 0
 	for character, index in word {
-		switch {
-		case character >= '0' && character <= '9':
-			digits += 1
-		case character == '.':
-			points += 1
-		case (character == '-' || character == '+') && index == 0:
-		case:
-			return Lsp_Symbol(word)
-		}
+		signed := (character == '-' || character == '+') && index == 0
+		if character >= '0' && character <= '9' do digits += 1
+		else if character == '.' do points += 1
+		else if !signed do return Lsp_Symbol(word)
 	}
 	if digits == 0 || points > 1 do return Lsp_Symbol(word)
 	number, _ := strconv.parse_f64(word)
