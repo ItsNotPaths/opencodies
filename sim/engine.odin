@@ -62,7 +62,7 @@ Work_Table :: [CRANK_POSITIONS + 1]Work_Row
 
 Engine :: struct {
 	geometry:              Cylinder_Geometry,
-	work:                  Work_Table, // build_work_table(geometry)
+	work:                  Work_Table `forms:"-"`, // build_work_table(geometry), not in the data
 	speed_axis:            [16]f32, // rad/s
 	volumetric_efficiency: [16]f32,
 	idle_opening:          f32, // the throttle never closes past this share of pedal
