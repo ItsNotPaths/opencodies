@@ -6,10 +6,11 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 
-// A sim value as forms text: a struct is (kind :key value ...) with the type's name as kind, an array a list,
-// an enumerated array (field :name value ...), a union its variant's form, a nil Maybe `none`. Keys are the
-// fields' names in kebab case; a field tagged `forms:"-"` is built from the others and left out. A note,
-// keyed by the path of keys from the top ("steering.rack-ratio"), is written as a ; comment above its key.
+// A sim value as forms text: a struct is (kind :key value ...) with the type's name as kind, an array or slice
+// a list, an enumerated array (field :name value ...), a union its variant's form, a nil Maybe `none`, a string
+// quoted text. Keys are the fields' names in kebab case; a field tagged `forms:"-"` is built from the others and
+// left out. A note, keyed by the path of keys from the top ("steering.rack-ratio"), is written as a ; comment
+// above its key.
 // Numbers are f32's shortest form, so the same value always gives the same text.
 write_forms :: proc(builder: ^strings.Builder, value: any, notes: map[string]string = nil) {
 	writer := Forms_Writer{builder, notes, make([dynamic]string, context.temp_allocator), nil}
@@ -62,8 +63,13 @@ write_value :: proc(writer: ^Forms_Writer, value: any, depth: int) {
 			write_value(writer, any{value.data, variant}, depth)
 			strings.write_byte(writer.builder, ')')
 		}
+	case runtime.Type_Info_String:
+		write_text(writer.builder, reflect.as_string(value) or_else "")
 	case runtime.Type_Info_Array:
 		write_list(writer, value.data, kind.elem, kind.elem_size, kind.count, depth)
+	case runtime.Type_Info_Slice:
+		list := (^runtime.Raw_Slice)(value.data)
+		write_list(writer, list.data, kind.elem, kind.elem.size, list.len, depth)
 	case runtime.Type_Info_Enumerated_Array:
 		write_enumerated(writer, value, kind, depth)
 	case runtime.Type_Info_Matrix:
@@ -162,8 +168,21 @@ is_flat :: proc(information: ^runtime.Type_Info) -> bool {
 		return true
 	case runtime.Type_Info_Array:
 		return is_flat(kind.elem)
+	case runtime.Type_Info_Slice:
+		return is_flat(kind.elem)
 	}
 	return false
+}
+
+// "text", with \ before a " or \ in it
+@(private = "file")
+write_text :: proc(builder: ^strings.Builder, text: string) {
+	strings.write_byte(builder, '"')
+	for character in transmute([]u8)text {
+		if character == '"' || character == '\\' do strings.write_byte(builder, '\\')
+		strings.write_byte(builder, character)
+	}
+	strings.write_byte(builder, '"')
 }
 
 @(private = "file")

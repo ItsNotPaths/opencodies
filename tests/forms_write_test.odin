@@ -3,6 +3,7 @@ package tests
 import "core:strings"
 import "core:testing"
 import importer "../import"
+import forms "../vendor/forms/libforms/src"
 import sim "../sim"
 
 Sample_Stop :: struct {
@@ -80,4 +81,30 @@ forms_writer_takes_a_whole_car :: proc(test: ^testing.T) {
 	testing.expect(test, strings.has_prefix(text, "(car"))
 	testing.expect(test, !strings.contains(text, ":work "))
 	testing.expect(test, strings.contains(text, ":front-left (wheel"))
+}
+
+Sample_Route :: struct {
+	name:   string,
+	splits: []f32,
+	stops:  []Sample_Stop,
+}
+
+@(test)
+forms_writer_quotes_text_and_lists_slices :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	builder := strings.builder_make(context.temp_allocator)
+	importer.write_forms(&builder, Sample_Route{`a "quoted" \ name`, {1.5, 2}, {{3}, {4}}})
+	expected := `(sample-route
+  :name "a \"quoted\" \\ name"
+  :splits (1.5 2)
+  :stops (
+    (sample-stop
+      :stiffness 3)
+    (sample-stop
+      :stiffness 4)))
+`
+	testing.expect_value(test, strings.to_string(builder), expected)
+	file := forms.read_text("route", strings.clone_to_cstring(strings.to_string(builder), context.temp_allocator))
+	defer forms.close(file)
+	testing.expect_value(test, string(forms.find_text(file, "name")), `a "quoted" \ name`)
 }
