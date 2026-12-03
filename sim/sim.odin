@@ -1,7 +1,7 @@
 // The car sim: no files, no game values. The host hands it a car and a level as plain data.
 package sim
 
-// (hole car-dataset :tags (physics base) :sev missing-system) the car's values; the fields follow the step. Engines are their own data files that a car names, held by value; ledger: ledger/dataset.txt
+// (hole car-dataset :tags (physics base) :sev missing-system) the car's values; the fields follow the step. Engines are their own data files that a car names, held by value. The files carry comments where an imported value keeps an original oddity (the MG ZR's front diff: confirm it never unlocked, then import it as locked); ledger: ledger/dataset.txt
 Car :: struct {}
 
 Controls :: struct {
