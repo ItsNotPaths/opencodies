@@ -178,4 +178,8 @@ exe_damage_table :: proc(test: ^testing.T) {
 	testing.expect_value(test, table[24].fire_share, 0.5)
 	testing.expect_value(test, table[24].dent_scale, 0.0005)
 	testing.expect_value(test, table[24].reaches[2], sim.Damage_Link{19, 0.4})
+	// zone 0, the unpainted cells: no dent and no group of its own, but its fire check
+	testing.expect_value(test, table[0].entry_count, 0)
+	testing.expect_value(test, table[0].dent_scale, 0)
+	testing.expect_value(test, table[0].fire_share, 0.5)
 }

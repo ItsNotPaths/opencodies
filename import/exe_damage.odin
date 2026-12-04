@@ -53,6 +53,10 @@ extract_damage :: proc(run: ^Exe_Run, table: ^sim.Damage_Table, reader: ^Field_R
 		zone.spread_count = zone_links(reader, block, record + 0x18, zone.spreads[:])
 		zone.reach_count = zone_links(reader, block, record + 0x38, zone.reaches[:])
 	}
+	// zone 0 is the cells no part is painted in, and a hit that met no face; the original never set off its group or
+	// dented it, but still ran its fire check and its reaches
+	table[0].entry_count = 0
+	table[0].dent_scale = 0
 }
 
 // What an entry's code does in the sim. Codes the sim does not model (lamps, the gearbox, a wheel's drive coming
