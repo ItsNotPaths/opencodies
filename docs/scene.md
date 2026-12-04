@@ -44,6 +44,9 @@ car frame starts at the centre of gravity, so a host places `car` at the sim's p
 | `steering_wheel` | steering |
 | hinged and loose parts (doors, bonnet, bumpers) | damage; names from the game |
 
+Every mesh node carries `extras.rbr.view`: `exterior` for the chase view, `interior` for the cockpit views. The
+interior ones are hidden; a host in a cockpit view shows them and hides the exterior ones.
+
 ### Stage
 
 A stage is too big for one file (RBR's `.lbs` is about 26 MB). It is split the way the game splits it,

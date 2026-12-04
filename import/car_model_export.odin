@@ -12,8 +12,9 @@ import "gltf"
 // What the game builds of a node's mesh, by the node's name.
 @(private = "file")
 Mesh_Use :: enum {
-	Drawn,
-	Surface_Set, // one set of wheels per surface; the game builds the stage's
+	Exterior, // drawn in the chase view
+	Interior, // drawn in the cockpit views
+	Surface_Set, // one set of wheels per surface, exterior; the game builds the stage's
 	Not_Built,
 }
 
@@ -25,7 +26,7 @@ Car_Sources :: struct {
 	shaders:  ini.Map, // <car>_shaders.ini, one section per material
 }
 
-// (hole car-model-export :tags asset :sev unchecked :needs (glb-writer)) Cars/<car>/<car>.sgc to cars/<car>/model.glb: the car's node tree in its bind pose under a root `car`, game node names, meshes as the game builds them, every surface's wheel set hidden with extras.rbr.surface, switched lights with extras.rbr.switch_box and predicate (the lit ones hidden). The ghost car is not exported.
+// (hole car-model-export :tags asset :sev unchecked :needs (glb-writer)) Cars/<car>/<car>.sgc to cars/<car>/model.glb: the car's node tree in its bind pose under a root `car`, game node names, meshes as the game builds them, extras.rbr.view exterior or interior with the interior hidden, every surface's wheel set hidden with extras.rbr.surface, switched lights with extras.rbr.switch_box and predicate (the lit ones hidden). The ghost car is not exported.
 export_car_models :: proc(game_directory, output_directory: string) -> Export_Error {
 	cars := CARS
 	for folder, index in CAR_FOLDERS {
@@ -77,6 +78,8 @@ export_car_model :: proc(stem_path, car, output_directory: string) -> Export_Err
 		if use == .Not_Built do continue
 		builder.scene.nodes[item].mesh = add_car_mesh(&builder, &sources, node, mesh, mirrored[node.identifier]) or_return
 		extras := make(json.Object, context.temp_allocator)
+		extras["view"] = json.String(use == .Interior ? "interior" : "exterior")
+		if use == .Interior do gltf.hide_node(&builder.scene, item)
 		if use == .Surface_Set {
 			extras["surface"] = json.String(surface)
 			gltf.hide_node(&builder.scene, item)
@@ -89,10 +92,8 @@ export_car_model :: proc(stem_path, car, output_directory: string) -> Export_Err
 			extras["predicate"] = json.String(predicate)
 			if predicate == "on" do gltf.hide_node(&builder.scene, item)
 		}
-		if len(extras) > 0 {
-			builder.scene.nodes[item].extras = make(json.Object, context.temp_allocator)
-			builder.scene.nodes[item].extras["rbr"] = extras
-		}
+		builder.scene.nodes[item].extras = make(json.Object, context.temp_allocator)
+		builder.scene.nodes[item].extras["rbr"] = extras
 	}
 	append(&builder.scene.scenes, gltf.Scene{})
 	append(&builder.scene.scenes[0].nodes, root)
@@ -103,6 +104,7 @@ export_car_model :: proc(stem_path, car, output_directory: string) -> Export_Err
 
 // The game's rule, first match wins, case ignored: wheel sets per surface word; mudflaps; e_ and pc meshes; i_
 // meshes but the interior wing, bumpers and front side windows; nothing else (d_, ghost_, k_, planes, pc_e_premove).
+// The game draws i_ meshes only in the cockpit views and the rest only in the chase view.
 @(private = "file")
 mesh_use :: proc(name: string) -> (use: Mesh_Use, surface: string) {
 	lower := strings.to_lower(name, context.temp_allocator)
@@ -111,11 +113,11 @@ mesh_use :: proc(name: string) -> (use: Mesh_Use, surface: string) {
 		for word in SURFACES do if strings.contains(lower, word) do return .Surface_Set, word
 		return .Not_Built, ""
 	}
-	if strings.contains(lower, "mudflap") do return .Drawn, ""
-	if strings.has_prefix(lower, "e_") || strings.has_prefix(lower, "pc") do return .Drawn, ""
+	if strings.contains(lower, "mudflap") do return .Exterior, ""
+	if strings.has_prefix(lower, "e_") || strings.has_prefix(lower, "pc") do return .Exterior, ""
 	if strings.has_prefix(lower, "i_") {
 		for skipped in ([?]string{"i_wing", "i_bumper", "i_window_lf", "i_window_rf"}) do if strings.contains(lower, skipped) do return .Not_Built, ""
-		return .Drawn, ""
+		return .Interior, ""
 	}
 	return .Not_Built, ""
 }

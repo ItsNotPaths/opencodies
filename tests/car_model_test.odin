@@ -18,7 +18,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	if !testing.expect_value(test, error, importer.Read_Error.None) do return
 	names := make([dynamic]string, context.temp_allocator)
 	for node in nodes do append(&names, node.name)
-	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "ghost_parent", "ghost_external"}), fmt.tprint(names))
+	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "ghost_parent", "ghost_external"}), fmt.tprint(names))
 	_, has_parent := nodes[0].parent.?
 	testing.expect(test, !has_parent)
 	testing.expect_value(test, nodes[1].parent.?, 1)
@@ -65,7 +65,8 @@ car_model_refuses_broken_files :: proc(test: ^testing.T) {
 	}
 }
 
-// Where the game drew it, in glTF's frame (front +Z), front faces out; the stage's wheel set and the unlit lights show.
+// Where the game drew it, in glTF's frame (front +Z), front faces out; the stage's wheel set, the unlit lights and the
+// chase view's meshes show.
 @(test)
 car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 	defer free_all(context.temp_allocator)
@@ -142,6 +143,11 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 	}
 	testing.expect_value(test, lit["extras"].(json.Object)["rbr"].(json.Object)["switch_box"].(json.String), "light_lf")
 	testing.expect(test, !hidden(body))
+	testing.expect_value(test, body["extras"].(json.Object)["rbr"].(json.Object)["view"].(json.String), "exterior")
+	// the game drew the interior copies only in the cockpit views
+	interior := by_name["i_door_b"]
+	testing.expect(test, hidden(interior))
+	testing.expect_value(test, interior["extras"].(json.Object)["rbr"].(json.Object)["view"].(json.String), "interior")
 	image := document["images"].(json.Array)[0].(json.Object)
 	testing.expect_value(test, image["uri"].(json.String), fmt.tprintf("../../textures/%s/accent_external.dds", cars[0]))
 }
@@ -237,6 +243,10 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 	at = record(data, 0, 1)
 	head(data, "e_light_lf_lit", 4, 1, {}, 0, {}, side = -1)
 	mesh(data, &file, false, turned = true)
+	close(data, at)
+	at = record(data, 0, 1)
+	head(data, "i_door_b", 7, 1, {}, 0, {})
+	mesh(data, &file, false)
 	close(data, at)
 	at = record(data, 6, 21)
 	append(data, ..transmute([]u8)string("e_body::PRS\x00"))
