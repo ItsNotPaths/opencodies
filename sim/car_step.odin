@@ -50,7 +50,7 @@ rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (sta
 // One step of the car in the order read from the original: the controls through the start hold, the steering
 // and the control unit; the engine; the drivetrain against the tyres' hold of the last step; each wheel on the
 // ground; then the air and the body. The wheels' forces reach the body in the same step.
-// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body has no hull yet: a car on its roof falls through the ground
+// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull imports (Car.hull) but no search uses it yet, and the part hulls (doors, bonnet, exhaust, bumpers, wing) do not import: a car on its roof falls through the ground
 step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^Car_State, controls: Controls, step: f32) {
 	// the respawn's wait runs every step; a car waiting frozen does not move
 	if placement, placed := update_respawn(&state.recovery, step).?; placed && len(level.route_spline) >= 2 {

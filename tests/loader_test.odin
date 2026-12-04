@@ -2,6 +2,7 @@ package tests
 
 import "core:fmt"
 import "core:os"
+import "core:reflect"
 import "core:strings"
 import "core:testing"
 import importer "../import"
@@ -36,12 +37,20 @@ loader_reads_back_what_the_importer_wrote :: proc(test: ^testing.T) {
 		cars[1].damage = cars[2].damage
 		// a zero cylinder would build a work table of NaN, which equals nothing
 		for &surface in cars do surface.engine.geometry = importer.FITTED_CYLINDER
+		hull, _ := importer.import_hull({cube_hull()}, {}, context.temp_allocator)
+		for &surface in cars do surface.hull = hull
 		path := write_car_files(folder, car, cars, 2)
 		loaded, error := loader.load_car(path, context.temp_allocator)
 		testing.expectf(test, error.problem == "", "%s", error.problem)
 		expected := cars[2]
 		expected.engine.work = sim.build_work_table(expected.engine.geometry)
-		testing.expectf(test, loaded == expected, "%s tarmac does not read back as written", car)
+		testing.expectf(test, hulls_equal(loaded.hull, expected.hull), "%s tarmac's hull does not read back as written", car)
+		// field by field: reflect.equal follows neither a maybe's slices nor, on the whole car, every field
+		for field in reflect.struct_fields_zipped(sim.Car) {
+			if field.name == "hull" do continue
+			left, right := any{rawptr(uintptr(&loaded) + field.offset), field.type.id}, any{rawptr(uintptr(&expected) + field.offset), field.type.id}
+			testing.expectf(test, reflect.equal(left, right, including_indirect_array_recursion = true), "%s tarmac's %s does not read back as written", car, field.name)
+		}
 	}
 
 	tyres_path := fmt.tprintf("%s/tyres.forms", folder)
@@ -61,8 +70,20 @@ loader_names_what_will_not_read :: proc(test: ^testing.T) {
 	if archive == nil do return
 	folder := fmt.tprintf("/dev/shm/rbr-loader-bad-%d", os.get_pid())
 	defer os.remove_all(folder)
-	path := write_car_files(folder, "c_xsara", import_surfaces(test, archive, "c_xsara"), 0)
+	cars := import_surfaces(test, archive, "c_xsara")
+	hull, _ := importer.import_hull({cube_hull()}, {}, context.temp_allocator)
+	for &surface in cars do surface.hull = hull
+	path := write_car_files(folder, "c_xsara", cars, 0)
 	good, _ := os.read_entire_file_from_path(path, context.temp_allocator)
+	shared_path := fmt.tprintf("%s/cars/c_xsara/car.forms", folder)
+	shared, _ := os.read_entire_file_from_path(shared_path, context.temp_allocator)
+	// an edge naming a point the hull does not have
+	edges := strings.index(string(shared), ":edges")
+	first := edges + strings.index(string(shared[edges:]), ":points (") + len(":points (")
+	importer.write_file_whole(shared_path, transmute([]u8)strings.concatenate({string(shared[:first]), "99 ", string(shared[first + 2:])}, context.temp_allocator))
+	_, hull_error := loader.load_car(path, context.temp_allocator)
+	testing.expectf(test, strings.contains(hull_error.problem, "hull: an edge names a point"), "%q", hull_error.problem)
+	importer.write_file_whole(shared_path, shared)
 	cases := []struct {
 		from, to, expected: string,
 	} {

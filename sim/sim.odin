@@ -17,6 +17,7 @@ Car :: struct {
 	hinges:            [Hinged_Part]Hinge,
 	mounts:            [Mounted_Part][3]f32, // m, car frame, from the centre of gravity
 	centre_of_gravity: [3]f32, // m, in the vehicle frame the files and the model share: the car frame's origin. Only a host reads it, to place the model
+	hull:              Hull, // the body's, in the car frame
 }
 
 Controls :: struct {

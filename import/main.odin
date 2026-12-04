@@ -66,7 +66,10 @@ export_car_physics :: proc(game_directory, output_directory: string) -> Export_E
 	extract_tyre_constants(run, tyres, &reader)
 
 	cars := new([len(CARS)][len(SURFACES)]sim.Car, context.temp_allocator)
+	folders := CAR_FOLDERS
 	for car, car_index in CARS {
+		nodes, model_problem := read_car_model_nodes(game_directory, folders[car_index])
+		if model_problem != "" do append(&reader.problems, fmt.tprintf("%s: %s", car, model_problem))
 		for surface, surface_index in SURFACES {
 			reader.car = fmt.tprintf("%s %s", car, surface)
 			files, name, error := read_car_files(archive, car, surface, context.temp_allocator)
@@ -80,6 +83,10 @@ export_car_physics :: proc(game_directory, output_directory: string) -> Export_E
 			import_drivetrain(&result.drivetrain, files, &reader)
 			import_control_unit(&result.control_unit, result.drivetrain.forward_gears, files, &reader)
 			import_engine(&result.engine, files, &reader)
+			if model_problem != "" do continue
+			hull, hull_problem := import_hull(nodes, result.centre_of_gravity, context.temp_allocator)
+			if hull_problem != "" do append(&reader.problems, fmt.tprintf("%s: %s", reader.car, hull_problem))
+			result.hull = hull
 		}
 	}
 	for problem in reader.problems do fmt.eprintln(problem)

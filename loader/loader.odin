@@ -33,7 +33,23 @@ load_car :: proc(path: string, allocator := context.allocator) -> (car: sim.Car,
 		pop(&reader.path)
 	}
 	car.engine.work = sim.build_work_table(car.engine.geometry) // built from the cylinder, not kept in the file
+	if problem := hull_problem(car.hull); problem != "" do return car, {fmt.aprintf("%s: hull: %s", path, problem, allocator = allocator)}
 	return car, {}
+}
+
+// Every index a hull holds lands inside it, and its zone data matches it in size.
+@(private = "file")
+hull_problem :: proc(hull: sim.Hull) -> string {
+	for triangle in hull.triangles do for point in triangle do if int(point) >= len(hull.points) do return "a face names a point past the points"
+	for edge in hull.edges {
+		for point in edge.points do if int(point) >= len(hull.points) do return "an edge names a point past the points"
+		for triangle in edge.triangles do if int(triangle) >= len(hull.triangles) do return "an edge names a face past the faces"
+	}
+	zones, has_zones := hull.zones.?
+	if !has_zones do return ""
+	if len(zones.point_uvs) != len(hull.points) || len(zones.triangle_uvs) != len(hull.triangles) || len(zones.edge_uvs) != len(hull.edges) do return "zone uvs do not match the hull"
+	for zone_map in zones.maps do if zone_map.width <= 0 || len(zone_map.cells) != zone_map.width * zone_map.width do return "a zone map is not width by width"
+	return ""
 }
 
 // tyres.forms: the seven tyre types a stage picks from.

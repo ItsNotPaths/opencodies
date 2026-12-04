@@ -31,17 +31,36 @@ export_car_models :: proc(game_directory, output_directory: string) -> Export_Er
 	cars := CARS
 	for folder, index in CAR_FOLDERS {
 		car := cars[index]
-		files := path_join(game_directory, "Cars", folder)
-		entries, error := os.read_all_directory_by_path(files, context.temp_allocator)
-		if error != nil do return car_model_problem(car, folder, .Missing)
-		stem := ""
-		for entry in entries do if strings.has_suffix(strings.to_lower(entry.name, context.temp_allocator), ".sgc") do stem = entry.name[:len(entry.name) - len(".sgc")]
-		if stem == "" do return car_model_problem(car, "sgc", .Missing)
+		stem, found := car_model_stem(game_directory, folder)
+		if !found do return car_model_problem(car, "sgc", .Missing)
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		context.allocator = context.temp_allocator // the glTF builder's arrays go with the car
-		export_car_model(path_join(files, stem), car, output_directory) or_return
+		export_car_model(stem, car, output_directory) or_return
 	}
 	return .None
+}
+
+// Cars/<folder>/<name> of the folder's .sgc, without the extension.
+car_model_stem :: proc(game_directory, folder: string) -> (stem: string, found: bool) {
+	files := path_join(game_directory, "Cars", folder)
+	entries, error := os.read_all_directory_by_path(files, context.temp_allocator)
+	if error != nil do return "", false
+	for entry in entries {
+		if !strings.has_suffix(strings.to_lower(entry.name, context.temp_allocator), ".sgc") do continue
+		return path_join(files, entry.name[:len(entry.name) - len(".sgc")]), true
+	}
+	return "", false
+}
+
+// The nodes of Cars/<folder>/*.sgc.
+read_car_model_nodes :: proc(game_directory, folder: string) -> (nodes: []Car_Node, problem: string) {
+	stem, found := car_model_stem(game_directory, folder)
+	if !found do return nil, "no .sgc"
+	data, read_error := read_file_capped(fmt.tprintf("%s.sgc", stem), CAR_MODEL_MOST_BYTES, context.temp_allocator)
+	if read_error != .None do return nil, fmt.tprintf("sgc: %v", read_error)
+	nodes_read, error := read_car_model(data, context.temp_allocator)
+	if error != .None do return nil, fmt.tprintf("sgc: %v", error)
+	return nodes_read, ""
 }
 
 @(private = "file")
