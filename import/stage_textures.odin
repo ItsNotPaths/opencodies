@@ -17,8 +17,9 @@ Stage_Texture_Lists :: struct {
 }
 
 Diffuse_Texture :: struct {
-	stem:   string, // the name without folders or its last extension, lowercased
-	ground: bool, // ground textures come in one folder per wear, the others only per wetness
+	stem:    string, // the name without folders or its last extension, lowercased
+	ground:  bool, // ground textures come in one folder per wear, the others only per wetness
+	opacity: bool, // flagged OneBitOpacity or OpacityMap: its alpha cuts the surface
 }
 
 // Maps/TextureFilenameMap.dat: a count, then pairs of NUL ended paths. A request that is a key loads the value
@@ -48,7 +49,8 @@ read_stage_texture_lists :: proc(text: string, stage: string, allocator := conte
 	names := numbered_list(info, "NumTextures", "Texture") or_return
 	lists.diffuse = make([]Diffuse_Texture, len(names), allocator)
 	for name, number in names {
-		lists.diffuse[number] = {texture_stem(name, allocator), sections[name]["IsGroundTexture"] == "true"}
+		section := sections[name]
+		lists.diffuse[number] = {texture_stem(name, allocator), section["IsGroundTexture"] == "true", section["OneBitOpacity"] == "true" || section["OpacityMap"] == "true"}
 	}
 	specular := numbered_list(info, "NumSpecularTextures", "SpecularTexture") or_return
 	lists.specular = make([]string, len(specular), allocator)

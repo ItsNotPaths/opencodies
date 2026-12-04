@@ -76,7 +76,7 @@ stage_textures_drop_a_rename_out_of_the_archives :: proc(test: ^testing.T) {
 	testing.expect_value(test, len(importer.diffuse_candidates(lists, renames, 0, .Wet, .New, context.temp_allocator)), 0)
 	escaped := importer.specular_candidates(lists, renames, 0, .Wet, .New, context.temp_allocator)
 	testing.expect(test, slice.equal(escaped, []string{"track-23_o/wet/new/specular.dds", "track-23_o/wet/specular.dds"}))
-	traversal := importer.Stage_Texture_Lists{stage = "track-23_o", diffuse = {{"road", false}}}
+	traversal := importer.Stage_Texture_Lists{stage = "track-23_o", diffuse = {{stem = "road", ground = false}}}
 	testing.expect_value(test, len(importer.diffuse_candidates(traversal, renames, 0, .Wet, .Worn, context.temp_allocator)), 0)
 }
 

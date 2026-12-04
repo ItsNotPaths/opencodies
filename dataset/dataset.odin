@@ -39,6 +39,17 @@ Wear :: enum {
 	Worn,
 }
 
+// stages/<stage>/props.forms: where each interactive object (sign, flag, fence) stands, in glTF's frame. The host
+// puts a node of props/<kind>.glb at each, and the physics moves it with the stage's .trk instance of that id.
+Stage_Props :: struct {
+	placements: []Prop_Placement,
+}
+Prop_Placement :: struct {
+	id:        u32,
+	kind:      string, // props/<kind>.glb
+	transform: [16]f32, // column major, as a glTF node's matrix; scale included
+}
+
 // stages/<stage>/route.forms, in the stage's frame (metres, Z up) as the sim takes it.
 Stage_Route :: struct {
 	spline:      []sim.Route_Point,

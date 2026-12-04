@@ -149,7 +149,6 @@ render_reads_stage_10 :: proc(test: ^testing.T) {
 	testing.expect_value(test, foliage, 344)
 }
 
-@(private = "file")
 Render_File :: struct {
 	data:               [dynamic]u8,
 	block_count_at:     int,
@@ -161,9 +160,10 @@ Render_File :: struct {
 	last_record_at:     int,
 }
 
-// One block: a type 5 pool of four vertices (x = the vertex's number) and two triangles, a type 7 pool for a
-// shadowed far chunk; foliage, one prop kind, one river, the boxes and the car's start.
-@(private = "file")
+// One block: a type 5 pool of four vertices (x = the vertex's number, z alternating 0 and 1, so triangle 0, 1, 2
+// faces up in the game) and two triangles, a type 7 pool for a shadowed chunk; foliage (the first object's first
+// vertex sways, its second is still with junk beside), one prop kind, one river, the boxes and the car's start,
+// turned a quarter about the height axis.
 render_file :: proc() -> (file: Render_File) {
 	file.data = make([dynamic]u8, context.temp_allocator)
 	data := &file.data
@@ -179,7 +179,7 @@ render_file :: proc() -> (file: Render_File) {
 			for index in ([?]u16{0, 1, 2, 3, 2, 1}) do put16(data, index)
 			put32(data, 4)
 			for vertex in 0 ..< 4 {
-				putf(data, f32(vertex), 0, 0)
+				putf(data, f32(vertex), 0, f32(vertex % 2))
 				put32(data, 0xff808080)
 				putf(data, 0, 0, 0, 0)
 			}
@@ -226,7 +226,13 @@ render_file :: proc() -> (file: Render_File) {
 			for index in ([?]u16{2, 1, 0}) do put16(data, index)
 		}
 		put32(data, 3)
-		for _ in 0 ..< 3 * 0x24 do append(data, 0)
+		for vertex in 0 ..< 3 {
+			putf(data, 0, 0, 0)
+			put32(data, 0xff808080)
+			putf(data, 0, 0)
+			sway := object == 0 && vertex == 0 ? [3]f32{0.5, 1.1, 2} : object == 0 && vertex == 1 ? [3]f32{0, 99, 99} : {}
+			putf(data, sway.x, sway.y, sway.z)
+		}
 		putf(data, 0, 0, 0, 1, 1, 1)
 	}
 	put32(data, 0) // group two
@@ -271,7 +277,7 @@ render_file :: proc() -> (file: Render_File) {
 
 	file.last_record_at = len(data)
 	start := begin_record(data, 2, 0x0b)
-	putf(data, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 7, 8, 9, 1)
+	putf(data, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 7, 8, 9, 1)
 	putf(data, 7, 8, 9, 0, 0, 0)
 	end_record(data, start)
 	return
