@@ -97,7 +97,10 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 		if children, has := object["children"]; has do for child in children.(json.Array) do parents[int(child.(json.Float))] = index
 	}
 	testing.expect(test, "ghost_external" not_in by_name)
-	testing.expect(test, "parent" in by_name && "car" in by_name)
+	testing.expect(test, "car" in by_name)
+	testing.expect(test, "parent" not_in by_name) // the root is the vehicle frame
+	_, root_moved := by_name["car"]["matrix"]
+	testing.expect(test, !root_moved)
 
 	body := by_name["e_body"]
 	world: matrix[4, 4]f32 = 1
@@ -118,8 +121,8 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 		placed := world * [4]f32{positions[indices[slot]].x, positions[indices[slot]].y, positions[indices[slot]].z, 1}
 		corner = placed.xyz
 	}
-	// the game's (0, 0, 0), (0, 0, 1), (1, 0, 0): turned a quarter about y, moved up 1, by the node and by its parent
-	expected := [3][3]f32{{0, 1.1, -0.2}, {0, 1.1, 0.8}, {1, 1.1, -0.2}}
+	// the game's (0, 0, 0), (0, 0, 1), (1, 0, 0): turned a quarter about y, moved up 1 and by the node, not by the root
+	expected := [3][3]f32{{0, 1, 1}, {0, 1, 2}, {1, 1, 1}}
 	for corner, slot in corners do testing.expectf(test, close_vector(corner, expected[slot]), "corner %d: %v", slot, corner)
 	first, second := corners[1] - corners[0], corners[2] - corners[0]
 	testing.expectf(test, first.z * second.x - first.x * second.z > 0, "facing down: %v", corners)

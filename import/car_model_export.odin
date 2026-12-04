@@ -54,19 +54,22 @@ export_car_model :: proc(stem_path, car, output_directory: string) -> Export_Err
 	sources.shaders = read_ini_capped(fmt.tprintf("%s_shaders.ini", stem_path)) or_return
 
 	builder := glb_builder("../../", nil)
-	// (hole car-model-pose :tags asset :sev missing-system :needs (car-model-export)) `car` is the model's own origin, not the sim's centre of gravity, and how the game posed the body, wheels and hub parts from the physics each frame is not read, so no node carries docs/scene.md's driven names yet.
+	// (hole car-model-pose :tags asset :sev missing-system :needs (car-model-export)) `car` is the vehicle frame; a host places it at the sim's pose times a move by minus the surface's centre-of-gravity, as the game did. The parts the physics drives each frame (wheels, hub parts, steering wheel, hinged and mounted parts) are posed by nothing yet, and no node carries docs/scene.md's driven names.
 	root := add_node(&builder, "car")
 	made := make(map[u32]int, context.temp_allocator) // node identifier -> glTF node
 	mirrored := make(map[u32]bool, context.temp_allocator) // node identifier -> its transforms down from the root mirror it
 	for node in nodes {
 		parent, has_parent := node.parent.?
-		if !has_parent && node.name != "parent" do continue // the ghost car, render target planes
+		if !has_parent {
+			// the car's root is the vehicle frame: its own move in the file never reached the screen
+			if node.name == "parent" do made[node.identifier] = root
+			continue // the ghost car, render target planes
+		}
 		attach_to, attached := made[parent]
-		if has_parent && !attached do continue // under a skipped root
-		if !has_parent do attach_to = root
+		if !attached do continue // under a skipped root
 		item := add_node(&builder, node.name)
 		made[node.identifier] = item
-		mirrored[node.identifier] = (has_parent && mirrored[parent]) != (linalg.determinant(linalg.matrix3_from_matrix4(transmute(matrix[4, 4]f32)node.transform)) < 0)
+		mirrored[node.identifier] = mirrored[parent] != (linalg.determinant(linalg.matrix3_from_matrix4(transmute(matrix[4, 4]f32)node.transform)) < 0)
 		append(&builder.scene.nodes[attach_to].children, item)
 		builder.scene.nodes[item].transform = gltf_transform(node.transform)
 		mesh := node.mesh.? or_continue

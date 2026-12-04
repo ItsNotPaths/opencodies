@@ -46,6 +46,7 @@ MOUNTED_NAMES := [sim.Mounted_Part]string {
 // The car's frame starts at its centre of gravity, so every body point is moved by it once; directions are not.
 import_chassis :: proc(car: ^sim.Car, files: Car_Files, reader: ^Field_Reader) {
 	centre := def_vector(reader, files, "CAR_BODY", "vecCenterOfGravity")
+	car.centre_of_gravity = centre
 
 	car.body.inverse_mass = def_number(reader, files, "CAR_ROOT", "InverseMass")
 	inertia := def_vector(reader, files, "CAR_ROOT", "vecLocalInverseInertiaDiagonal")

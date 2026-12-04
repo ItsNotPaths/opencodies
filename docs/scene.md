@@ -33,7 +33,9 @@ frame scene drives the native host (openwavu, the raylib demo) and the web host 
 
 ### Car
 
-One glb per car. The root is `car`. The sim's view drives these nodes by name:
+One glb per car. The root is `car`, the frame the car's physics files use (RBR: the vehicle frame). The sim's
+car frame starts at the centre of gravity, so a host places `car` at the sim's pose times a move by minus
+`centre-of-gravity` (the car's surface `.forms`). The sim's view drives these nodes by name:
 
 | node | moved by |
 | --- | --- |
