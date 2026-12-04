@@ -23,13 +23,13 @@ var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed t
 
 // flat tarmac, a wall across the way ahead, 30 m along -y, facing +y
 fn level() !mesh.Mesh {
-    const Triangle = mesh.Triangle;
-    const ground = [2]Triangle{
-        .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
-        .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
-    };
-    return tarmac(&(ground ++ wall_triangles));
+    return tarmac(&(ground_triangles ++ wall_triangles));
 }
+
+const ground_triangles = [2]mesh.Triangle{
+    .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+    .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
+};
 
 const wall_triangles = [2]mesh.Triangle{
     .fromCorners(.{ .{ -50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 0 } }, 0),
@@ -639,9 +639,15 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
 
 // the hatch with no vehicle and no gravity, turned 10 degrees, flown at 12 m/s along -y into what stands at y = -30:
 // each step it moves, then its contacts are solved
-const Into = enum { wall, fixed_box, heavy_box };
+const Into = union(enum) {
+    wall,
+    fixed_box, // the slab, moved by no push
+    box: f32, // the slab of this mass, kg, solid: its inertia scales with it
+};
 
-fn flyInto(into: Into) !root.body.State {
+const Flight = struct { car: root.body.State, box: root.body.State, car_mass: f32 };
+
+fn flyInto(into: Into) !Flight {
     var one: sim.Sim = .{};
     const turn = std.math.degreesToRadians(10.0);
     var car_state: root.body.State = .{ .position = .{ 0.3, -24, 2 }, .axes = .{ .{ @cos(turn), @sin(turn), 0 }, .{ -@sin(turn), @cos(turn), 0 }, .{ 0, 0, 1 } }, .velocity = .{ 0, -12, 0 }, .angular_velocity = @splat(0) };
@@ -658,11 +664,10 @@ fn flyInto(into: Into) !root.body.State {
         break :blk hull;
     };
     const car: root.contact.Body = .of(one.car.rigid(), one.car.hull.?, &car_state, .car);
-    const heavy: root.contact.Body = .of(.{ .mass = 1e9, .inertia = .{ 1e12, 1e12, 1e12 } }, box_hull, &box_state, .free);
     const bodies = [2]root.contact.Body{ car, switch (into) {
         .wall => root.contact.levelBody(&level_pose),
-        .fixed_box => heavy.fixed(),
-        .heavy_box => heavy,
+        .fixed_box => slabOf(1, box_hull, &box_state).fixed(),
+        .box => |mass| slabOf(mass, box_hull, &box_state),
     } };
     for (0..60) |_| {
         car_state = root.body.advance(car_state, dt);
@@ -670,23 +675,115 @@ fn flyInto(into: Into) !root.body.State {
         var found: [root.contact.max_contacts]root.contact.Pair = undefined;
         const pairs = switch (into) {
             .wall => root.contact.collideLevel(&bodies, 1, .{}, &wall, &found, dt),
-            .fixed_box, .heavy_box => root.contact.collide(&bodies, .{}, &found, dt),
+            .fixed_box, .box => root.contact.collide(&bodies, .{}, &found, dt),
         };
         var hits: [1]root.Hit = undefined;
         var fixed: root.solver.FixedScratch(root.contact.max_contacts, bodies.len) = .{};
         _ = root.solver.solve(&bodies, pairs, dt, fixed.scratch(), &hits);
     }
-    return car_state;
+    return .{ .car = car_state, .box = box_state, .car_mass = one.car.rigid().mass };
+}
+
+// the 100 x 1 x 5 m slab as a solid of the mass
+fn slabOf(mass: f32, hull: root.chassis.Hull, state: *root.body.State) root.contact.Body {
+    const inertia = @Vector(3, f32){ 1 + 25, 100 * 100 + 25, 100 * 100 + 1 } * @as(@Vector(3, f32), @splat(mass / 12));
+    return .of(.{ .mass = mass, .inertia = inertia }, hull, state, .free);
 }
 
 // a static is a body that nothing moves: the same contacts and rows, whatever it is made of
 test "a car hits a wall, a box of the same face that nothing moves and a very heavy one alike" {
-    const wall = try flyInto(.wall);
-    const fixed_box = try flyInto(.fixed_box);
-    const heavy_box = try flyInto(.heavy_box);
+    const wall = (try flyInto(.wall)).car;
+    const fixed_box = (try flyInto(.fixed_box)).car;
+    const heavy_box = (try flyInto(.{ .box = 1e9 })).car;
     try expect(wall.velocity[1] > 0); // it hit and came off
     try expectNear(wall, fixed_box, 0.005); // two triangles against one box: the same face, other pieces
     try expectNear(fixed_box, heavy_box, 1e-4);
+}
+
+// one shape, one car, the slab from 1 kg to 1e8 kg: nothing outside pushes, so the two keep the car's momentum; the
+// heavier the slab, the more the car comes back off it, until it comes off as off the wall
+test "a car into the same slab at rising masses keeps its momentum and comes off it more, to the wall's" {
+    const wall = (try flyInto(.wall)).car;
+    var last_rebound = -std.math.inf(f32);
+    var last_gap = std.math.inf(f32);
+    var lightest_speed: f32 = undefined;
+    for ([_]f32{ 1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8 }, 0..) |mass, index| {
+        const flight = try flyInto(.{ .box = mass });
+        const brought = flight.car_mass * 12;
+        const momentum = flight.car.velocity * @as(@Vector(3, f32), @splat(flight.car_mass)) + flight.box.velocity * @as(@Vector(3, f32), @splat(mass));
+        try expect(@reduce(.Max, @abs(momentum - @Vector(3, f32){ 0, -brought, 0 })) < 1e-4 * brought);
+        const rebound = flight.car.velocity[1]; // along +y: back off the slab
+        try expect(rebound >= last_rebound);
+        last_rebound = rebound;
+        const gap = @reduce(.Max, @abs(flight.car.velocity - wall.velocity));
+        try expect(gap <= last_gap);
+        last_gap = gap;
+        if (index == 0) lightest_speed = -rebound;
+    }
+    try expect(lightest_speed > 11.9); // a 1 kg slab barely slows it
+    try expect(last_gap < 0.01); // 1e8 kg: as the wall
+}
+
+// the hatch on the ground, settled, then coasting at 12 m/s along -y into the level's wall at y = -30, or into a slab
+// of the wall's shape, face and material standing on the ground there, of a mass. 3 s
+const Drive = struct { car: root.body.State, nearest: f32, box_moved: f32 }; // nearest: the car's least y, m
+
+fn driveInto(into: Into) !Drive {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try world.level.setTrack(try switch (into) {
+        .wall => level(),
+        .fixed_box, .box => tarmac(&ground_triangles),
+    });
+    try expect(exports.world_add_d3_car(&world, 0, hatch_path, &poses[0]));
+    const slab_corners = [8][3]f32{ .{ -50, -0.5, -2.5 }, .{ 50, -0.5, -2.5 }, .{ -50, 0.5, -2.5 }, .{ 50, 0.5, -2.5 }, .{ -50, -0.5, 2.5 }, .{ 50, -0.5, 2.5 }, .{ -50, 0.5, 2.5 }, .{ 50, 0.5, 2.5 } };
+    const slab_pieces = [1]exports.Piece{.{ .corners = &slab_corners, .corner_count = slab_corners.len }};
+    const slab_at = boxAt(0, -30.5, 2.5 + 2 * root.contact.level_hull.margin);
+    switch (into) {
+        .wall => {},
+        .fixed_box => unreachable,
+        .box => |mass| {
+            const inertia = @Vector(3, f32){ 1 + 25, 100 * 100 + 25, 100 * 100 + 1 } * @as(@Vector(3, f32), @splat(mass / 12));
+            const slab: exports.FreeBody = .{ .mass = mass, .inertia = inertia, .margin = root.contact.level_hull.margin, .friction = root.contact.level_hull.friction, .softness = 1e9, .pieces = &slab_pieces, .piece_count = 1 };
+            try expect(exports.world_add_body(&world, 1, &slab, &slab_at));
+        },
+    }
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..25) |_| world.step(&none, dt);
+    const car = &world.slots[0].d3;
+    car.state.body.velocity = -car.state.body.axes[1] * @as(@Vector(3, f32), @splat(12));
+    for (&car.state.wheels, car.car.wheels) |*wheel, fitted| wheel.spin = 12 / fitted.radius;
+    var nearest = std.math.inf(f32);
+    for (0..75) |_| {
+        world.step(&none, dt);
+        nearest = @min(nearest, car.state.body.position[1]);
+    }
+    const box_moved = switch (world.slots[1]) {
+        .free => |free| @reduce(.Max, @abs(free.state.position - @as(@Vector(3, f32), slab_at.position))),
+        else => 0,
+    };
+    return .{ .car = car.state.body, .nearest = nearest, .box_moved = box_moved };
+}
+
+// on its wheels the ground and tyres take part, so nothing keeps the momentum; a light slab is shoved along, and the
+// heavier the slab the sooner the car stops, until it stops as at the wall
+test "a car on its wheels into the same slab at rising masses stops sooner, to where the wall stops it" {
+    const wall = try driveInto(.wall);
+    var last_nearest = -std.math.inf(f32);
+    for ([_]f32{ 10, 100, 1e3, 1e4, 1e5, 1e6, 1e8 }) |mass| {
+        const into_slab = try driveInto(.{ .box = mass });
+        try expect(into_slab.nearest >= last_nearest - 0.001);
+        last_nearest = into_slab.nearest;
+        if (mass <= 100) {
+            try expect(-into_slab.car.velocity[1] > 10); // barely slowed
+            try expect(into_slab.box_moved > 1); // shoved along
+        }
+        if (mass >= 1e5) {
+            try expect(@abs(into_slab.nearest - wall.nearest) < 0.002);
+            try expect(@reduce(.Max, @abs(into_slab.car.velocity - wall.car.velocity)) < 0.02);
+            try expect(into_slab.box_moved < 0.01);
+        }
+    }
 }
 
 // positions m, velocities m/s and spins rad/s within tolerance

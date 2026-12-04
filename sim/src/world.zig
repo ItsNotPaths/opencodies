@@ -14,3 +14,4 @@ pub const force = @import("d3/force.zig");
 pub const solver = @import("world/solver.zig");
 pub const Hit = solver.Hit;
 pub const body = @import("shared/body.zig");
+pub const chassis = @import("shared/chassis.zig");
