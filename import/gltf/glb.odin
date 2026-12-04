@@ -38,6 +38,7 @@ Gltf :: struct {
 	accessors:          [dynamic]Accessor `json:",omitempty"`,
 	bufferViews:        [dynamic]Buffer_View `json:",omitempty"`,
 	buffers:            [dynamic]Buffer `json:",omitempty"`,
+	animations:         [dynamic]Animation `json:",omitempty"`,
 	extensionsUsed:     [dynamic]string `json:",omitempty"`,
 	extensionsRequired: [dynamic]string `json:",omitempty"`,
 	extensions:         Maybe(Gltf_Extensions) `json:",omitempty"`,
@@ -85,8 +86,9 @@ Mesh :: struct {
 	name:       string `json:",omitempty"`,
 	primitives: [dynamic]Primitive,
 }
-// Triangles.
+// Triangles, unless mode says otherwise.
 Primitive :: struct {
+	mode:       Maybe(int) `json:",omitempty"`, // TRIANGLES (4) when none: POINTS 0, LINES 1, LINE_LOOP 2, LINE_STRIP 3
 	attributes: map[string]int,
 	indices:    Maybe(int) `json:",omitempty"`,
 	material:   Maybe(int) `json:",omitempty"`,
@@ -108,6 +110,7 @@ Variant_Mapping :: struct {
 Material :: struct {
 	name:                 string `json:",omitempty"`,
 	pbrMetallicRoughness: struct {
+		baseColorFactor:  Maybe([4]f32) `json:",omitempty"`, // linear rgba; white when none
 		baseColorTexture: Maybe(Texture_Info) `json:",omitempty"`,
 		metallicFactor:   f32,
 	},
@@ -140,6 +143,25 @@ Texture_Source :: struct {
 }
 Image :: struct {
 	uri: string, // relative to the glb
+}
+
+// A node's property over time; a CUBICSPLINE sampler's output holds each key's in tangent, value and out tangent.
+Animation :: struct {
+	name:     string `json:",omitempty"`,
+	channels: [dynamic]Channel,
+	samplers: [dynamic]Sampler,
+}
+Channel :: struct {
+	sampler: int,
+	target:  struct {
+		node: int,
+		path: string, // translation, rotation, scale or weights
+	},
+}
+Sampler :: struct {
+	input:         int, // the keys' times, rising
+	output:        int,
+	interpolation: string, // LINEAR, STEP or CUBICSPLINE
 }
 
 Accessor :: struct {
@@ -218,6 +240,24 @@ add_positions :: proc(gltf: ^Gltf, positions: [][3]f32) -> int {
 	}
 	gltf.accessors[index].min, gltf.accessors[index].max = lowest, highest
 	return index
+}
+
+// One animation of the node's translation: keys at times, values per key (for CUBICSPLINE three per key: in
+// tangent, value, out tangent). glTF requires an input accessor to carry its bounds.
+add_translation_animation :: proc(gltf: ^Gltf, name: string, node: int, times: []f32, values: [][3]f32, interpolation: string) -> int {
+	input := add_accessor(gltf, times, "SCALAR")
+	if len(times) > 0 {
+		lowest, highest := make([]f64, 1), make([]f64, 1)
+		lowest[0], highest[0] = f64(slice.min(times)), f64(slice.max(times))
+		gltf.accessors[input].min, gltf.accessors[input].max = lowest, highest
+	}
+	animation := Animation{name = name}
+	append(&animation.samplers, Sampler{input, add_accessor(gltf, values, "VEC3"), interpolation})
+	channel := Channel{sampler = 0}
+	channel.target.node, channel.target.path = node, "translation"
+	append(&animation.channels, channel)
+	append(&gltf.animations, animation)
+	return len(gltf.animations) - 1
 }
 
 // A texture over a DDS file, which no viewer can draw without the extension. uri: relative to the glb.

@@ -7,6 +7,7 @@ GLB_MOST_BYTES :: 256 << 20
 
 // What a reader needs of a glb's JSON to find its meshes' data, their textures and where they hang.
 Read_Gltf :: struct {
+	scene:       Maybe(int), // the one to show; none: the first
 	scenes:      []struct {
 		nodes: []int,
 	},
@@ -39,27 +40,54 @@ Read_Gltf :: struct {
 		byteLength: int,
 		byteStride: int, // 0 when not given: elements packed
 	},
-}
-
-Read_Node :: struct {
-	name:       string,
-	children:   []int,
-	mesh:       Maybe(int),
-	transform:  Maybe([16]f32) `json:"matrix"`, // column major
-	extensions: struct {
-		visibility: Maybe(struct {
-				visible: bool,
-			}) `json:"KHR_node_visibility"`,
-	},
-	extras:     struct {
-		rbr: struct {
-			surface:   Maybe(string), // the one wheel set a stage's surface shows
-			predicate: Maybe(string), // a switched part's state: "on" shows it when its switch is on
+	animations:  []struct {
+		channels: []struct {
+			sampler: int,
+			target:  struct {
+				node: Maybe(int),
+				path: string,
+			},
+		},
+		samplers: []struct {
+			input:         int,
+			output:        int,
+			interpolation: Maybe(string), // LINEAR when none
 		},
 	},
 }
 
+Read_Node :: struct {
+	name:        string,
+	children:    []int,
+	mesh:        Maybe(int),
+	transform:   Maybe([16]f32) `json:"matrix"`, // column major; instead of translation, rotation and scale
+	translation: Maybe([3]f32),
+	rotation:    Maybe([4]f32), // quaternion x y z w
+	scale:       Maybe([3]f32),
+	extensions:  struct {
+		visibility: Maybe(struct {
+				visible: bool,
+			}) `json:"KHR_node_visibility"`,
+	},
+	extras:      struct {
+		rbr: struct {
+			surface:   Maybe(string), // the one wheel set a stage's surface shows
+			predicate: Maybe(string), // a switched part's state: "on" shows it when its switch is on
+			prop:      Maybe(string), // a level's prop: its body in prop_bodies.forms, its mesh the shape
+			route:     Maybe(Read_Route), // a level's road: its translation animation the spline
+		},
+	},
+}
+
+// The timing lines, metres along the route.
+Read_Route :: struct {
+	start:  Maybe(f32),
+	finish: Maybe(f32),
+	splits: []f32,
+}
+
 Read_Primitive :: struct {
+	mode:       Maybe(int), // TRIANGLES (4) when none
 	attributes: map[string]int,
 	indices:    Maybe(int),
 	material:   Maybe(int),
@@ -67,6 +95,7 @@ Read_Primitive :: struct {
 }
 
 Read_Material :: struct {
+	name:                 string,
 	pbrMetallicRoughness: struct {
 		baseColorTexture: Maybe(Read_Texture_Info),
 	},
