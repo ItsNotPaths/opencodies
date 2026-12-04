@@ -3,6 +3,7 @@ package loader
 
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:reflect"
 import "core:strings"
 import forms "../vendor/forms/libforms/src"
@@ -15,6 +16,7 @@ Load_Error :: struct {
 
 // One car on one surface: cars/<car>/<surface>.forms, which takes in car.forms and damage.forms.
 load_car :: proc(path: string, allocator := context.allocator) -> (car: sim.Car, error: Load_Error) {
+	if !os.exists(path) do return car, {no_such_file(path, allocator)}
 	file := forms.read(strings.clone_to_cstring(path, context.temp_allocator))
 	defer forms.close(file)
 	if problem := forms.problem(file); problem != nil do return car, {strings.clone(string(problem), allocator)}
@@ -41,6 +43,7 @@ load_tyres :: proc(path: string, allocator := context.allocator) -> (tyres: sim.
 
 // The one form a file holds, into target.
 load_form :: proc(path: string, target: any, allocator := context.allocator) -> string {
+	if !os.exists(path) do return no_such_file(path, allocator)
 	file := forms.read(strings.clone_to_cstring(path, context.temp_allocator))
 	defer forms.close(file)
 	if problem := forms.problem(file); problem != nil do return strings.clone(string(problem), allocator)
@@ -51,6 +54,11 @@ load_form :: proc(path: string, target: any, allocator := context.allocator) -> 
 	return ""
 }
 
+// forms reads a missing file as empty, which would show up later as a missing key.
+@(private = "file")
+no_such_file :: proc(path: string, allocator: runtime.Allocator) -> string {
+	return fmt.aprintf("%s: no such file", path, allocator = allocator)
+}
 
 @(private = "file")
 Reader :: struct {
