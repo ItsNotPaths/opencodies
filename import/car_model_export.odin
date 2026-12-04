@@ -157,6 +157,17 @@ add_car_mesh :: proc(builder: ^Glb_Builder, sources: ^Car_Sources, node: Car_Nod
 	attributes["POSITION"] = gltf.add_positions(&builder.scene, positions)
 	attributes["NORMAL"] = gltf.add_accessor(&builder.scene, normals, "VEC3", gltf.ARRAY_BUFFER)
 	if uvs, has := mesh.uvs.?; has do attributes["TEXCOORD_0"] = gltf.add_accessor(&builder.scene, uvs, "VEC2", gltf.ARRAY_BUFFER)
+	targets: [dynamic]map[string]int
+	// (hole car-model-damage :tags asset :sev missing-system :needs (car-model-export)) dents export as docs/scene.md says; not yet: what the game shows when parts come loose or off (doors, bonnet, bumpers, lights, wheels; RE running), the material side of the per vertex damage amount the game handed its shaders (the same min(1, ...) as the move; guess: a paint scrape mask, reader unknown), and the ACCENT i_door_b, i_bumper_b and XSARA i_window_lb, i_window_rb vectors that throw vertices kilometres at full damage (kept as data until a game run shows what the game drew)
+	if dent, has := mesh.dent.?; has {
+		moves := make([][3]f32, len(dent.moves), context.temp_allocator)
+		for move, slot in dent.moves do moves[slot] = render_to_gltf(turn * move)
+		target := make(map[string]int, context.temp_allocator)
+		target["POSITION"] = gltf.add_positions(&builder.scene, moves)
+		append(&targets, target)
+		attributes["_DENT_ZONES"] = gltf.add_accessor(&builder.scene, dent.zones, "VEC4", gltf.ARRAY_BUFFER)
+		attributes["_DENT_WEIGHTS"] = gltf.add_accessor(&builder.scene, dent.weights, "VEC4", gltf.ARRAY_BUFFER)
+	}
 
 	result := gltf.Mesh{name = node.name}
 	for block, number in mesh.blocks {
@@ -170,6 +181,7 @@ add_car_mesh :: proc(builder: ^Glb_Builder, sources: ^Car_Sources, node: Car_Nod
 		primitive := gltf.Primitive {
 			attributes = attributes,
 			indices    = add_triangles(builder, triangles),
+			targets    = targets,
 		}
 		primitive.material = car_material(builder, sources, node.name, number, block.material) or_return
 		append(&result.primitives, primitive)

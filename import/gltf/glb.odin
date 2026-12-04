@@ -90,6 +90,7 @@ Primitive :: struct {
 	attributes: map[string]int,
 	indices:    Maybe(int) `json:",omitempty"`,
 	material:   Maybe(int) `json:",omitempty"`,
+	targets:    [dynamic]map[string]int `json:",omitempty"`, // morph targets: attribute name -> accessor of deltas
 	extensions: Maybe(Primitive_Extensions) `json:",omitempty"`,
 	extras:     json.Object `json:",omitempty"`,
 }

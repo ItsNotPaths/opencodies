@@ -18,7 +18,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	if !testing.expect_value(test, error, importer.Read_Error.None) do return
 	names := make([dynamic]string, context.temp_allocator)
 	for node in nodes do append(&names, node.name)
-	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "c_e_body", "ghost_parent", "ghost_external"}), fmt.tprint(names))
+	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "e_door_l", "c_e_body", "ghost_parent", "ghost_external"}), fmt.tprint(names))
 	_, has_parent := nodes[0].parent.?
 	testing.expect(test, !has_parent)
 	testing.expect_value(test, nodes[1].parent.?, 1)
@@ -29,8 +29,21 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	testing.expect_value(test, mesh.blocks[0], importer.Face_Block{"external::carpaint", 0, 1})
 	_, dummy_mesh := nodes[0].mesh.?
 	testing.expect(test, !dummy_mesh)
+	_, plain_dent := mesh.dent.? // a plain mesh's sets were never read
+	testing.expect(test, !plain_dent)
 
-	hull, has_hull := nodes[5].hull.?
+	door, door_has_mesh := nodes[5].mesh.?
+	if !testing.expect(test, door_has_mesh) do return
+	dent, has_dent := door.dent.?
+	if !testing.expect(test, has_dent) do return
+	testing.expectf(test, close_vector(dent.moves[0], {0.1, 0, 0}) && close_vector(dent.moves[2], {0, 0, 0.3}), "moves %v", dent.moves)
+	testing.expect_value(test, dent.zones[0], [4]u8{1, 0, 0, 0})
+	testing.expect_value(test, dent.weights[0], [4]f32{1, 0, 0, 0})
+	testing.expect_value(test, dent.zones[1], [4]u8{1, 2, 3, 4})
+	testing.expect_value(test, dent.weights[1], [4]f32{0.5, 0.25, 0.25, 0.25})
+	testing.expect_value(test, dent.zones[2], [4]u8{5, 0, 0, 0})
+
+	hull, has_hull := nodes[6].hull.?
 	if !testing.expect(test, has_hull) do return
 	testing.expect_value(test, len(hull.points), 3)
 	testing.expect_value(test, hull.points[1], [3]f32{1, 0, 0})
@@ -73,6 +86,12 @@ car_model_refuses_broken_files :: proc(test: ^testing.T) {
 		{"zone map flag neither 0 nor 1", proc(data: []u8, file: Car_Model_File) {data[file.hull_flag_at] = 2}, .Bad_Layout},
 		{"zone map past the record", proc(data: []u8, file: Car_Model_File) {put_word(data, file.map_width_at, 3)}, .Bad_Layout},
 		{"zone map wider than the file", proc(data: []u8, file: Car_Model_File) {put_word(data, file.map_width_at, 0x1_0000)}, .Bad_Layout},
+		{"morph not a vector per vertex", proc(data: []u8, file: Car_Model_File) {put_word(data, file.morph_vectors_at, 2)}, .Bad_Layout},
+		{"morph past the record", proc(data: []u8, file: Car_Model_File) {put_word(data, file.morph_vectors_at - 4, 0x1000_0000)}, .Bad_Layout},
+		{"dent entry past the vertices", proc(data: []u8, file: Car_Model_File) {put_word(data, file.dent_entry_at, 3)}, .Bad_Layout},
+		{"fifth zone on a vertex", proc(data: []u8, file: Car_Model_File) {put_word(data, file.dent_entry_at, 1)}, .Unsupported},
+		{"dent share past 1", proc(data: []u8, file: Car_Model_File) {put_word(data, file.dent_entry_at + 4, transmute(u32)f32(1.5))}, .Bad_Layout},
+		{"dent share not a number", proc(data: []u8, file: Car_Model_File) {put_word(data, file.dent_entry_at + 4, 0x7fc0_0000)}, .Bad_Layout},
 	}
 	for item in cases {
 		broken := slice.clone(file.data[:], context.temp_allocator)
@@ -169,6 +188,21 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 	interior := by_name["i_door_b"]
 	testing.expect(test, hidden(interior))
 	testing.expect_value(test, interior["extras"].(json.Object)["rbr"].(json.Object)["view"].(json.String), "interior")
+	// a dented mesh: its full move as a morph target in glTF's frame, its zones and shares per vertex
+	door := by_name["e_door_l"]
+	door_primitive := document["meshes"].(json.Array)[int(door["mesh"].(json.Float))].(json.Object)["primitives"].(json.Array)[0].(json.Object)
+	targets, has_targets := door_primitive["targets"].(json.Array)
+	if testing.expect(test, has_targets && len(targets) == 1) {
+		moves := accessor_values([3]f32, test, parsed, binary, targets[0].(json.Object)["POSITION"], gltf.FLOAT, "VEC3")
+		testing.expectf(test, len(moves) == 3 && close_vector(moves[0], {0.1, 0, 0}) && close_vector(moves[2], {0, 0, -0.3}), "moves %v", moves)
+	}
+	door_attributes := door_primitive["attributes"].(json.Object)
+	zones := accessor_values([4]u8, test, parsed, binary, door_attributes["_DENT_ZONES"], gltf.UNSIGNED_BYTE, "VEC4")
+	shares := accessor_values([4]f32, test, parsed, binary, door_attributes["_DENT_WEIGHTS"], gltf.FLOAT, "VEC4")
+	testing.expectf(test, len(zones) == 3 && zones[1] == {1, 2, 3, 4}, "zones %v", zones)
+	testing.expectf(test, len(shares) == 3 && shares[1] == {0.5, 0.25, 0.25, 0.25}, "shares %v", shares)
+	_, body_targets := document["meshes"].(json.Array)[int(primitive)].(json.Object)["primitives"].(json.Array)[0].(json.Object)["targets"]
+	testing.expect(test, !body_targets)
 	image := document["images"].(json.Array)[0].(json.Object)
 	testing.expect_value(test, image["uri"].(json.String), fmt.tprintf("../../textures/%s/accent_external.dds", cars[0]))
 }
@@ -185,6 +219,8 @@ Car_Model_File :: struct {
 	hull_corner_at:  int, // c_e_body's first point index
 	hull_flag_at:    int, // the byte saying the zone maps follow
 	map_width_at:    int, // the second zone map's width
+	morph_vectors_at: int, // e_door_l's count of vectors per morph target
+	dent_entry_at:    int, // e_door_l's zone 5 entry: vertex, then share
 }
 
 @(private = "file")
@@ -229,6 +265,30 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 	}
 	// turned: the corners in the order the game stores under a mirrored node
 	mesh :: proc(data: ^[dynamic]u8, file: ^Car_Model_File, track: bool, turned := false) {
+		surface(data, file, track, turned)
+		append_words(data, 1)
+		if track do file.set_entries_at = len(data)
+		append_words(data, 3)
+		for _ in 0 ..< 3 do append_words(data, 0, 0)
+		append_words(data, 0xdead_beef) // the damage data after the sets
+	}
+	// moves of 0.1 m along x, 0.2 along y and 0.3 along z at full damage; vertex 0 in zone 1, vertex 1 in zones
+	// 1 to 4, vertex 2 in zone 5
+	dented_mesh :: proc(data: ^[dynamic]u8, file: ^Car_Model_File) {
+		surface(data, file, false, false)
+		append_words(data, 1)
+		file.morph_vectors_at = len(data)
+		append_words(data, 3)
+		append(data, 1)
+		append_floats(data, 0.001, 0, 0, 0, 0.002, 0, 0, 0, 0.003)
+		append_words(data, 6, 0, 2)
+		append_words(data, 0, transmute(u32)f32(1), 1, transmute(u32)f32(0.5))
+		for _ in 2 ..= 4 do append_words(data, 1, 1, transmute(u32)f32(0.25))
+		append_words(data, 1)
+		file.dent_entry_at = len(data)
+		append_words(data, 2, transmute(u32)f32(0.5))
+	}
+	surface :: proc(data: ^[dynamic]u8, file: ^Car_Model_File, track, turned: bool) {
 		append_floats(data, 0, 0, 0, 1, 1, 1)
 		if track do file.vertex_count_at = len(data)
 		append_words(data, 3, 0x17)
@@ -243,11 +303,7 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 		append(data, ..transmute([]u8)string("external::carpaint\x00"))
 		append_words(data, 1, 0, 3)
 		if track do file.first_index_at = len(data)
-		append_words(data, 0, 1)
-		if track do file.set_entries_at = len(data)
-		append_words(data, 3)
-		for _ in corners do append_words(data, 0, 0)
-		append_words(data, 0xdead_beef) // the damage data after the sets
+		append_words(data, 0)
 	}
 	at := record(data, 3, 0x0d)
 	head(data, "parent", 1, max(u32), {}, 0, {0, 0.1, 1.2})
@@ -271,6 +327,10 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 	at = record(data, 0, 1)
 	head(data, "i_door_b", 7, 1, {}, 0, {})
 	mesh(data, &file, false)
+	close(data, at)
+	at = record(data, 0, 3)
+	head(data, "e_door_l", 9, 1, {}, 0, {})
+	dented_mesh(data, &file)
 	close(data, at)
 	// a hull of one triangle with uvs, a 1 by 1 zone map and a 2 by 2 one
 	at = record(data, 0x10, 0)

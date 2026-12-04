@@ -47,6 +47,13 @@ car frame starts at the centre of gravity, so a host places `car` at the sim's p
 Every mesh node carries `extras.rbr.view`: `exterior` for the chase view, `interior` for the cockpit views. The
 interior ones are hidden; a host in a cockpit view shows them and hides the exterior ones.
 
+Dents: a mesh the game bends with damage has one morph target, each vertex's move at full damage, and two custom
+vertex attributes: `_DENT_ZONES` (4 x u8, damage zones) and `_DENT_WEIGHTS` (4 x f32, each zone's share). With
+`dents[zone]` from the sim's damage state (0 to 1), a vertex moves by `min(1, sum of share x dents[zone])` of its
+target; normals stay. The game also handed that amount to the car's shaders (guess: scraped paint). That is per vertex, which glTF's per mesh morph weights cannot say, so a host applies it
+itself (a vertex shader, or the vertex buffer rewritten when the dents change, as the game did). A plain viewer
+shows the car undented.
+
 ### Stage
 
 A stage is too big for one file (RBR's `.lbs` is about 26 MB). It is split the way the game splits it,

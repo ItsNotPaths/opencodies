@@ -48,7 +48,15 @@ Car_Mesh :: struct {
 	uvs:        Maybe([][2]f32),
 	triangles:  [][3]u16,
 	blocks:     []Face_Block,
-	deformable: bool, // carries the game's damage data, not read yet
+	dent:       Maybe(Mesh_Dent), // none: the mesh never moves with damage
+}
+
+// How the game dents a mesh: each vertex moves along its own vector by its zones' damage, min(1, the sum of each
+// zone's share times its damage) of the full move.
+Mesh_Dent :: struct {
+	moves:   [][3]f32, // per vertex, render space, at full damage: the file's vector times 100
+	zones:   [][4]u8, // per vertex, the four zones whose damage moves it
+	weights: [][4]f32, // per vertex, each zone's share
 }
 
 // A run of a mesh's triangles drawn with one material.
@@ -81,8 +89,11 @@ LEAST_FACE_BLOCK_BYTES :: 1 + 4 * 4
 LEAST_SET_BYTES :: 4
 @(private = "file")
 SET_ENTRY_BYTES :: 8
+@(private = "file")
+DENT_ZONES :: 64 // the game read no set past these
+@(private = "file")
+DENT_FULL :: 100 // the game's damage amount at full: a vertex moves by its vector times this
 
-// (hole car-model-damage :tags asset :sev missing-system :needs (car-model-export)) a deformable mesh's damage data (its vertex sets and the bytes after them, its MorphChannel controllers) is skipped, so a car never dents; the pc_e_window_* meshes are drawn at rest though they may be the broken glass.
 read_car_model :: proc(data: []u8, allocator := context.allocator) -> (nodes: []Car_Node, error: Read_Error) {
 	if len(data) < len(CAR_MODEL_SIGN) || string(data[:len(CAR_MODEL_SIGN)]) != CAR_MODEL_SIGN do return nil, .Bad_Layout
 	list := make([dynamic]Car_Node, allocator)
@@ -135,11 +146,7 @@ take_car_node :: proc(cursor: ^Cursor, record: Car_Record, allocator := context.
 	if record == .Camera do take_bytes(cursor, 3 * 4) // near, an unknown 1, field of view
 	node.transform = take_file_transform(cursor)
 	if cursor.failed do return {}, .Bad_Layout
-	if record == .Mesh || record == .Deformable_Mesh {
-		mesh := take_car_mesh(cursor, allocator) or_return
-		mesh.deformable = record == .Deformable_Mesh
-		node.mesh = mesh
-	}
+	if record == .Mesh || record == .Deformable_Mesh do node.mesh = take_car_mesh(cursor, record == .Deformable_Mesh, allocator) or_return
 	if record == .Collision do node.hull = take_car_hull(cursor, allocator) or_return
 	if cursor.failed do return {}, .Bad_Layout
 	return node, .None
@@ -178,7 +185,7 @@ take_file_transform :: proc(cursor: ^Cursor) -> (rows: [4][4]f32) {
 }
 
 @(private = "file")
-take_car_mesh :: proc(cursor: ^Cursor, allocator := context.allocator) -> (mesh: Car_Mesh, error: Read_Error) {
+take_car_mesh :: proc(cursor: ^Cursor, deformable: bool, allocator := context.allocator) -> (mesh: Car_Mesh, error: Read_Error) {
 	take_bytes(cursor, 6 * 4) // bounds
 	count := int(take_u32(cursor))
 	flags := take_u32(cursor)
@@ -222,15 +229,64 @@ take_car_mesh :: proc(cursor: ^Cursor, allocator := context.allocator) -> (mesh:
 		if first_index % 3 != 0 || block.first_triangle > triangle_count || block.triangle_count > triangle_count - block.first_triangle do return {}, .Bad_Layout
 	}
 
-	set_count := int(take_u32(cursor))
-	if !fits(cursor, set_count, LEAST_SET_BYTES) do return {}, .Bad_Layout
-	for _ in 0 ..< set_count {
-		entries := int(take_u32(cursor))
-		if !fits(cursor, entries, SET_ENTRY_BYTES) do return {}, .Bad_Layout
-		take_bytes(cursor, SET_ENTRY_BYTES * entries)
-	}
+	moves: [][3]f32
+	if deformable do moves = take_morph(cursor, count, allocator) or_return
+	dent := take_zone_sets(cursor, moves, allocator) or_return
+	if moves_anything(dent) do mesh.dent = dent
 	if cursor.failed do return {}, .Bad_Layout
 	return mesh, .None
+}
+
+// Morph targets of a vertex vector each; the game moved the vertices along the first one only. None when the mesh
+// has no target.
+@(private = "file")
+take_morph :: proc(cursor: ^Cursor, vertex_count: int, allocator := context.allocator) -> (moves: [][3]f32, error: Read_Error) {
+	target_count := int(take_u32(cursor))
+	vector_count := int(take_u32(cursor))
+	if target_count == 0 do return nil, .None
+	if vector_count != vertex_count || !fits(cursor, target_count, 1 + 12 * vector_count) do return nil, .Bad_Layout
+	moves = make([][3]f32, vertex_count, allocator)
+	for target in 0 ..< target_count {
+		take_u8(cursor) // 1 in every file; the game skipped it
+		for index in 0 ..< vector_count {
+			vector := take_vector(cursor)
+			if target == 0 do moves[index] = DENT_FULL * vector
+		}
+	}
+	return moves, .None
+}
+
+// Glass with zero vectors, or a mesh with no sets, never moves.
+@(private = "file")
+moves_anything :: proc(dent: Mesh_Dent) -> bool {
+	for move, vertex in dent.moves do if move != {} && dent.weights[vertex] != {} do return true
+	return false
+}
+
+// A set per zone of (vertex, share) entries. A dented mesh gives each vertex four; a plain mesh's sets were never
+// read by the game.
+@(private = "file")
+take_zone_sets :: proc(cursor: ^Cursor, moves: [][3]f32, allocator := context.allocator) -> (dent: Mesh_Dent, error: Read_Error) {
+	set_count := int(take_u32(cursor))
+	if !fits(cursor, set_count, LEAST_SET_BYTES) do return {}, .Bad_Layout
+	vertex_count := len(moves)
+	dent = {moves, make([][4]u8, vertex_count, allocator), make([][4]f32, vertex_count, allocator)}
+	filled := make([]u8, vertex_count, context.temp_allocator)
+	for zone in 0 ..< set_count {
+		entry_count := int(take_u32(cursor))
+		if !fits(cursor, entry_count, SET_ENTRY_BYTES) do return {}, .Bad_Layout
+		for _ in 0 ..< entry_count {
+			vertex := int(take_u32(cursor))
+			weight := take_f32(cursor)
+			if vertex_count == 0 || zone >= DENT_ZONES do continue
+			if vertex >= vertex_count || !(weight >= 0 && weight <= 1) do return {}, .Bad_Layout
+			slot := filled[vertex]
+			if slot == 4 do return {}, .Unsupported
+			dent.zones[vertex][slot], dent.weights[vertex][slot] = u8(zone), weight
+			filled[vertex] = slot + 1
+		}
+	}
+	return dent, .None
 }
 
 // Points, uvs, then triangles of three point indexes and, when there are uvs, three uv indexes; a byte saying
