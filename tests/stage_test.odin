@@ -107,3 +107,13 @@ stage_goes_after_the_countdown :: proc(test: ^testing.T) {
 	testing.expect_value(test, sim.tick_stage(STAGE_LINES, &clock, 0, sim.COUNTDOWN - 2, STAGE_STEP), nil)
 	testing.expect_value(test, sim.tick_stage(STAGE_LINES, &clock, 0, sim.COUNTDOWN, STAGE_STEP), sim.Stage_Event(sim.Stage_Start{}))
 }
+
+@(test)
+progress_at_distance_undoes_route_distance :: proc(test: ^testing.T) {
+	route := []sim.Route_Point{{distance = 0}, {distance = 18}, {distance = 44}, {distance = 63.5}}
+	for distance in ([]f32{0, 9, 18, 30, 63.5}) {
+		testing.expect_value(test, sim.route_distance(route, sim.progress_at_distance(route, distance)), distance)
+	}
+	testing.expect_value(test, sim.progress_at_distance(route, -5), 0)
+	testing.expect_value(test, sim.progress_at_distance(route, 100), 3)
+}

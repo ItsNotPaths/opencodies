@@ -42,6 +42,15 @@ route_distance :: proc(route: []Route_Point, progress: f32) -> f32 {
 	return route[index].distance + (route[index + 1].distance - route[index].distance) * along
 }
 
+// The progress at a distance along the road, the inverse of route_distance; clamped to the route's ends.
+progress_at_distance :: proc(route: []Route_Point, distance: f32) -> f32 {
+	for index in 0 ..< len(route) - 1 {
+		from, to := route[index].distance, route[index + 1].distance
+		if distance < to || index == len(route) - 2 do return f32(index) + clamp((distance - from) / (to - from), 0, 1)
+	}
+	return 0
+}
+
 NEAREST_REACH_FROM :: 6.0 // m from its last point before the search looks past the neighbours
 NEAREST_REACH_SPACING :: 2.0 // m per control point the search widens by; guess: points are about that far apart
 NEAREST_TOLERANCE :: 0.01 // of the tangent along the miss
