@@ -11,4 +11,6 @@ pub const vec = @import("shared/vec.zig");
 pub const pack = @import("shared/pack.zig");
 pub const contact = @import("world/contact.zig");
 pub const force = @import("d3/force.zig");
-pub const Hit = @import("world/solver.zig").Hit;
+pub const solver = @import("world/solver.zig");
+pub const Hit = solver.Hit;
+pub const body = @import("shared/body.zig");

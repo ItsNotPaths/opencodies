@@ -182,9 +182,14 @@ pub const Dr1 = struct {
 
 // the vehicle step, then the hull against the level
 pub fn stepD3(car: Car, state: *force.State, level: *Level, input: Input, dt: f32) void {
+    stepD3Vehicle(car, state, level, input, dt);
+    if (car.hull) |hull| level.collide(car.rigid(), hull, &state.body, dt);
+}
+
+// the vehicle step alone: it moves the car; its contacts come after
+pub fn stepD3Vehicle(car: Car, state: *force.State, level: *Level, input: Input, dt: f32) void {
     force.step(car, state, input, level.surface(), dt);
     force.drawWheels(car, state);
-    if (car.hull) |hull| level.collide(car.rigid(), hull, &state.body, dt);
 }
 
 pub const allocator = std.heap.page_allocator;

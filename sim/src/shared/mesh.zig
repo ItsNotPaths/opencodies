@@ -9,11 +9,16 @@ const cross = vec.cross;
 
 pub const Hit = struct { fraction: f32, normal: V3, material: *const Material }; // t along from -> to
 
+// an edge of a triangle, corners i to i + 1: a seam where a neighbour face meets it flat or hollow, so nothing is
+// pushed off it, only off the faces; an outer edge stands out or has no neighbour
+pub const Edge = enum { outer, seam };
+
 pub const Triangle = struct {
     corners: [3]V3,
     normal: V3,
     material: u16, // into Mesh.materials
     chunk: u16 = 0, // the track.jpk chunk; the chassis contact keeps one contact per chunk
+    edges: [3]Edge = @splat(.outer), // marked by Mesh.init
 
     pub fn overlaps(triangle: Triangle, low: V3, high: V3) bool {
         const corners = triangle.corners;
@@ -25,6 +30,44 @@ pub const Triangle = struct {
         return .{ .corners = vertices, .normal = vec.normalize(cross(vertices[1] - vertices[0], vertices[2] - vertices[0])), .material = material };
     }
 };
+
+const seam_slope = 1e-3; // a neighbour's far corner this far behind the face per m from the edge still meets it flat
+
+// an edge whose neighbour's far corner is not clearly behind the face is a seam. Neighbours share an edge's two
+// corners, matched by their bits; sorted, so the marks never depend on a hash order
+fn markSeams(triangles: []Triangle, allocator: std.mem.Allocator) !void {
+    const Side = struct { key: [6]u32, triangle: u32, edge: u8 };
+    const sides = try allocator.alloc(Side, triangles.len * 3);
+    defer allocator.free(sides);
+    for (triangles, 0..) |triangle, triangle_index| for (0..3) |edge| {
+        const from: [3]u32 = @bitCast(triangle.corners[edge]);
+        const to: [3]u32 = @bitCast(triangle.corners[(edge + 1) % 3]);
+        const first_low = std.mem.order(u32, &from, &to) == .lt;
+        sides[triangle_index * 3 + edge] = .{ .key = if (first_low) from ++ to else to ++ from, .triangle = @intCast(triangle_index), .edge = @intCast(edge) };
+    };
+    std.mem.sort(Side, sides, {}, struct {
+        fn less(_: void, left: Side, right: Side) bool {
+            return switch (std.mem.order(u32, &left.key, &right.key)) {
+                .lt => true,
+                .gt => false,
+                .eq => left.triangle * 3 + left.edge < right.triangle * 3 + right.edge,
+            };
+        }
+    }.less);
+    var start: usize = 0;
+    while (start < sides.len) {
+        var end = start + 1;
+        while (end < sides.len and std.mem.eql(u32, &sides[end].key, &sides[start].key)) end += 1;
+        for (sides[start..end]) |own| for (sides[start..end]) |other| {
+            if (other.triangle == own.triangle) continue;
+            const face = &triangles[own.triangle];
+            const far = triangles[other.triangle].corners[(other.edge + 2) % 3];
+            const offset = far - face.corners[own.edge];
+            if (dot(face.normal, offset) >= -seam_slope * vec.length(offset)) face.edges[own.edge] = .seam;
+        };
+        start = end;
+    }
+}
 
 const cell_size = 8; // m, xy
 const pad = 1e-3; // m, the hit test reaches a little past the edges
@@ -46,6 +89,7 @@ pub const Mesh = struct {
         const arena_allocator = mesh.arena.allocator();
         mesh.triangles = try arena_allocator.dupe(Triangle, triangles);
         mesh.materials = try arena_allocator.dupe(Material, materials);
+        try markSeams(mesh.triangles, allocator);
         try mesh.bin(allocator);
         return mesh;
     }

@@ -1,4 +1,6 @@
 // Contacts between bodies of the world (ws.md, workstream W). Not game correct: no tool checks it against a game.
+// One routine for every pair of pieces, a body's or a level triangle. A static is a body with inverse mass 0 and no
+// motion: nothing here asks whether a body is static
 const std = @import("std");
 const body_model = @import("../shared/body.zig");
 const chassis = @import("../shared/chassis.zig");
@@ -11,34 +13,55 @@ const splat = vec.splat;
 const dot = vec.dot;
 const cross = vec.cross;
 
-pub const Body = struct { rigid: body_model.Body, hull: chassis.Hull, state: *body_model.State, kind: Kind = .car };
+pub const Body = struct {
+    inverse_mass: f32,
+    inverse_inertia: V3, // body frame diagonal, 1/(kg m^2)
+    hull: chassis.Hull,
+    state: *body_model.State,
+    kind: Kind = .car,
 
-// a pair of cars keeps one point per piece pair and the pair friction, for their bits (tests/fork.zig). A pair with a
-// free body adds a patch, so a body on another does not balance on one point, and takes the hulls' friction
-// (hole collision-kinds :tags world :sev missing-system) every pair of kinds collides; no table of which kinds meet (car-car off for an RBR rally, on for D3 modes)
-pub const Kind = enum { car, free };
+    pub fn of(rigid: body_model.Body, hull: chassis.Hull, state: *body_model.State, kind: Kind) Body {
+        return .{ .inverse_mass = 1 / rigid.mass, .inverse_inertia = splat(1) / rigid.inertia, .hull = hull, .state = state, .kind = kind };
+    }
 
-// what the first body of a contact meets
-pub const Side = union(enum) {
-    body: u16,
-    moving: u16, // moves, takes no push: a solid body against a loose one
-    static, // no motion, no mass: the track
+    // the same body, moved by no push: it keeps its motion
+    pub fn fixed(body: Body) Body {
+        var out = body;
+        out.inverse_mass = 0;
+        out.inverse_inertia = splat(0);
+        return out;
+    }
+
+    fn movable(body: Body) bool {
+        return body.inverse_mass > 0 or @reduce(.Or, body.inverse_inertia > splat(0));
+    }
 };
 
-pub const Pair = struct { first: u16, second: Side, contact: chassis.Contact }; // first < second; contact.normal: the way out for first; depth < 0: a gap
+// (hole collision-kinds :tags world :sev missing-system) every pair of kinds collides; no table of which kinds meet (car-car off for an RBR rally, on for D3 modes)
+pub const Kind = enum { car, free, level };
 
-pub const max_bodies = 32; // in one solve: a world's slots and its loose bodies
-pub const per_pair = 8; // contacts a body pair keeps
-pub const max_contacts = 256; // a solve's; when full, a collide keeps the ones it found first. 8 cars fit
+// the level as a body: no mass, at the world frame and still; its pieces are its track's triangles
+pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = 0.55, .softness = std.math.inf(f32) }; // friction: the track material [measured], as chassis
+pub const still: body_model.State = .{ .position = splat(0), .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = splat(0), .angular_velocity = splat(0) };
+
+pub fn levelBody(state: *body_model.State) Body {
+    return .{ .inverse_mass = 0, .inverse_inertia = splat(0), .hull = level_hull, .state = state, .kind = .level };
+}
+
+pub const Pair = struct { first: u16, second: u16, contact: chassis.Contact }; // first < second; contact.normal: the way out for first; depth < 0: a gap
+
+pub const max_bodies = 40; // in one solve: a world's slots, its loose bodies and the level
+pub const per_pair = 8; // contacts a piece keeps on a body
+pub const max_contacts = 256; // a solve's; when full, a collide keeps the ones it found first
 
 pub const max_corners = 1024; // all pieces of a hull
-const merge = 0.05; // m, a contact this close to a kept one of its pair merges into it, the deeper stays
+const merge = 0.05; // m, a contact this close to a kept one of its piece merges into it, the deeper stays
 const max_ahead = 5.0; // m, the farthest a pair looks for contacts past the margins: 2 x 225 km/h in one step
 const max_faces = 4096;
-const face_normal_cos = 0.7; // a contact this close to the face normal takes it, as chassis
+const face_normal_cos = 0.7; // a contact this close to a face normal takes it, as chassis
 
-// pairs a < b where the cores come closer than both margins plus the distance the pair can close in the next
-// step (speculative contacts)
+// pairs a < b whose pieces the next step can bring within both margins (look-ahead contacts); a pair that neither
+// body can move is no pair
 pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var world_a: [max_corners]V3 = undefined;
@@ -46,105 +69,220 @@ pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
     for (bodies, 0..) |body_a, index_a| {
         const all_a = place(body_a, &world_a);
         for (bodies[index_a + 1 ..], index_a + 1..) |body_b, index_b| {
-            count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), .{ .body = @intCast(index_b) }, out, count, dt);
+            if (!body_a.movable() and !body_b.movable()) continue;
+            count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), @intCast(index_b), out, count, dt);
         }
     }
     return out[0..count];
 }
 
-// as collide, each of bodies[0..moving_from] against each of bodies[moving_from..], which take no push
-pub fn collideMoving(bodies: []const Body, moving_from: usize, out: []Pair, dt: f32) []Pair {
-    var count: usize = 0;
-    var world_a: [max_corners]V3 = undefined;
-    var world_b: [max_corners]V3 = undefined;
-    for (bodies[0..moving_from], 0..) |body_a, index_a| {
-        const all_a = place(body_a, &world_a);
-        for (bodies[moving_from..], moving_from..) |body_b, index_b| {
-            count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), .{ .moving = @intCast(index_b) }, out, count, dt);
-        }
-    }
-    return out[0..count];
-}
-
-// a's contacts with b after out[0..count], and the new count: one per piece pair, a's pieces first, and a patch
-// when either takes one; merged by point, a full pair swaps its shallowest for a deeper one
-fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_b: []const V3, second: Side, out: []Pair, count: usize, dt: f32) usize {
-    const range = body_a.hull.margin + body_b.hull.margin;
-    const reach = range + @min(closing(body_a, all_a, body_b, all_b) * dt, max_ahead);
-    if (!overlaps(bounds(all_a, reach), bounds(all_b, 0))) return count;
-    const axes = body_a.state.axes ++ body_b.state.axes;
-    const patch = body_a.kind == .free or body_b.kind == .free;
-    const first = count;
+fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_b: []const V3, index_b: u16, out: []Pair, count: usize, dt: f32) usize {
+    const closing: Closing = .between(body_a, all_a, body_b, all_b);
+    const bound = body_a.hull.margin + body_b.hull.margin + @min(closing.bound() * dt, max_ahead);
+    if (!overlaps(bounds(all_a, bound), bounds(all_b, 0))) return count;
     var next = count;
     var at_a: usize = 0;
     for (body_a.hull.pieces, 0..) |piece_a, piece_index| {
         const corners_a = all_a[at_a..][0..piece_a.len];
         at_a += piece_a.len;
+        var keep: Keep = .{ .out = out, .first = next, .count = next, .first_body = index_a, .second_body = index_b, .piece = @intCast(piece_index) };
         var at_b: usize = 0;
         for (body_b.hull.pieces) |piece_b| {
             const corners_b = all_b[at_b..][0..piece_b.len];
             at_b += piece_b.len;
-            if (!overlaps(bounds(corners_a, reach), bounds(corners_b, 0))) continue;
-            var candidate = contact(corners_a, corners_b, all_a, all_b, &axes, body_b.hull.margin, range, reach) orelse continue;
-            candidate.piece = @intCast(piece_index);
-            if (!patch) {
-                next = keepInPair(out, first, next, .{ .first = index_a, .second = second, .contact = candidate });
-                continue;
-            }
-            const face_b = faceOf(body_b.state.axes, candidate.normal);
-            const face_a = faceOf(body_a.state.axes, candidate.normal);
-            const reference_is_a = referenceIsA(face_a, face_b, candidate.normal);
-            if (if (reference_is_a) face_a else face_b) |face| { // the face's normal, as the track's
-                candidate.normal = face.axis;
-                candidate.depth = range - gap(corners_a, corners_b, face.axis);
-            }
-            next = keepInPair(out, first, next, .{ .first = index_a, .second = second, .contact = candidate });
-            if (reference_is_a) { // b's corners on a's face
-                const face = face_a.?;
-                const plane = span(corners_a, face.axis)[0];
-                for (corners_b) |corner| {
-                    const along = plane - dot(corner, face.axis);
-                    if (!over(corner, along, corners_a, face.across, range, reach)) continue;
-                    const point = corner + face.axis * splat(body_b.hull.margin);
-                    next = keepInPair(out, first, next, .{ .first = index_a, .second = second, .contact = .{ .point = point, .normal = face.axis, .depth = range - along, .piece = @intCast(piece_index) } });
-                }
-            } else if (face_b) |face| { // a's corners on b's face
-                const plane = span(corners_b, face.axis)[1];
-                for (corners_a) |corner| {
-                    const along = dot(corner, face.axis) - plane;
-                    if (!over(corner, along, corners_b, face.across, range, reach)) continue;
-                    const point = corner + face.axis * splat(plane + body_b.hull.margin - dot(corner, face.axis));
-                    next = keepInPair(out, first, next, .{ .first = index_a, .second = second, .contact = .{ .point = point, .normal = face.axis, .depth = range - along, .piece = @intCast(piece_index) } });
-                }
-            }
+            if (!overlaps(bounds(corners_a, bound), bounds(corners_b, 0))) continue;
+            const a: Piece = .{ .corners = corners_a, .whole = all_a, .outline = .{ .box = body_a.state.axes } };
+            const b: Piece = .{ .corners = corners_b, .whole = all_b, .outline = .{ .box = body_b.state.axes } };
+            collidePieces(a, b, closing, .{ body_a.hull.margin, body_b.hull.margin }, dt, &keep);
         }
+        next = keep.count;
     }
     return next;
 }
 
-// a pair's contact after out[first..count], and the new count: one close to a kept one merges, the deeper stays;
-// a full pair swaps its shallowest for a deeper one
-fn keepInPair(out: []Pair, first: usize, count: usize, pair: Pair) usize {
-    const kept = out[first..count];
-    if (close(kept, pair.contact.point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
-        if (pair.contact.depth > old.contact.depth) old.* = pair;
-        return count;
+// each movable body of bodies[0..level] against the track of bodies[level]: the same routine as a pair, the level's
+// pieces the triangles near the body
+pub fn collideLevel(bodies: []const Body, level: u16, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
+    var count: usize = 0;
+    var world: [max_corners]V3 = undefined;
+    var buffer: [max_faces]u32 = undefined;
+    const ground = bodies[level];
+    for (bodies[0..level], 0..) |body, body_index| {
+        if (!body.movable()) continue;
+        const all = place(body, &world);
+        const closing: Closing = .between(body, all, ground, &.{});
+        const bound = body.hull.margin + ground.hull.margin + @min(closing.bound() * dt, max_ahead);
+        const low, const high = bounds(all, bound);
+        const faces = track.faces(low, high, &buffer);
+        var at: usize = 0;
+        for (body.hull.pieces, 0..) |piece, piece_index| {
+            const corners = all[at..][0..piece.len];
+            at += piece.len;
+            const piece_low, const piece_high = bounds(corners, bound);
+            var keep: Keep = .{ .out = out, .first = count, .count = count, .first_body = @intCast(body_index), .second_body = level, .piece = @intCast(piece_index) };
+            for (faces) |face_index| {
+                const triangle = &track.triangles[face_index];
+                if (!triangle.overlaps(piece_low, piece_high)) continue;
+                const a: Piece = .{ .corners = corners, .whole = all, .outline = .{ .box = body.state.axes } };
+                const b: Piece = .{ .corners = &triangle.corners, .whole = &triangle.corners, .outline = .{ .flat = triangle } };
+                collidePieces(a, b, closing, .{ body.hull.margin, ground.hull.margin }, dt, &keep);
+            }
+            count = keep.count;
+        }
     }
-    if (count == out.len) return count;
-    out[count] = pair;
-    return count + 1;
+    return out[0..count];
+}
+
+// a convex piece in world: a body's, its faces and edges on the body axes (exact for a box, the bounds of any other
+// piece), or a level triangle, one sided: nothing is pushed toward its back
+const Piece = struct {
+    corners: []const V3,
+    whole: []const V3, // its body's corners, for the way out: a seam between two pieces is no way out
+    outline: Outline,
+};
+
+const Outline = union(enum) {
+    box: [3]V3, // the body axes
+    flat: *const mesh.Triangle,
+};
+
+// how fast two bodies close: a's velocity less b's, and both spins at their farthest corners
+const Closing = struct {
+    relative: V3,
+    spin: f32, // m/s
+
+    fn between(body_a: Body, all_a: []const V3, body_b: Body, all_b: []const V3) Closing {
+        return .{ .relative = body_a.state.velocity - body_b.state.velocity, .spin = spinSpeed(body_a, all_a) + spinSpeed(body_b, all_b) };
+    }
+
+    // m/s, any two points
+    fn bound(closing: Closing) f32 {
+        return @sqrt(dot(closing.relative, closing.relative)) + closing.spin;
+    }
+
+    // m/s, toward each other along normal, the way out for a
+    fn along(closing: Closing, normal: V3) f32 {
+        return @max(-dot(normal, closing.relative), 0) + closing.spin;
+    }
+};
+
+// a piece's contacts on one body, merged by point, up to per_pair: a full one swaps its shallowest for a deeper one
+const Keep = struct {
+    out: []Pair,
+    first: usize,
+    count: usize,
+    first_body: u16,
+    second_body: u16,
+    piece: u16,
+
+    fn add(keep: *Keep, point: V3, normal: V3, depth: f32) void {
+        const pair: Pair = .{ .first = keep.first_body, .second = keep.second_body, .contact = .{ .point = point, .normal = normal, .depth = depth, .piece = keep.piece } };
+        const kept = keep.out[keep.first..keep.count];
+        if (close(kept, point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
+            if (depth > old.contact.depth) old.* = pair;
+            return;
+        }
+        if (keep.count == keep.out.len) return;
+        keep.out[keep.count] = pair;
+        keep.count += 1;
+    }
+};
+
+// a's contacts with b, out to what the pair can close in the next step. Cores apart: the closest points (GJK).
+// Cores that overlap: the way out of least overlap. When a face of either meets the normal, the contact takes its
+// normal, and the other piece's corners over that face add a patch, so a flat piece does not balance on one point
+fn collidePieces(a: Piece, b: Piece, closing: Closing, margins: [2]f32, dt: f32, keep: *Keep) void {
+    const range = margins[0] + margins[1];
+    const near = gjk.closest(b.corners, a.corners);
+    const apart = near.distance > 1e-4;
+    var normal: V3 = undefined;
+    var point: V3 = undefined;
+    if (apart) {
+        normal = (near.second - near.first) / splat(near.distance);
+        if (!inFront(a, b, normal) or acrossSeam(b, near.second)) return;
+        point = near.first + normal * splat(margins[1]);
+    } else {
+        normal = wayOut(a, b, closing.relative);
+        point = contactPoint(a.corners, b.corners, normal, margins[1]);
+    }
+    const reach = range + @min(closing.along(towardFront(a, b, normal)) * dt, max_ahead);
+    if (apart and near.distance >= reach) return;
+    const face_a = faceOf(a, -normal);
+    const face_b = faceOf(b, normal);
+    const reference_is_a = referenceIsA(face_a, face_b, normal);
+    const reference = if (reference_is_a) face_a else face_b;
+    if (reference) |face| normal = if (reference_is_a) -face.normal else face.normal;
+    const depth = range - if (apart) dot(normal, near.second - near.first) else gap(a.corners, b.corners, normal);
+    keep.add(point, normal, depth);
+    const face = reference orelse return;
+    if (reference_is_a) { // b's corners on a's face
+        const plane = span(a.corners, normal)[0];
+        for (b.corners) |corner| {
+            const along = plane - dot(corner, normal);
+            if (over(corner, along, a.corners, face, range, reach)) keep.add(corner + normal * splat(margins[1]), normal, range - along);
+        }
+    } else { // a's corners on b's face
+        const plane = span(b.corners, normal)[1];
+        for (a.corners) |corner| {
+            const along = dot(corner, normal) - plane;
+            if (over(corner, along, b.corners, face, range, reach)) keep.add(corner + normal * splat(plane + margins[1] - dot(corner, normal)), normal, range - along);
+        }
+    }
+}
+
+// the way the pair must close to meet, from b to a: a flat piece is met only through its front, so a body moving
+// beside a triangle, over the next face, does not reach its edge ahead
+fn towardFront(a: Piece, b: Piece, normal: V3) V3 {
+    if (b.outline == .flat) return b.outline.flat.normal;
+    if (a.outline == .flat) return -a.outline.flat.normal;
+    return normal;
+}
+
+// normal, from b to a, pushes neither piece toward the back of a flat one
+fn inFront(a: Piece, b: Piece, normal: V3) bool {
+    const behind_b = b.outline == .flat and dot(normal, b.outline.flat.normal) < 0;
+    const behind_a = a.outline == .flat and dot(normal, a.outline.flat.normal) > 0;
+    return !behind_a and !behind_b;
+}
+
+// a's closest point lies past the triangle's seams only, seen along its normal: the face across the seam gives
+// that contact
+fn acrossSeam(piece: Piece, point: V3) bool {
+    const triangle = switch (piece.outline) {
+        .box => return false,
+        .flat => |triangle| triangle,
+    };
+    const corners = triangle.corners;
+    const area = dot(triangle.normal, cross(corners[1] - corners[0], corners[2] - corners[0]));
+    var past_seam = false;
+    for (0..3) |edge| {
+        const from = corners[edge];
+        const to = corners[(edge + 1) % 3];
+        const inside = dot(triangle.normal, cross(to - from, point - from)) / area; // the opposite corner's weight
+        if (inside >= -1e-4) continue;
+        if (triangle.edges[edge] == .outer) return false;
+        past_seam = true;
+    }
+    return past_seam;
 }
 
 // (hole stack-creep :tags world :sev tune) a stack of two moving bodies holds but walks, about 5 mm/s: the lower one
 // rocks about its long axis while its track friction holds the contact point (tests/world.zig, the stack test)
-// a face of a box-like piece that the normal meets: the body axis nearest it, signed along it, and the other two.
-// A piece's face is its span on the axis: exact for a box on the body axes, the bounds of any other piece
-const Face = struct { axis: V3, across: [2]V3 };
+// a face of a piece, its normal out of the piece, and the directions in its plane on which the piece's span bounds it
+const Face = struct { normal: V3, sides: [3]V3, side_count: usize };
 
-fn faceOf(axes: [3]V3, normal: V3) ?Face {
-    for (0..3) |index| {
-        const along = dot(axes[index], normal);
-        if (@abs(along) > face_normal_cos) return .{ .axis = if (along < 0) -axes[index] else axes[index], .across = .{ axes[(index + 1) % 3], axes[(index + 2) % 3] } };
+// the face whose normal meets outward: a box's along the nearest body axis, a triangle's front
+fn faceOf(piece: Piece, outward: V3) ?Face {
+    switch (piece.outline) {
+        .box => |axes| for (0..3) |index| {
+            const along = dot(axes[index], outward);
+            if (@abs(along) > face_normal_cos) return .{ .normal = if (along < 0) -axes[index] else axes[index], .sides = .{ axes[(index + 1) % 3], axes[(index + 2) % 3], undefined }, .side_count = 2 };
+        },
+        .flat => |triangle| if (dot(triangle.normal, outward) > face_normal_cos) {
+            var face: Face = .{ .normal = triangle.normal, .sides = undefined, .side_count = 3 };
+            for (&face.sides, 0..) |*side, index| side.* = vec.normalize(cross(triangle.normal, triangle.corners[(index + 1) % 3] - triangle.corners[index]));
+            return face;
+        },
     }
     return null;
 }
@@ -154,20 +292,95 @@ fn faceOf(axes: [3]V3, normal: V3) ?Face {
 fn referenceIsA(face_a: ?Face, face_b: ?Face, normal: V3) bool {
     const a = face_a orelse return false;
     const b = face_b orelse return true;
-    return dot(a.axis, normal) > dot(b.axis, normal) + 0.02;
+    return dot(-a.normal, normal) > dot(b.normal, normal) + 0.02;
 }
 
-// a corner along from the other piece's face (< 0 inside) within reach and no deeper than the margins, and over the
-// face: inside the other's span on the face's two other axes, or past it by no more than the margins, so a corner
-// on an edge of a stack stays
-fn over(corner: V3, along: f32, other: []const V3, across: [2]V3, range: f32, reach: f32) bool {
+// a corner along from the face (< 0 inside) within reach and no deeper than the margins, and over it: inside the
+// face piece's span on each side, or past it by no more than the margins, so a corner on an edge of a stack stays
+fn over(corner: V3, along: f32, face_corners: []const V3, face: Face, range: f32, reach: f32) bool {
     if (along >= reach or along < -range) return false;
-    for (across) |axis| {
-        const extent = span(other, axis);
-        const at = dot(corner, axis);
+    for (face.sides[0..face.side_count]) |side| {
+        const extent = span(face_corners, side);
+        const at = dot(corner, side);
         if (at < extent[0] - range or at > extent[1] + range) return false;
     }
     return true;
+}
+
+// the axis, toward a, on which the whole shapes overlap least: the face normals of both pieces and the crossings
+// of their edges, signed first by a flat piece's front, then from b's middle to a's, then against the motion
+fn wayOut(a: Piece, b: Piece, relative: V3) V3 {
+    var candidates: [15]V3 = undefined;
+    var count: usize = 0;
+    for ([_]Piece{ a, b }) |piece| switch (piece.outline) {
+        .box => |axes| for (axes) |axis| {
+            candidates[count] = axis;
+            count += 1;
+        },
+        .flat => |triangle| {
+            candidates[count] = triangle.normal;
+            count += 1;
+        },
+    };
+    var edges_a: [3]V3 = undefined;
+    var edges_b: [3]V3 = undefined;
+    for (edges(a, &edges_a)) |edge_a| for (edges(b, &edges_b)) |edge_b| {
+        const across = cross(edge_a, edge_b);
+        if (vec.length(across) < 1e-4) continue;
+        candidates[count] = vec.normalize(across);
+        count += 1;
+    };
+    var references: [4]V3 = undefined;
+    var reference_count: usize = 0;
+    if (b.outline == .flat) {
+        references[reference_count] = b.outline.flat.normal;
+        reference_count += 1;
+    }
+    if (a.outline == .flat) {
+        references[reference_count] = -a.outline.flat.normal;
+        reference_count += 1;
+    }
+    references[reference_count] = center(a.whole) - center(b.whole);
+    references[reference_count + 1] = -relative;
+    reference_count += 2;
+    var best: V3 = undefined;
+    var most = -std.math.inf(f32);
+    for (candidates[0..count]) |axis| {
+        const signed = signedBy(axis, references[0..reference_count]);
+        const separation = gap(a.whole, b.whole, signed);
+        if (separation > most) {
+            most = separation;
+            best = signed;
+        }
+    }
+    return best;
+}
+
+// a box's edges run along the body axes; a triangle's are its sides but its seams: a seam is no way out
+fn edges(piece: Piece, out: *[3]V3) []const V3 {
+    switch (piece.outline) {
+        .box => |axes| {
+            out.* = axes;
+            return out;
+        },
+        .flat => |triangle| {
+            var count: usize = 0;
+            for (triangle.edges, 0..) |kind, index| if (kind == .outer) {
+                out[count] = triangle.corners[(index + 1) % 3] - triangle.corners[index];
+                count += 1;
+            };
+            return out[0..count];
+        },
+    }
+}
+
+// the axis signed by the first reference it is not square to
+fn signedBy(axis: V3, references: []const V3) V3 {
+    for (references) |reference| {
+        const along = dot(axis, reference);
+        if (@abs(along) > 1e-3) return if (along < 0) -axis else axis;
+    }
+    return axis;
 }
 
 // a hull from a file that the contacts can take: pieces with corners, max_corners in all, finite values, a positive
@@ -181,136 +394,6 @@ pub fn validHull(hull: chassis.Hull) bool {
     }
     const finite = std.math.isFinite(hull.margin) and std.math.isFinite(hull.friction) and std.math.isFinite(hull.softness);
     return corners > 0 and corners <= max_corners and finite and hull.margin >= 0 and hull.friction >= 0 and hull.softness > 0;
-}
-
-// each body against the track triangles, as pairs: the cores closer than both margins plus what the body can
-// close toward a face in the next step. Per piece and track chunk up to per_pair, merged by point
-// (hole static-as-body :tags world :sev wrong-behavior) the track has its own contact routine and patch rule; a triangle should be a flat piece of a body with inverse mass 0 through collidePair, so a wall and an infinitely heavy box give the same contacts
-pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
-    var count: usize = 0;
-    var chunks: [max_contacts]u16 = undefined;
-    var world: [max_corners]V3 = undefined;
-    var buffer: [max_faces]u32 = undefined;
-    for (bodies, 0..) |body, body_index| {
-        const all = place(body, &world);
-        const range = body.hull.margin + chassis.track_margin;
-        const spin = spinSpeed(body, all);
-        const most_ahead = @min((vec.length(body.state.velocity) + spin) * dt, max_ahead);
-        const low, const high = bounds(all, range + most_ahead);
-        const faces = track.faces(low, high, &buffer);
-        var at: usize = 0;
-        for (body.hull.pieces, 0..) |piece, piece_index| {
-            const corners = all[at..][0..piece.len];
-            at += piece.len;
-            const piece_low, const piece_high = bounds(corners, range + most_ahead);
-            const first = count;
-            for (faces) |face_index| {
-                const face = track.triangles[face_index];
-                if (!face.overlaps(piece_low, piece_high)) continue;
-                const toward = @max(-dot(body.state.velocity, face.normal), 0) + spin; // m/s, closing on the face's plane
-                const reach = range + @min(toward * dt, max_ahead);
-                var candidate = faceContact(corners, all, face, body.state.axes, body.state.velocity, range, reach) orelse continue;
-                candidate.piece = @intCast(piece_index);
-                count = keepOnChunk(out, &chunks, first, count, .{ .first = @intCast(body_index), .second = .static, .contact = candidate }, face.chunk);
-                if (dot(candidate.normal, face.normal) <= face_normal_cos) continue;
-                for (corners) |corner| { // a patch, so a flat piece does not balance on one point
-                    var extra = cornerContact(corner, face, range, reach) orelse continue;
-                    extra.piece = @intCast(piece_index);
-                    count = keepOnChunk(out, &chunks, first, count, .{ .first = @intCast(body_index), .second = .static, .contact = extra }, face.chunk);
-                }
-            }
-        }
-    }
-    return out[0..count];
-}
-
-// a piece's contact on a chunk after out[0..count], and the new count: one close to a kept one of its chunk merges,
-// the deeper stays; a chunk that holds per_pair swaps its shallowest for a deeper one
-fn keepOnChunk(out: []Pair, chunks: []u16, first: usize, count: usize, pair: Pair, chunk: u16) usize {
-    var held: usize = 0;
-    var shallow: ?*Pair = null;
-    for (out[first..count], chunks[first..count]) |*kept, kept_chunk| {
-        if (kept_chunk != chunk) continue;
-        const offset = kept.contact.point - pair.contact.point;
-        if (dot(offset, offset) < merge * merge) {
-            if (pair.contact.depth > kept.contact.depth) kept.* = pair;
-            return count;
-        }
-        held += 1;
-        if (shallow == null or kept.contact.depth < shallow.?.contact.depth) shallow = kept;
-    }
-    if (held == per_pair) {
-        if (pair.contact.depth > shallow.?.contact.depth) shallow.?.* = pair;
-        return count;
-    }
-    if (count == @min(out.len, chunks.len)) return count;
-    out[count] = pair;
-    chunks[count] = chunk;
-    return count + 1;
-}
-
-// a corner over the face, within reach of its plane and no deeper than the margins: a contact along the face normal
-fn cornerContact(corner: V3, face: mesh.Triangle, range: f32, reach: f32) ?chassis.Contact {
-    const along = dot(face.normal, corner - face.corners[0]);
-    if (along >= reach or along < -range) return null;
-    const on_plane = corner - face.normal * splat(along);
-    for (0..3) |index| {
-        const edge = face.corners[(index + 1) % 3] - face.corners[index];
-        if (dot(cross(edge, on_plane - face.corners[index]), face.normal) < 0) return null;
-    }
-    return .{ .point = on_plane + face.normal * splat(chassis.track_margin), .normal = face.normal, .depth = range - along };
-}
-
-// a piece against one face, out to reach; never a push toward the back of the face. Cores apart: the closest
-// points (GJK), the face normal when the way out is near it. Cores that overlap: the way out of least overlap
-// over the face normal, the body axes and the face edges across them, so the depth is never below the margins
-fn faceContact(corners: []const V3, hull: []const V3, face: mesh.Triangle, axes: [3]V3, velocity: V3, range: f32, reach: f32) ?chassis.Contact {
-    const near = gjk.closest(&face.corners, corners);
-    if (near.distance >= reach) return null;
-    if (near.distance > 1e-4) {
-        const normal = (near.second - near.first) / splat(near.distance);
-        const facing = dot(normal, face.normal);
-        if (facing < 0) return null; // behind the face
-        if (facing > face_normal_cos) {
-            const along = dot(face.normal, near.second - near.first);
-            return .{ .point = near.first + face.normal * splat(chassis.track_margin), .normal = face.normal, .depth = range - along };
-        }
-        return .{ .point = near.first + normal * splat(chassis.track_margin), .normal = normal, .depth = range - near.distance };
-    }
-    var candidates: [13]V3 = undefined;
-    var count: usize = 0;
-    for (axes) |axis| {
-        candidates[count] = axis;
-        count += 1;
-        for (0..3) |index| {
-            const across = cross(face.corners[(index + 1) % 3] - face.corners[index], axis);
-            if (vec.length(across) < 1e-4) continue;
-            candidates[count] = vec.normalize(across);
-            count += 1;
-        }
-    }
-    const references = [3]V3{ face.normal, -velocity, center(hull) - center(&face.corners) };
-    var escape = face.normal;
-    var most = gap(hull, &face.corners, face.normal);
-    for (candidates[0..count]) |axis| {
-        const signed = signedBy(axis, references);
-        const separation = gap(hull, &face.corners, signed);
-        if (separation > most) {
-            most = separation;
-            escape = signed;
-        }
-    }
-    const depth = range - gap(corners, &face.corners, escape);
-    return .{ .point = contactPoint(corners, &face.corners, escape, chassis.track_margin), .normal = escape, .depth = depth };
-}
-
-// the axis signed by the first reference it is not square to: the face's front, against the motion, toward the body
-fn signedBy(axis: V3, references: [3]V3) V3 {
-    for (references) |reference| {
-        const along = dot(axis, reference);
-        if (@abs(along) > 1e-3) return if (along < 0) -axis else axis;
-    }
-    return axis;
 }
 
 fn close(kept: []Pair, point: V3) ?*Pair {
@@ -327,12 +410,6 @@ fn shallowest(kept: []Pair) *Pair {
         low = kept_pair;
     };
     return low;
-}
-
-// m/s, a bound on how fast any two points of the bodies approach
-fn closing(body_a: Body, all_a: []const V3, body_b: Body, all_b: []const V3) f32 {
-    const relative_velocity = body_a.state.velocity - body_b.state.velocity;
-    return @sqrt(dot(relative_velocity, relative_velocity)) + spinSpeed(body_a, all_a) + spinSpeed(body_b, all_b);
 }
 
 fn spinSpeed(body: Body, corners: []const V3) f32 {
@@ -364,21 +441,6 @@ fn overlaps(first: [2]V3, second: [2]V3) bool {
     return @reduce(.And, first[0] <= second[1]) and @reduce(.And, second[0] <= first[1]);
 }
 
-// the closest points of the cores (GJK), out to reach. Cores that overlap push out along the axis on which the
-// whole shapes overlap least: one way for all pieces, so a seam between two pieces is no way out. The point: the
-// middle of where the pieces overlap across the normal, on b's margin
-fn contact(corners_a: []const V3, corners_b: []const V3, hull_a: []const V3, hull_b: []const V3, axes: []const V3, margin_b: f32, range: f32, reach: f32) ?chassis.Contact {
-    const near = gjk.closest(corners_b, corners_a);
-    if (near.distance >= reach) return null;
-    const normal, const depth = if (near.distance > 1e-4)
-        .{ (near.second - near.first) / splat(near.distance), range - near.distance }
-    else normal_and_depth: {
-        const escape = way(hull_a, hull_b, axes);
-        break :normal_and_depth .{ escape, range - gap(corners_a, corners_b, escape) };
-    };
-    return .{ .point = contactPoint(corners_a, corners_b, normal, margin_b), .normal = normal, .depth = depth };
-}
-
 // on b's margin along normal, the middle of where the point sets overlap across it
 fn contactPoint(points_a: []const V3, points_b: []const V3, normal: V3, margin_b: f32) V3 {
     const across_1 = vec.normalize(cross(if (@abs(normal[2]) <= 0.707) V3{ 0, 0, 1 } else V3{ 1, 0, 0 }, normal));
@@ -392,22 +454,6 @@ fn middle(points_a: []const V3, points_b: []const V3, direction: V3) f32 {
     const span_a = span(points_a, direction);
     const span_b = span(points_b, direction);
     return (@max(span_a[0], span_b[0]) + @min(span_a[1], span_b[1])) * 0.5;
-}
-
-// the axis, toward a, with the largest gap between the point sets
-fn way(points_a: []const V3, points_b: []const V3, axes: []const V3) V3 {
-    var best: V3 = undefined;
-    var most = -std.math.inf(f32);
-    const apart = center(points_a) - center(points_b);
-    for (axes) |axis| {
-        const signed = if (dot(axis, apart) < 0) -axis else axis;
-        const separation = gap(points_a, points_b, signed);
-        if (separation > most) {
-            most = separation;
-            best = signed;
-        }
-    }
-    return best;
 }
 
 fn gap(points_a: []const V3, points_b: []const V3, direction: V3) f32 {

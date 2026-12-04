@@ -29,7 +29,7 @@ pub export fn sim_collide_cars(sims: ?[*]const ?*Sim, count: u32, dt: f32) bool 
             .dr1, .fh => continue,
         };
         const hull = sim.car.hull orelse continue;
-        list[car_count] = .{ .rigid = sim.car.rigid(), .hull = hull, .state = &d3.body };
+        list[car_count] = .of(sim.car.rigid(), hull, &d3.body, .car);
         index[car_count] = @intCast(sim_index);
         car_count += 1;
     }

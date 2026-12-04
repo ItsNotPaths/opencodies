@@ -20,17 +20,24 @@ const materials_path = "data/materials/generic.zon";
 const steps = 150;
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
-// flat tarmac, a wall across the way ahead, 30 m along -y
+// flat tarmac, a wall across the way ahead, 30 m along -y, facing +y
 fn level() !mesh.Mesh {
     const Triangle = mesh.Triangle;
-    const materials = try root.zon.parse([]root.material.Material, std.testing.allocator, files.allocator(), data.materials);
-    const triangles = [4]Triangle{
+    const ground = [2]Triangle{
         .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
         .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
-        .fromCorners(.{ .{ -50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 0 } }, 0),
-        .fromCorners(.{ .{ 50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 5 } }, 0),
     };
-    return mesh.Mesh.init(sim.allocator, &triangles, materials[root.material.find(materials, "TSD*".*).?..][0..1]);
+    return tarmac(&(ground ++ wall_triangles));
+}
+
+const wall_triangles = [2]mesh.Triangle{
+    .fromCorners(.{ .{ -50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 0 } }, 0),
+    .fromCorners(.{ .{ 50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 5 } }, 0),
+};
+
+fn tarmac(triangles: []const mesh.Triangle) !mesh.Mesh {
+    const materials = try root.zon.parse([]root.material.Material, std.testing.allocator, files.allocator(), data.materials);
+    return mesh.Mesh.init(sim.allocator, triangles, materials[root.material.find(materials, "TSD*".*).?..][0..1]);
 }
 
 fn tarmacLevel() !root.level.Level {
@@ -68,7 +75,8 @@ fn stateBytes(world: *const World, slot: usize) [sim.d3_snapshot_size]u8 {
     return bytes;
 }
 
-test "the world runs the same bits as one Sim per car and sim_collide_cars, through a crash" {
+// a car's step in the world is its Sim's step until it meets another body; then the world solves the pair
+test "the world runs the same bits as one Sim per car until they crash, and reports the crash" {
     var world: World = .{};
     defer world.deinit();
     try twoCars(&world);
@@ -83,24 +91,17 @@ test "the world runs the same bits as one Sim per car and sim_collide_cars, thro
     for (0..steps) |step| {
         const all = inputs(step);
         world.step(&all, dt);
-        for (&sims, 0..) |*one, car| try expect(sim.sim_step(one, &input(step, car), dt));
-        try expect(root.fork.sim_collide_cars(&[_]?*sim.Sim{ &sims[0], &sims[1] }, 2, dt));
-        for (&sims, taken) |*one, slot| {
+        crashed = crashed or world.hit_count > 0;
+        if (crashed) continue;
+        for (&sims, taken, 0..) |*one, slot, car| {
+            try expect(sim.sim_step(one, &input(step, car), dt));
             var expected: [sim.d3_snapshot_size]u8 = undefined;
             try expect(sim.sim_snapshot(one, &expected, (&expected).len));
             try expect(std.mem.eql(u8, &expected, &stateBytes(&world, slot)));
         }
-        var hits: [8]root.Hit = undefined;
-        var count: u32 = undefined;
-        try expect(root.fork.sim_hits(&hits, hits.len, &count));
-        try expect(count == world.hit_count);
-        for (hits[0..count], world.hits[0..count]) |hit, world_hit| {
-            try expect(world_hit.first == taken[hit.first] and world_hit.second == taken[hit.second]);
-            try expect(hit.impulse == world_hit.impulse and hit.speed == world_hit.speed);
-        }
-        crashed = crashed or count > 0;
     }
     try expect(crashed);
+    try expect(world.hits[0].first == taken[0] and world.hits[0].second == taken[1]);
 }
 
 // a snapshot after 30 steps, the hashes of a run from there, then the same hashes again from the snapshot
@@ -527,4 +528,62 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
     try expect(exports.world_remove(world, 0));
     try expect(exports.world_remove_loose_body(world, 0));
     try expect(world.slots[0] == .open and world.loose[0] == null);
+}
+
+// the hatch with no vehicle and no gravity, turned 10 degrees, flown at 12 m/s along -y into what stands at y = -30:
+// each step it moves, then its contacts are solved
+const Into = enum { wall, fixed_box, heavy_box };
+
+fn flyInto(into: Into) !root.body.State {
+    var one: sim.Sim = .{};
+    const turn = std.math.degreesToRadians(10.0);
+    var car_state: root.body.State = .{ .position = .{ 0.3, -24, 2 }, .axes = .{ .{ @cos(turn), @sin(turn), 0 }, .{ -@sin(turn), @cos(turn), 0 }, .{ 0, 0, 1 } }, .velocity = .{ 0, -12, 0 }, .angular_velocity = @splat(0) };
+    var wall = try tarmac(&wall_triangles);
+    defer wall.deinit();
+    var level_pose = root.contact.still;
+    const slab = [8]@Vector(3, f32){ .{ -50, -0.5, -2.5 }, .{ 50, -0.5, -2.5 }, .{ -50, 0.5, -2.5 }, .{ 50, 0.5, -2.5 }, .{ -50, -0.5, 2.5 }, .{ 50, -0.5, 2.5 }, .{ -50, 0.5, 2.5 }, .{ 50, 0.5, 2.5 } };
+    const pieces = [1][]const @Vector(3, f32){&slab};
+    var box_state = root.contact.still;
+    box_state.position = .{ 0, -30.5, 2.5 }; // its face at y = -30, as the wall's
+    const box_hull = blk: {
+        var hull = root.contact.level_hull;
+        hull.pieces = &pieces;
+        break :blk hull;
+    };
+    const car: root.contact.Body = .of(one.car.rigid(), one.car.hull.?, &car_state, .car);
+    const heavy: root.contact.Body = .of(.{ .mass = 1e9, .inertia = .{ 1e12, 1e12, 1e12 } }, box_hull, &box_state, .free);
+    const bodies = [2]root.contact.Body{ car, switch (into) {
+        .wall => root.contact.levelBody(&level_pose),
+        .fixed_box => heavy.fixed(),
+        .heavy_box => heavy,
+    } };
+    for (0..60) |_| {
+        car_state = root.body.advance(car_state, dt);
+        box_state = root.body.advance(box_state, dt);
+        var found: [root.contact.max_contacts]root.contact.Pair = undefined;
+        const pairs = switch (into) {
+            .wall => root.contact.collideLevel(&bodies, 1, &wall, &found, dt),
+            .fixed_box, .heavy_box => root.contact.collide(&bodies, &found, dt),
+        };
+        var hits: [root.solver.max_hits]root.Hit = undefined;
+        _ = root.solver.solve(&bodies, pairs, dt, &hits);
+    }
+    return car_state;
+}
+
+// a static is a body that nothing moves: the same contacts and rows, whatever it is made of
+test "a car hits a wall, a box of the same face that nothing moves and a very heavy one alike" {
+    const wall = try flyInto(.wall);
+    const fixed_box = try flyInto(.fixed_box);
+    const heavy_box = try flyInto(.heavy_box);
+    try expect(wall.velocity[1] > 0); // it hit and came off
+    try expectNear(wall, fixed_box, 0.005); // two triangles against one box: the same face, other pieces
+    try expectNear(fixed_box, heavy_box, 1e-4);
+}
+
+// positions m, velocities m/s and spins rad/s within tolerance
+fn expectNear(first: root.body.State, second: root.body.State, tolerance: f32) !void {
+    for ([_][2]@Vector(3, f32){ .{ first.position, second.position }, .{ first.velocity, second.velocity }, .{ first.angular_velocity, second.angular_velocity } }) |both| {
+        try expect(@reduce(.Max, @abs(both[0] - both[1])) < tolerance);
+    }
 }

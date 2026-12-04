@@ -388,6 +388,29 @@ test "off-centre impulse spins by the matching inertia" {
     try expectVec(.{ -200.0 / 1700.0 - 200.0 / 3400.0, 0, 0 }, state.angular_velocity, 1e-6);
 }
 
+// a quad's first triangle, corners (0,0,0) (1,0,0) (0,1,0), with a second on its edge (1,0,0)-(0,1,0) whose far corner
+// sits at far: the marks of that shared edge on each
+fn seamMarks(far: V3) ![2]d3.mesh.Edge {
+    const Triangle = d3.mesh.Triangle;
+    const triangles = [2]Triangle{
+        .fromCorners(.{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 } }, 0),
+        .fromCorners(.{ .{ 0, 1, 0 }, .{ 1, 0, 0 }, far }, 0), // the shared corners the other way round
+    };
+    var mesh = try d3.mesh.Mesh.init(allocator, &triangles, &.{});
+    defer mesh.deinit();
+    try expect(mesh.triangles[0].edges[0] == .outer and mesh.triangles[0].edges[2] == .outer);
+    return .{ mesh.triangles[0].edges[1], mesh.triangles[1].edges[0] };
+}
+
+test "an edge two faces share flat or hollow is a seam; a ridge, a lone edge and a face with no area are not" {
+    try std.testing.expectEqual([2]d3.mesh.Edge{ .seam, .seam }, try seamMarks(.{ 1, 1, 0 })); // flat
+    try std.testing.expectEqual([2]d3.mesh.Edge{ .seam, .seam }, try seamMarks(.{ 1, 1, 0.5 })); // hollow
+    try std.testing.expectEqual([2]d3.mesh.Edge{ .outer, .outer }, try seamMarks(.{ 1, 1, -0.5 })); // ridge
+    try std.testing.expectEqual([2]d3.mesh.Edge{ .seam, .seam }, try seamMarks(.{ 1, 1, -1e-4 })); // within the slope: flat
+    const no_area = try seamMarks(.{ 0.5, 0.5, 0 }); // the far corner on the edge: no normal
+    try expect(no_area[1] == .outer);
+}
+
 test "a ray straight down onto the quad, each face once" {
     var mesh = try d3.mesh.Mesh.testQuad(allocator);
     defer mesh.deinit();

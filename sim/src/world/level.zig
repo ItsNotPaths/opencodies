@@ -22,25 +22,31 @@ pub const Level = struct {
     track: ?Mesh = null,
     materials: []Material = &.{}, // the level's own materials, by material index
     sea_level: f64 = 0, // m; D3 levels have none: 0
+    pose: body_model.State = contact.still, // of the level as a body: the world frame; nothing moves it
 
     // (hole wheel-cast :tags world :sev missing-system :needs (level-props)) the wheels find only the track or planes; they should find the nearest face of any body, static or moving, and that face's velocity (rb-rowser's prop_cast)
     pub fn surface(level: *Level) ground.Ground {
         return if (level.track) |*track| .{ .track = track } else .{ .planes = .{ .each = level.planes, .material = &level.plane_material } };
     }
 
-    // a hull against the track, if there is one
-    pub fn collide(level: *Level, rigid: body_model.Body, hull: chassis.Hull, body: *body_model.State, dt: f32) void {
+    // the level as a body in a solve: no mass, still
+    pub fn body(level: *Level) contact.Body {
+        return contact.levelBody(&level.pose);
+    }
+
+    // a car's hull against the track, if there is one: the world's solve with one car
+    pub fn collide(level: *Level, rigid: body_model.Body, hull: chassis.Hull, state: *body_model.State, dt: f32) void {
         const track = if (level.track) |*track| track else return;
-        const bodies = [1]contact.Body{.{ .rigid = rigid, .hull = hull, .state = body }};
+        const bodies = [2]contact.Body{ .of(rigid, hull, state, .car), level.body() };
         var found: [contact.max_contacts]contact.Pair = undefined;
-        var hits: [solver.max_hits]solver.Hit = undefined; // body pairs only: none here
-        _ = solver.solve(&bodies, contact.collideTrack(&bodies, track, &found, dt), dt, &hits);
+        var hits: [solver.max_hits]solver.Hit = undefined;
+        _ = solver.solve(&bodies, contact.collideLevel(&bodies, 1, track, &found, dt), dt, &hits);
     }
 
     // FH's hull path, frozen as it was before the world (ws.md, workstream W)
-    pub fn collideChassis(level: *Level, car: Car, body: *body_model.State, dt: f32) void {
+    pub fn collideChassis(level: *Level, car: Car, state: *body_model.State, dt: f32) void {
         const track = if (level.track) |*track| track else return;
-        if (car.hull) |hull| chassis.step(car.rigid(), hull, body, track, dt);
+        if (car.hull) |hull| chassis.step(car.rigid(), hull, state, track, dt);
     }
 
     // a D3 level's materials: a list of Material (import/d3.py, sim/data/materials); a DR1 surface_materials.xml gives
