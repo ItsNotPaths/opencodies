@@ -167,3 +167,55 @@ a_moving_prop_wakes_and_pushes_the_next :: proc(test: ^testing.T) {
 	gap := sim.prop_pose(level, world, 1).position.x - sim.prop_pose(level, world, 0).position.x
 	testing.expectf(test, gap > 0.9, "the two overlap: centres %.2f m apart", gap)
 }
+
+// A 6 by 6 m slab 0.3 m high resting at the origin, for a car to stand on.
+@(private = "file")
+slab_level :: proc(test: ^testing.T, wheels_pass: bool) -> sim.Level {
+	level := cube_level(test, {0, 0, 0.15})
+	level.props[0].scale = {6, 6, 0.3}
+	level.props[0].reach = linalg.length([3]f32{3, 3, 0.15})
+	level.prop_bodies[0].wheels_pass = wheels_pass
+	boxes := [1][2][2]f32{sim.prop_box(level.props[0])}
+	level.prop_grid = sim.build_box_grid(boxes[:], context.temp_allocator)
+	return level
+}
+
+@(private = "file")
+standing_height :: proc(car: ^sim.Car, tyre: sim.Tyre, level: sim.Level) -> f32 {
+	world := new(sim.Sim, context.temp_allocator)
+	world.car, world.tyre, world.assists = car^, tyre, {.Clutch_Help}
+	world.level = level
+	world.props = sim.start_props(level, context.temp_allocator)
+	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.9}, 1)
+	world.car_state.recovery.phase = sim.Driving{}
+	events: sim.Events
+	for _ in 0 ..< 300 do sim.step_once(world, {}, &events)
+	return world.car_state.body.position.z
+}
+
+@(test)
+wheels_ride_on_props_but_not_on_ones_they_pass :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	car, tyre, built := built_xsara(test)
+	if !built do return
+	riding := standing_height(car, tyre, slab_level(test, false))
+	passing := standing_height(car, tyre, slab_level(test, true))
+	testing.expectf(test, abs(riding - passing - 0.3) < 0.05, "on the slab at %.3f m, through it at %.3f m", riding, passing)
+}
+
+@(test)
+a_prop_that_falls_off_the_level_is_lost_and_frees_its_slot :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	level := cube_level(test, {1000, 0, 2}) // past the ground's edge at 200 m
+	world := sim.start_props(level, context.temp_allocator)
+	_, woken := sim.wake_prop(level, &world, 0)
+	testing.expect(test, woken)
+	for _ in 0 ..< 1000 do sim.step_props(level, &world, sim.STEP_TIME) // 7 s, far past the floor
+	_, lost := world.states[0].(sim.Lost)
+	testing.expect(test, lost)
+	for slot in world.slots do testing.expect(test, slot == nil)
+	_, again := sim.wake_prop(level, &world, 0)
+	testing.expect(test, !again)
+	found: [4]int
+	testing.expect_value(test, sim.props_near(level, world, {{-2000, -2000}, {2000, 2000}}, found[:]), 0)
+}

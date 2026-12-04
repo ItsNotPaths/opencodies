@@ -2,8 +2,9 @@ package sim
 
 import "core:math/linalg"
 
-// (hole prop-bodies :tags (physics world) :sev missing-system :needs (car-hull level-load)) props that move: cones, signs, fences, logs, concrete pigs. Each rests where the stage put it, static to the car, until a hit wakes it into a slot; awake it falls, meets the ground, the car and the other props (waking them), and sleeps again by its body's rule where it settled. The pairs are our own overlap test, to move onto opencodies' world contacts and solver. Not yet: the wheels against props (the original's wheel skipped the ones a wheel goes through), a prop that falls off the level keeps its slot
+// (hole prop-bodies :tags (physics world) :sev missing-system :needs (car-hull level-load)) props that move: cones, signs, fences, logs, concrete pigs. Each rests where the stage put it, static to the car, until a hit wakes it into a slot; awake it falls, meets the ground, the car and the other props (waking them), and sleeps again by its body's rule where it settled. The pairs are our own overlap test, to move onto opencodies' world contacts and solver. The wheels ride on props as on the ground, all but cones and signs (the original's wheel dropped those hits); a prop under a wheel feels nothing of it (guess: not read whether the original pushed back). A prop that falls LOST_DEPTH under the lowest ground is lost and frees its slot (ours: the original kept it falling)
 
+LOST_DEPTH :: 50 // m under the lowest ground, past which a falling prop is lost
 MOST_SLOTS :: 64 // cars and awake props, the world's room for bodies that move; this world has one car
 MOST_AWAKE_PROPS :: MOST_SLOTS - 1
 
@@ -44,6 +45,7 @@ Prop_World :: struct {
 	settled_count: int,
 	slots:         [MOST_AWAKE_PROPS]Maybe(Awake_Prop),
 	steps:         u32,
+	floor:         f32, // m, LOST_DEPTH under the lowest ground
 }
 
 Resting :: struct {} // where the stage put it
@@ -53,10 +55,15 @@ Settled :: struct {
 Awake :: struct {
 	slot: int,
 }
+// fell past the floor, out of the level: nothing meets it again
+Lost :: struct {
+	pose: Body_Pose, // where it was lost
+}
 Prop_State :: union #no_nil {
 	Resting,
 	Settled,
 	Awake,
+	Lost,
 }
 
 Awake_Prop :: struct {
@@ -70,7 +77,13 @@ Awake_Prop :: struct {
 }
 
 start_props :: proc(level: Level, allocator := context.allocator) -> Prop_World {
-	return {states = make([]Prop_State, len(level.props), allocator), settled = make([]int, len(level.props), allocator)}
+	lowest := max(f32)
+	for triangle in level.ground do for corner in triangle.corners do lowest = min(lowest, corner.z)
+	return {
+		states = make([]Prop_State, len(level.props), allocator),
+		settled = make([]int, len(level.props), allocator),
+		floor = lowest - LOST_DEPTH,
+	}
 }
 
 prop_pose :: proc(level: Level, world: Prop_World, prop: int) -> Body_Pose {
@@ -81,11 +94,14 @@ prop_pose :: proc(level: Level, world: Prop_World, prop: int) -> Body_Pose {
 		return state.pose
 	case Awake:
 		return pose_of(world.slots[state.slot].?.state)
+	case Lost:
+		return state.pose
 	}
 	return {}
 }
 
-// The awake props fall, meet the ground every COLLISION_EVERY steps, and sleep by their bodies' rules.
+// The awake props fall, meet the ground every COLLISION_EVERY steps, and sleep by their bodies' rules; one that
+// falls past the floor is lost and gives back its slot.
 step_props :: proc(level: Level, world: ^Prop_World, step: f32) {
 	world.steps += 1
 	for &place in world.slots {
@@ -103,6 +119,11 @@ step_props :: proc(level: Level, world: ^Prop_World, step: f32) {
 		linear, angular := accelerations(kind.body, body^, force, torque)
 		accelerate(body, linear, angular, step)
 		move(body, step)
+		if body.position.z < world.floor {
+			world.states[awake.prop] = Lost{pose_of(body^)}
+			place = nil
+			continue
+		}
 		if world.steps % COLLISION_EVERY == 0 {
 			hull := awake_hull(level, awake)
 			hull_against_ground(level, {kind.body, hull, body, &awake.latch, &awake.springs, &awake.spring_count})
@@ -255,6 +276,34 @@ nearest_along :: proc(points: [][3]f32, axis: [3]f32, lowest: f32) -> [3]f32 {
 	return sum / count
 }
 
+// The nearest face of a prop the wheels ride on that a segment goes in through, and how that face moves there; a
+// prop the wheels go through is passed, as the original's wheel dropped such a hit.
+prop_cast :: proc(level: Level, world: Prop_World, start, end: [3]f32) -> (nearest: Ground_Cast, velocity: [3]f32, found: bool) {
+	if len(level.props) == 0 do return
+	near: [MOST_SLOTS * 2]int
+	count := props_near(level, world, {linalg.min(start.xy, end.xy), linalg.max(start.xy, end.xy)}, near[:])
+	direction := end - start
+	nearest.fraction = 1
+	for prop in near[:count] {
+		placed := level.props[prop]
+		if level.prop_bodies[placed.body].wheels_pass do continue
+		shape := level.prop_shapes[placed.shape]
+		points: [MOST_HULL_POINTS][3]f32
+		corners := prop_points(level, world, prop, &points)
+		for triangle in shape.hull.triangles {
+			face := [3][3]f32{corners[triangle[0]], corners[triangle[1]], corners[triangle[2]]}
+			fraction, _ := cast_through(face, start, direction) or_continue
+			if fraction > nearest.fraction || (found && fraction == nearest.fraction) do continue
+			point := start + direction * fraction
+			nearest = {fraction, point, face_normal(face), {shape.material, shape.material}, 0}
+			velocity = {}
+			if state, awake := world.states[prop].(Awake); awake do velocity = point_velocity(world.slots[state.slot].?.state, point)
+			found = true
+		}
+	}
+	return
+}
+
 // The prop's hull corners where it is now, scaled.
 prop_points :: proc(level: Level, world: Prop_World, prop: int, out: ^[MOST_HULL_POINTS][3]f32) -> [][3]f32 {
 	placed := level.props[prop]
@@ -296,7 +345,7 @@ props_near :: proc(level: Level, world: Prop_World, box: [2][2]f32, found: []int
 					prop := int(entry)
 					_, resting := world.states[prop].(Resting)
 					// a prop in several cells is taken from the first of them the box covers
-					if !resting || !near(level, world, box, prop) || !first_cell(grid, level.props[prop], first, row, column) do continue
+					if !resting || !near(level, world, box, prop) || !first_cell(grid, prop_box(level.props[prop]), first, row, column) do continue
 					add(found, &count, prop)
 				}
 			}
@@ -310,10 +359,9 @@ props_near :: proc(level: Level, world: Prop_World, box: [2][2]f32, found: []int
 	return
 }
 
-// Whether this cell is the lowest one, within the search, of the cells the prop's rest box covers.
-@(private = "file")
-first_cell :: proc(grid: Box_Grid, prop: Level_Prop, search_first: [2]int, row, column: int) -> bool {
-	own_first, _, _ := grid_cells(grid, prop_box(prop))
+// Whether this cell is the lowest one, within the search, of the cells a filed box covers.
+first_cell :: proc(grid: Box_Grid, box: [2][2]f32, search_first: [2]int, row, column: int) -> bool {
+	own_first, _, _ := grid_cells(grid, box)
 	return row == max(own_first.y, search_first.y) && column == max(own_first.x, search_first.x)
 }
 
@@ -322,9 +370,10 @@ prop_box :: proc(prop: Level_Prop) -> [2][2]f32 {
 	return {prop.rest.position.xy - prop.reach, prop.rest.position.xy + prop.reach}
 }
 
-// Into a free slot, moving from where it is now, still; false when every slot is taken.
+// Into a free slot, moving from where it is now, still; false when every slot is taken or the prop is lost.
 wake_prop :: proc(level: Level, world: ^Prop_World, prop: int) -> (slot: int, awake: bool) {
 	if state, already := world.states[prop].(Awake); already do return state.slot, true
+	if _, lost := world.states[prop].(Lost); lost do return
 	open: Maybe(int)
 	for place, index in world.slots {
 		if place != nil do continue

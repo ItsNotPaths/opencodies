@@ -138,26 +138,37 @@ ground_cast :: proc(level: Level, start, end: [3]f32) -> (nearest: Ground_Cast, 
 			cell := row * grid.columns + column
 			for index in grid.entries[grid.starts[cell]:grid.starts[cell + 1]] {
 				triangle := level.ground[index]
-				a := triangle.corners[0]
-				edge_one, edge_two := triangle.corners[1] - a, triangle.corners[2] - a
-				across := linalg.cross(direction, edge_two)
-				determinant := linalg.dot(edge_one, across)
-				if determinant < 1e-6 do continue // parallel, or running out through the back
-				offset := start - a
-				u := linalg.dot(offset, across)
-				if u < 0 || u > determinant do continue
-				turned := linalg.cross(offset, edge_one)
-				v := linalg.dot(direction, turned)
-				if v < 0 || u + v > determinant do continue
-				fraction := linalg.dot(edge_two, turned) / determinant
-				if fraction < 0 || fraction > nearest.fraction || (found && fraction == nearest.fraction) do continue
-				weights := [3]f32{1 - (u + v) / determinant, u / determinant, v / determinant}
-				nearest = {fraction, start + direction * fraction, linalg.normalize(linalg.cross(edge_one, edge_two)), {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)}
+				fraction, weights := cast_through(triangle.corners, start, direction) or_continue
+				if fraction > nearest.fraction || (found && fraction == nearest.fraction) do continue
+				nearest = {fraction, start + direction * fraction, face_normal(triangle.corners), {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)}
 				found = true
 			}
 		}
 	}
 	return
+}
+
+// Where a segment from start along direction goes in through a triangle's front: how far along, and the corners'
+// weights at the point.
+cast_through :: proc(corners: [3][3]f32, start, direction: [3]f32) -> (fraction: f32, weights: [3]f32, hit: bool) {
+	a := corners[0]
+	edge_one, edge_two := corners[1] - a, corners[2] - a
+	across := linalg.cross(direction, edge_two)
+	determinant := linalg.dot(edge_one, across)
+	if determinant < 1e-6 do return // parallel, or running out through the back
+	offset := start - a
+	u := linalg.dot(offset, across)
+	if u < 0 || u > determinant do return
+	turned := linalg.cross(offset, edge_one)
+	v := linalg.dot(direction, turned)
+	if v < 0 || u + v > determinant do return
+	fraction = linalg.dot(edge_two, turned) / determinant
+	if fraction < 0 do return
+	return fraction, {1 - (u + v) / determinant, u / determinant, v / determinant}, true
+}
+
+face_normal :: proc(corners: [3][3]f32) -> [3]f32 {
+	return linalg.normalize(linalg.cross(corners[1] - corners[0], corners[2] - corners[0]))
 }
 
 POINT_LEAST_DEPTH :: 1e-5 // m under a face before a point counts as under it

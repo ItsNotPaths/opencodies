@@ -8,7 +8,7 @@ import "../dataset"
 import "../import/gltf"
 import sim "../sim"
 
-// (hole level-load :tags (physics level) :sev unchecked :needs (level-export ground)) one stage as the sim drives it: stages/<stage>/collision.glb, surfaces.forms (the wetness and wear asked), route.forms, prop_collision.forms with prop_bodies.forms, and each surface's material from materials.forms; fixed props join the ground; props that move get their hulls, bodies and a grid of their rest places. The soft volumes (the reset boxes among them) are not loaded yet.
+// (hole level-load :tags (physics level) :sev unchecked :needs (level-export ground)) one stage as the sim drives it: stages/<stage>/collision.glb, surfaces.forms (the wetness and wear asked), route.forms, prop_collision.forms with prop_bodies.forms, and each surface's material from materials.forms; fixed props join the ground; props that move get their hulls, bodies and a grid of their rest places. Soft volumes (snow walls, bushes, the spectator areas) are placed in the stage's frame and filed by what they cover seen from above.
 load_level :: proc(stage_folder, materials_path, prop_bodies_path: string, wetness: dataset.Wetness, wear: dataset.Wear, allocator := context.allocator) -> (level: sim.Level, error: Load_Error) {
 	table: dataset.Material_Table
 	bodies: dataset.Prop_Body_Table
@@ -71,6 +71,12 @@ load_level :: proc(stage_folder, materials_path, prop_bodies_path: string, wetne
 	boxes := make([][2][2]f32, len(level.props), context.temp_allocator)
 	for prop, index in level.props do boxes[index] = sim.prop_box(prop)
 	level.prop_grid = sim.build_box_grid(boxes, allocator)
+	soft := make([dynamic]sim.Soft_Volume, allocator)
+	if soft_problem := add_soft_volumes(&soft, prop_collision, bodies); soft_problem != "" do return level, problem("%s: %s", stage_folder, soft_problem, allocator = allocator)
+	level.soft_volumes = soft[:]
+	soft_boxes := make([][2][2]f32, len(level.soft_volumes), context.temp_allocator)
+	for volume, index in level.soft_volumes do soft_boxes[index] = sim.soft_volume_box(volume)
+	level.soft_grid = sim.build_box_grid(soft_boxes, allocator)
 
 	if len(route.spline) < 2 do return level, problem("%s: a route of %d points", stage_folder, len(route.spline), allocator = allocator)
 	level.route_spline = route.spline

@@ -42,6 +42,8 @@ Level :: struct {
 	prop_bodies:  []Prop_Body,
 	props:        []Level_Prop, // the ones that move; fixed props are part of the ground
 	prop_grid:    Box_Grid, // the props by their rest places
+	soft_volumes: []Soft_Volume,
+	soft_grid:    Box_Grid,
 }
 
 Sim :: struct {
@@ -64,12 +66,16 @@ Barrier_Crossed :: struct {
 Penetration_Entered :: struct {
 	quad: int, // into Level.brake_walls
 }
+Spectator_Area_Entered :: struct {
+	volume: int, // into Level.soft_volumes
+}
 Event :: union {
 	Barrier_Crossed,
 	Penetration_Entered,
+	Spectator_Area_Entered,
 }
 
-MOST_EVENTS :: 2 * MOST_STEPS // each step reports at most one of each
+MOST_EVENTS :: 3 * MOST_STEPS // each step reports at most one of each
 Events :: struct {
 	list:  [MOST_EVENTS]Event,
 	count: int,
@@ -118,7 +124,7 @@ step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) -> (events: Events)
 
 // One fixed step of the car, then the props: the car meets them after its own pass against the ground.
 step_once :: proc(sim: ^Sim, controls: Controls, events: ^Events) {
-	step_car(sim.car, sim.tyre, sim.level, sim.assists, &sim.car_state, controls, STEP_TIME, events)
+	step_car(sim.car, sim.tyre, sim.level, sim.props, sim.assists, &sim.car_state, controls, STEP_TIME, events)
 	if sim.car_state.steps % COLLISION_EVERY == 0 do collide_car_with_props(sim.car, sim.level, &sim.props, &sim.car_state)
 	step_props(sim.level, &sim.props, STEP_TIME)
 	sim.time += STEP_TIME
