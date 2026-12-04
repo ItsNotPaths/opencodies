@@ -50,6 +50,76 @@ Prop_Placement :: struct {
 	transform: [16]f32, // column major, as a glTF node's matrix; scale included
 }
 
+// prop_bodies.forms: how each kind of stage prop moves, by the name the stages' prop_collision.forms give.
+Prop_Body_Table :: struct {
+	bodies: []Named_Prop_Body,
+}
+Named_Prop_Body :: struct {
+	name: string,
+	body: Prop_Body,
+}
+Prop_Body :: struct {
+	motion:      Prop_Motion,
+	wheels_pass: bool, // a wheel goes through it, as through a cone
+}
+Fixed_Prop :: struct {} // never moves: a tree, a post
+Free_Prop :: struct {
+	inverse_mass:    f32, // 1/kg
+	inverse_inertia: [3]f32, // body frame diagonal, 1/(kg m2)
+	sleep:           Maybe(Prop_Sleep),
+}
+Prop_Motion :: union {
+	Fixed_Prop,
+	Free_Prop,
+}
+// it sleeps once both speeds stay under these for the delay while it rests on something fixed
+Prop_Sleep :: struct {
+	delay:         f32, // s
+	speed:         f32, // m/s
+	angular_speed: f32, // rad/s
+}
+
+// stages/<stage>/prop_collision.forms: the stage's props as bodies, in the stage's frame (metres, Z up) as the sim
+// takes it. Each shape is shared by its placements; a placement turns and scales it about its own origin.
+Stage_Prop_Collision :: struct {
+	shapes: []Prop_Shape,
+}
+Prop_Shape :: struct {
+	name:       string, // the game's, to find it by
+	body:       string, // into prop_bodies.forms
+	solid:      Maybe(Solid_Part),
+	soft:       Maybe(Soft_Volume),
+	placements: []Prop_Body_Placement,
+}
+// what a hit meets: the convex hull of the corners
+Solid_Part :: struct {
+	surface: string, // materials.forms
+	corners: [][3]f32,
+}
+// pushes the car out softly, never solid; nothing else meets it
+Soft_Volume :: struct {
+	shape:      Soft_Shape,
+	asks_reset: bool, // the car touching it asks for a respawn: the spectator areas
+}
+Soft_Box :: struct {
+	centre:     [3]f32,
+	half_sizes: [3]f32,
+}
+Soft_Sphere :: struct {
+	centre: [3]f32,
+	radius: f32, // the placement's scale does not reach it, as in the original
+}
+Soft_Shape :: union {
+	Soft_Box,
+	Soft_Sphere,
+}
+Prop_Body_Placement :: struct {
+	handle:   u32, // the props.forms placement of a prop that moves, by its id
+	position: [3]f32,
+	scale:    [3]f32,
+	rotation: quaternion128,
+}
+
 // stages/<stage>/route.forms, in the stage's frame (metres, Z up) as the sim takes it.
 Stage_Route :: struct {
 	spline:      []sim.Route_Point,

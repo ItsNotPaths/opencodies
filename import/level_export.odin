@@ -10,7 +10,7 @@ import "gltf"
 
 UNDEFINED_SURFACE :: 0 // the surface id the game fell back to
 
-// (hole level-export :tags level :sev unchecked :needs (glb-writer)) each Maps/<stage>.col, .mat, .trk and .dls to stages/<stage>/: collision.glb (the ground, every triangle with its surface maps, uvs and weights), surfaces.forms (the maps of each wetness and wear, by surface name), route.forms (spline, timing lines, brake wall quads). The .trk's prop meshes and the root chunk's two record arrays are not exported yet.
+// (hole level-export :tags level :sev unchecked :needs (glb-writer)) each Maps/<stage>.col, .mat, .trk and .dls to stages/<stage>/: collision.glb (the ground, every triangle with its surface maps, uvs and weights), surfaces.forms (the maps of each wetness and wear, by surface name), route.forms (spline, timing lines, brake wall quads), prop_collision.forms (the .trk's prop shapes and placements). The root chunk's two record arrays (flat quads a wheel stands on) are not exported yet.
 export_levels :: proc(game_directory, output_directory: string) -> Export_Error {
 	exe, exe_error := read_file_capped(path_join(game_directory, "RichardBurnsRally_SSE.exe"), EXE_MOST_BYTES, context.temp_allocator)
 	if exe_error != .None do return .Bad_Input
@@ -57,9 +57,12 @@ export_level :: proc(stem, folder: string, names: ^Surface_Names) -> Export_Erro
 	if sets_error != .None do return stage_problem(stem, "mat", sets_error)
 	spline, spline_error := read_route(files[2], context.temp_allocator)
 	if spline_error != .None do return stage_problem(stem, "trk", spline_error)
+	props, props_error := read_prop_shapes(files[2], context.temp_allocator)
+	if props_error != .None do return stage_problem(stem, "trk props", props_error)
 	lines, lines_error := read_timing_lines(files[3], context.temp_allocator)
 	if lines_error != .None do return stage_problem(stem, "dls", lines_error)
 	surfaces := stage_surfaces(stem, sets, names) or_return
+	prop_collision := stage_prop_collision(stem, props, names) or_return
 	// a map index past the maps read as Undefined in the game; it now names the Undefined map stage_surfaces adds
 	undefined_map := u8(len(sets[0].maps))
 	for &triangle in ground do for &index in triangle.maps do index = min(index, undefined_map)
@@ -72,6 +75,9 @@ export_level :: proc(stem, folder: string, names: ^Surface_Names) -> Export_Erro
 	strings.builder_reset(&builder)
 	write_forms(&builder, dataset.Stage_Route{spline, lines.start, lines.finish, lines.splits, walls})
 	if !write_file_whole(path_join(folder, "route.forms"), builder.buf[:]) do return .Write_Failed
+	strings.builder_reset(&builder)
+	write_forms(&builder, prop_collision)
+	if !write_file_whole(path_join(folder, "prop_collision.forms"), builder.buf[:]) do return .Write_Failed
 	return .None
 }
 

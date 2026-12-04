@@ -171,30 +171,130 @@ read_surface_sets :: proc(data: []u8, allocator := context.allocator) -> ([]Surf
 	return sets, .None
 }
 
-// The route spline: the .trk's record of type 3, kind 0x14. Records are a header length (8), type, kind, data
-// length, then the data.
-read_route :: proc(data: []u8, allocator := context.allocator) -> ([]sim.Route_Point, Read_Error) {
+// The .trk's first record of type 3 and this kind. Records are a header length (8), type, kind, data length, then
+// the data.
+@(private = "file")
+find_track_record :: proc(data: []u8, kind: u32) -> (record: []u8, error: Read_Error) {
 	if len(data) > STAGE_MOST_BYTES do return nil, .Too_Large
 	for at := 0; at < len(data); {
 		if !inside(data, at, 16) || word32(data, at) != 8 do return nil, .Bad_Layout
 		body, length := at + 16, int(word32(data, at + 12))
 		if !inside(data, body, length) do return nil, .Bad_Layout
-		if word32(data, at + 4) != 3 || word32(data, at + 8) != 0x14 {
-			at = body + length
-			continue
-		}
-		if length < 4 do return nil, .Bad_Layout
-		count := int(word32(data, body))
-		if 32 * count > length - 4 do return nil, .Bad_Layout
-		points := make([]sim.Route_Point, min(count, ROUTE_MOST_POINTS), allocator)
-		for &point, index in points {
-			value: [7]f32
-			for &number, slot in value do number = transmute(f32)word32(data, body + 4 + 32 * index + 4 * slot)
-			point = {{value[0], value[1], value[2]}, {value[3], value[4], value[5]}, value[6]}
-		}
-		return points, .None
+		if word32(data, at + 4) == 3 && word32(data, at + 8) == kind do return data[body:][:length], .None
+		at = body + length
 	}
 	return nil, .Missing
+}
+
+// The route spline: the .trk's record 3, 0x14.
+read_route :: proc(data: []u8, allocator := context.allocator) -> (points: []sim.Route_Point, error: Read_Error) {
+	record := find_track_record(data, 0x14) or_return
+	if len(record) < 4 do return nil, .Bad_Layout
+	count := int(word32(record, 0))
+	if count > (len(record) - 4) / 32 do return nil, .Bad_Layout
+	points = make([]sim.Route_Point, min(count, ROUTE_MOST_POINTS), allocator)
+	for &point, index in points {
+		value: [7]f32
+		for &number, slot in value do number = transmute(f32)word32(record, 4 + 32 * index + 4 * slot)
+		point = {{value[0], value[1], value[2]}, {value[3], value[4], value[5]}, value[6]}
+	}
+	return points, .None
+}
+
+PROP_MOST_SHAPES :: 0x2000 // the original's table room
+PROP_MOST_POINTS :: 30 // a shape's room in the original
+PROP_MOST_TRIANGLES :: 56
+
+// A collision shape the stage's props share, and the props that stand on it. In the stage's frame.
+Prop_Shape :: struct {
+	name:       string,
+	kind:       u32, // the game's prop kind, which picks the prop's definition
+	surface:    u8,
+	one_off:    bool, // placed by hand, one prop; the original dropped its rotation
+	volume:     Prop_Volume,
+	points:     [][3]f32,
+	triangles:  []Prop_Triangle,
+	placements: []Prop_Instance,
+}
+// as the file holds them; which axis a half size runs along is the export's question
+Prop_Box :: struct {
+	centre:     [3]f32,
+	half_sizes: [3]f32,
+}
+Prop_Sphere :: struct {
+	centre: [3]f32,
+	radius: f32,
+}
+Prop_Volume :: union {
+	Prop_Box,
+	Prop_Sphere,
+}
+Prop_Triangle :: struct {
+	surface: u8,
+	corners: [3]u32, // into points
+}
+Prop_Instance :: struct {
+	handle:   u32, // the render object instance that moves with it
+	position: [3]f32,
+	scale:    [3]f32,
+	rotation: quaternion128,
+}
+
+// The props' collision shapes: the .trk's record 3, 0x16. A stage without the record has none.
+read_prop_shapes :: proc(data: []u8, allocator := context.allocator) -> ([]Prop_Shape, Read_Error) {
+	record, error := find_track_record(data, 0x16)
+	if error == .Missing do return nil, .None
+	if error != .None do return nil, error
+	cursor := Cursor{record, 0, len(record), false}
+	count := int(take_u32(&cursor))
+	if count > PROP_MOST_SHAPES do return nil, .Too_Large
+	if !fits(&cursor, count, 1) do return nil, .Bad_Layout
+	shapes := make([]Prop_Shape, count, allocator)
+	for &shape in shapes {
+		shape.name = take_name(&cursor, allocator)
+		shape.kind = take_u32(&cursor)
+		shape.surface = take_u8(&cursor)
+		shape.one_off = take_u8(&cursor) != 0
+		switch take_u32(&cursor) {
+		case 0:
+		case 1:
+			shape.volume = Prop_Box{take_vector(&cursor), take_vector(&cursor)}
+		case 2:
+			shape.volume = Prop_Sphere{take_vector(&cursor), take_f32(&cursor)}
+		case:
+			return nil, .Unsupported
+		}
+		point_count := int(take_u32(&cursor))
+		if point_count > PROP_MOST_POINTS do return nil, .Too_Large
+		if !fits(&cursor, point_count, 12) do return nil, .Bad_Layout
+		shape.points = make([][3]f32, point_count, allocator)
+		for &point in shape.points do point = take_vector(&cursor)
+		triangle_count := int(take_u32(&cursor))
+		if triangle_count > PROP_MOST_TRIANGLES do return nil, .Too_Large
+		if !fits(&cursor, triangle_count, 13) do return nil, .Bad_Layout
+		shape.triangles = make([]Prop_Triangle, triangle_count, allocator)
+		for &triangle in shape.triangles {
+			triangle.surface = take_u8(&cursor)
+			for &corner in triangle.corners {
+				corner = take_u32(&cursor)
+				if int(corner) >= point_count do return nil, .Bad_Layout
+			}
+		}
+		instance_count := int(take_u32(&cursor))
+		if !fits(&cursor, instance_count, 44) do return nil, .Bad_Layout
+		shape.placements = make([]Prop_Instance, instance_count, allocator)
+		for &instance in shape.placements {
+			instance.handle = take_u32(&cursor)
+			instance.position = take_vector(&cursor)
+			instance.scale = take_vector(&cursor)
+			parts: [4]f32
+			for &part in parts do part = take_f32(&cursor)
+			instance.rotation = quaternion(real = parts[3], imag = parts[0], jmag = parts[1], kmag = parts[2])
+		}
+		if cursor.failed do return nil, .Bad_Layout
+	}
+	if cursor.failed || cursor.at != cursor.end do return nil, .Bad_Layout
+	return shapes, .None
 }
 
 // The start, finish and split events of the .dls's set named Driveline (any case). Other events (pacenotes and

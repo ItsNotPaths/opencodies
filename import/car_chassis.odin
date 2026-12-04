@@ -237,7 +237,6 @@ field_number :: proc(reader: ^Field_Reader, layers: []Lsp_List, where_from: stri
 }
 
 // Three numbers, or a problem; the game kept an earlier value for a missing one, which no file here relies on.
-@(private = "file")
 field_vector :: proc(reader: ^Field_Reader, layers: []Lsp_List, where_from: string, path: ..string) -> (vector: [3]f32) {
 	values, found := layered_field(layers, ..path)
 	if found && len(values) == 3 {

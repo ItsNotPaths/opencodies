@@ -24,6 +24,7 @@ EXPORTS :: [?]Export {
 	{"car models", export_car_models},
 	{"stage models", export_stage_models},
 	{"materials", export_materials},
+	{"prop bodies", export_prop_bodies},
 	{"levels", export_levels},
 	{"car physics", export_car_physics},
 }

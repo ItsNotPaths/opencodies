@@ -132,6 +132,86 @@ route_is_the_spline_record :: proc(test: ^testing.T) {
 	testing.expect_value(test, length_error, importer.Read_Error.Bad_Layout)
 }
 
+// after another record (20 bytes), the props record's header (16): its data starts here
+PROPS_AT :: 36
+PROPS_BYTES :: 144
+
+// One cone: a sphere, three points, one triangle, one placement.
+@(private = "file")
+props_file :: proc() -> [dynamic]u8 {
+	data := make([dynamic]u8, context.temp_allocator)
+	put_u32(&data, 8, 3, 0x14, 4, 0)
+	put_u32(&data, 8, 3, 0x16, PROPS_BYTES, 1)
+	append(&data, "CONE_COL")
+	append(&data, 0)
+	put_u32(&data, 1)
+	append(&data, 7, 0)
+	put_u32(&data, 2)
+	put_f32(&data, 0, 0, 0.5, 0.4)
+	put_u32(&data, 3)
+	put_f32(&data, 0, 0, 0, 1, 0, 0, 0, 1, 0)
+	put_u32(&data, 1)
+	append(&data, 9)
+	put_u32(&data, 0, 1, 2)
+	put_u32(&data, 1, 40001)
+	put_f32(&data, 10, 20, 30, 1, 1, 2, 0, 0, 0.6, 0.8)
+	return data
+}
+
+@(test)
+prop_shapes_keep_their_placements :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	data := props_file()
+	shapes, error := importer.read_prop_shapes(data[:], context.temp_allocator)
+	testing.expect_value(test, error, importer.Read_Error.None)
+	testing.expect_value(test, len(shapes), 1)
+	if len(shapes) != 1 do return
+	cone := shapes[0]
+	testing.expect_value(test, cone.name, "CONE_COL")
+	testing.expect_value(test, cone.kind, 1)
+	testing.expect_value(test, cone.surface, 7)
+	testing.expect_value(test, cone.volume, importer.Prop_Volume(importer.Prop_Sphere{{0, 0, 0.5}, 0.4}))
+	testing.expect_value(test, len(cone.points), 3)
+	testing.expect_value(test, cone.triangles[0], importer.Prop_Triangle{9, {0, 1, 2}})
+	placed := cone.placements[0]
+	testing.expect_value(test, placed.handle, 40001)
+	testing.expect_value(test, placed.position, [3]f32{10, 20, 30})
+	testing.expect_value(test, placed.scale, [3]f32{1, 1, 2})
+	// the file's quaternion is x, y, z, w
+	testing.expect_value(test, placed.rotation, quaternion(real = f32(0.8), imag = 0, jmag = 0, kmag = 0.6))
+
+	none, none_error := importer.read_prop_shapes(data[:20], context.temp_allocator)
+	testing.expect_value(test, none_error, importer.Read_Error.None)
+	testing.expect_value(test, len(none), 0)
+}
+
+@(test)
+prop_shapes_refuse_broken_records :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	good := props_file()
+	cases := [?]struct {
+		name:  string,
+		patch: proc(data: []u8),
+		error: importer.Read_Error,
+	} {
+		{"a corner past the points", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT + 92:], 3)}, .Bad_Layout},
+		{"more points than a shape holds", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT + 39:], 31)}, .Too_Large},
+		{"points past the record", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT + 39:], 30)}, .Bad_Layout},
+		{"an unknown volume", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT + 19:], 3)}, .Unsupported},
+		{"placements past the record", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT + 96:], 0x0fff_ffff)}, .Bad_Layout},
+		{"more shapes than the table", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT:], 0x2001)}, .Too_Large},
+		{"bytes left over", proc(data: []u8) {endian.unchecked_put_u32le(data[PROPS_AT - 4:], PROPS_BYTES + 1)}, .Bad_Layout},
+	}
+	for item in cases {
+		broken := make([dynamic]u8, context.temp_allocator)
+		append(&broken, ..good[:])
+		append(&broken, 0) // room for the left over byte; the other cases keep the record's own length
+		item.patch(broken[:])
+		_, error := importer.read_prop_shapes(broken[:], context.temp_allocator)
+		testing.expectf(test, error == item.error, "%s: %v", item.name, error)
+	}
+}
+
 @(test)
 timing_lines_come_from_the_driveline_set :: proc(test: ^testing.T) {
 	defer free_all(context.temp_allocator)
@@ -297,4 +377,37 @@ surface_maps_read_by_u_and_v_give_the_game_s_cells :: proc(test: ^testing.T) {
 	testing.expect_value(test, surfaces.sets[0].wetness, dataset.Wetness.Damp)
 	testing.expect_value(test, len(surfaces.sets[0].maps), 2)
 	testing.expect(test, slice.all_of(surfaces.sets[0].maps[1].surfaces, 0))
+}
+
+@(test)
+prop_shapes_become_bodies_as_the_game_took_them :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	names: importer.Surface_Names
+	names[32] = "Tree"
+	shapes := []importer.Prop_Shape {
+		{name = "MAPS/GENERIC OBJECTS/PINE_COL.KSH", kind = 0, surface = 32, points = {{0, 0, 0}, {0, 0, 4}}},
+		// the file's half sizes run across, up, along
+		{name = "SPECTATORCOLLISION.KSH", surface = 200, volume = importer.Prop_Box{{0, 0, 0.7}, {4.9, 1.55, 3}}},
+		{name = "CONE_COL.KSH", kind = 0, volume = importer.Prop_Sphere{{0, 0, 0.5}, 0.4}},
+		{name = "FENCE_PIG01_COL.KSH", kind = 2, volume = importer.Prop_Sphere{{0, 0, 0}, 1}},
+		{name = "NOTHING.KSH", kind = 1},
+	}
+	collision, error := importer.stage_prop_collision("stage", shapes, &names)
+	testing.expect_value(test, error, importer.Export_Error.None)
+	testing.expect_value(test, len(collision.shapes), 4)
+	if len(collision.shapes) != 4 do return
+	tree, spectators, cone, pig := collision.shapes[0], collision.shapes[1], collision.shapes[2], collision.shapes[3]
+	testing.expect_value(test, tree.body, "GENERIC")
+	solid, has_solid := tree.solid.?
+	testing.expect(test, has_solid && solid.surface == "Tree")
+	soft, has_soft := spectators.soft.?
+	testing.expect(test, has_soft && soft.asks_reset)
+	testing.expect_value(test, soft.shape, dataset.Soft_Shape(dataset.Soft_Box{{0, 0, 0.7}, {4.9, 3, 1.55}}))
+	testing.expect_value(test, cone.body, "TRAFFIC_CONE") // by its name, whatever its kind
+	testing.expect_value(test, pig.body, "PIG")
+
+	// a solid part whose surface the exe does not name
+	unnamed := []importer.Prop_Shape{{name = "ROCK_COL.KSH", surface = 77, points = {{0, 0, 0}}}}
+	_, unnamed_error := importer.stage_prop_collision("stage", unnamed, &names)
+	testing.expect_value(test, unnamed_error, importer.Export_Error.Bad_Input)
 }
