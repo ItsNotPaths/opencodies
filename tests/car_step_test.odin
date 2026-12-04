@@ -45,7 +45,8 @@ drive :: proc(car: ^sim.Car, tyre: sim.Tyre, state: ^sim.Car_State, controls: si
 		surface_maps = FLAT_SURFACE_MAPS[:],
 		materials    = FLAT_MATERIALS[:],
 	}
-	for _ in 0 ..< int(seconds / sim.STEP_TIME) do sim.step_car(car^, tyre, level, {.Clutch_Help}, state, controls, sim.STEP_TIME)
+	events: sim.Events
+	for _ in 0 ..< int(seconds / sim.STEP_TIME) do sim.step_car(car^, tyre, level, {.Clutch_Help}, state, controls, sim.STEP_TIME, &events)
 }
 
 @(test)

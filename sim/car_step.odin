@@ -74,8 +74,8 @@ rest_car :: proc(car: Car, damage_mode: Damage_Mode, position: [3]f32, orientati
 // One step of the car in the order read from the original: the controls through the start hold, the steering
 // and the control unit; the engine; the drivetrain against the tyres' hold of the last step; each wheel on the
 // ground; then the air, the contact springs and the body; the loose parts; on every 4th step the hull against the
-// ground, whose hits damage the car. The wheels' forces reach the body in the same step.
-step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^Car_State, controls: Controls, step: f32) {
+// ground, whose hits damage the car; then the stage's bounds. The wheels' forces reach the body in the same step.
+step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^Car_State, controls: Controls, step: f32, events: ^Events) {
 	state.steps += 1
 	// the respawn's wait runs every step; a car waiting frozen does not move
 	if placement, placed := update_respawn(&state.recovery, step).?; placed && len(level.route_spline) >= 2 {
@@ -86,6 +86,8 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 		state.spring_count = 0
 	}
 	if _, frozen := state.recovery.phase.(Respawning); frozen do return
+	// after any placement, so the move back to the road crosses nothing
+	before := state.body.position
 	held := held_controls(state.recovery, controls)
 	update_steering(car.steering, &state.steering, held.steering, step)
 	body := &state.body
@@ -148,6 +150,8 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 	update_recovery_timers(&state.recovery, touching, nil, step)
 	if len(level.route_spline) >= 2 do state.progress = nearest_progress(level.route_spline, body.position, state.progress)
 	if state.steps % COLLISION_EVERY == 0 do collide_with_ground(car, level, state)
+	if quad, crossed := crossed_barrier(level.brake_walls, before, body.position).?; crossed do report(events, Barrier_Crossed{quad})
+	if quad, entered := entered_penetration(level.brake_walls, before, body.position).?; entered do report(events, Penetration_Entered{quad})
 }
 
 @(private = "file")

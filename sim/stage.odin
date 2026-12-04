@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; the segment test against a wall's barrier edge waits on who asks it (step); the go comes 15 s after the world starts unless the host sets it; ledger: ledger/stage.txt
+// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; walls are not solid: the step reports the car's centre crossing a wall's barrier edge outward or entering a penetration quad (only the practice stages have them), and the host decides; the go comes 15 s after the world starts unless the host sets it; ledger: ledger/stage.txt
 
 // The road's centre line as control points one progress unit apart. A progress is the index of the control point
 // at or behind the car plus the Hermite parameter into the next segment. The level gives at least 2 points.
@@ -218,17 +218,29 @@ Brake_Wall_Hit :: union {
 	Brake_Wall_Penetration,
 }
 
+// Seen from above.
+quad_holds :: proc(quad: Brake_Wall_Quad, at: [2]f32) -> bool {
+	corner := quad.corners
+	for edge in ([4][2]int{{0, 1}, {1, 3}, {3, 2}, {2, 0}}) {
+		if linalg.cross(at - corner[edge[0]], corner[edge[1]] - corner[edge[0]]) <= 0 do return false
+	}
+	return true
+}
+
+// Unit, across the barrier edge toward the entry edge.
+barrier_inward :: proc(quad: Brake_Wall_Quad) -> [2]f32 {
+	barrier := quad.corners[3] - quad.corners[1]
+	return linalg.normalize0([2]f32{barrier.y, -barrier.x})
+}
+
 // The first quad the point is inside, seen from above.
 find_brake_wall :: proc(quads: []Brake_Wall_Quad, point: [3]f32) -> Brake_Wall_Hit {
 	at := point.xy
-	quad_loop: for quad in quads {
-		corner := quad.corners
-		for edge in ([4][2]int{{0, 1}, {1, 3}, {3, 2}, {2, 0}}) {
-			if linalg.cross(at - corner[edge[0]], corner[edge[1]] - corner[edge[0]]) <= 0 do continue quad_loop
-		}
+	for quad in quads {
+		if !quad_holds(quad, at) do continue
 		if quad.kind == .Penetration do return Brake_Wall_Penetration{}
-		barrier := corner[3] - corner[1]
-		inward := linalg.normalize0([2]f32{barrier.y, -barrier.x})
+		corner := quad.corners
+		inward := barrier_inward(quad)
 		distance := linalg.dot(inward, at - corner[1])
 		thickness := linalg.dot(inward, corner[0] - corner[1])
 		return Brake_Wall_Contact {
@@ -239,4 +251,35 @@ find_brake_wall :: proc(quads: []Brake_Wall_Quad, point: [3]f32) -> Brake_Wall_H
 		}
 	}
 	return nil
+}
+
+// Departure: the original's walls were solid, braking the car to a stop before the barrier, and a penetration quad
+// only sent a signal. Ours are bounds the step reports; the host decides what follows (a respawn, the end of the
+// stage). The car's centre is what crosses.
+
+// The wall quad whose barrier edge a move crosses outward, seen from above.
+crossed_barrier :: proc(quads: []Brake_Wall_Quad, before, after: [3]f32) -> Maybe(int) {
+	for quad, index in quads {
+		if quad.kind != .Wall do continue
+		inward := barrier_inward(quad)
+		inside_before := linalg.dot(inward, before.xy - quad.corners[1])
+		inside_after := linalg.dot(inward, after.xy - quad.corners[1])
+		if inside_before <= 0 || inside_after > 0 do continue
+		crossing := linalg.lerp(before.xy, after.xy, inside_before / (inside_before - inside_after))
+		barrier := quad.corners[3] - quad.corners[1]
+		along := linalg.dot(crossing - quad.corners[1], barrier)
+		if along >= 0 && along <= linalg.dot(barrier, barrier) do return index
+	}
+	return nil
+}
+
+// The penetration quad a move ends in, when it started in none.
+entered_penetration :: proc(quads: []Brake_Wall_Quad, before, after: [3]f32) -> Maybe(int) {
+	entered: Maybe(int)
+	for quad, index in quads {
+		if quad.kind != .Penetration do continue
+		if quad_holds(quad, before.xy) do return nil
+		if entered == nil && quad_holds(quad, after.xy) do entered = index
+	}
+	return entered
 }

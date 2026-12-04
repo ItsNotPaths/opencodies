@@ -52,6 +52,30 @@ Sim :: struct {
 	shift: Gear_Change, // pressed, waiting for the next step to take it
 }
 
+// What the host hears from the sim; it decides what follows.
+Barrier_Crossed :: struct {
+	quad: int, // into Level.brake_walls, a wall the car's centre went out past
+}
+Penetration_Entered :: struct {
+	quad: int, // into Level.brake_walls
+}
+Event :: union {
+	Barrier_Crossed,
+	Penetration_Entered,
+}
+
+MOST_EVENTS :: 2 * MOST_STEPS // each step reports at most one of each
+Events :: struct {
+	list:  [MOST_EVENTS]Event,
+	count: int,
+}
+
+report :: proc(events: ^Events, event: Event) {
+	if events.count == MOST_EVENTS do return
+	events.list[events.count] = event
+	events.count += 1
+}
+
 STEP_TIME :: 0.007 // s, RBR's MaxTimeStep, about 143 steps a second
 MOST_STEPS :: 20 // a longer frame drops the time past them; the original had no cap and could fall ever further behind
 TICK_SLACK :: 0.0002 // s, a smaller carry is dropped
@@ -74,7 +98,7 @@ steps_for_frame :: proc(tick: ^Tick, frame_time: f64) -> int {
 }
 
 // (hole car-step :tags (physics world) :sev missing-system :needs (car-dataset level-load car collision damage stage)) the car does not move. Order per step: every body's pre-step; forces for all (the wheels hand theirs to the car, which the original did one step late), then each body integrates and runs its units; collision every 4th step over 4 steps' time, rewinding the bodies to each contact's time, impulses, then contact springs and push out, then the latch; the stage tick and respawn waits every step. Outputs for the dashboard, sound and replay: engine speed, gear, road speed, boost, coolant temperature, oil level, brakes, battery volts, engine running, steering feedback, distance driven (speed times step; the original summed speed per step with no step), stage time; lamps follow from the controls; ledger: ledger/step.txt
-step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) {
+step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) -> (events: Events) {
 	count := steps_for_frame(&sim.tick, f64(delta_time)) // once: a range bound is evaluated every pass
 	// a shift is one press, not a held control: one step takes it, even from a frame too short for a step
 	if _, kept := controls.gear.(Keep_Gear); !kept do sim.shift = controls.gear
@@ -82,7 +106,8 @@ step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) {
 		stepped := controls
 		stepped.gear = sim.shift
 		sim.shift = Keep_Gear{}
-		step_car(sim.car, sim.tyre, sim.level, sim.assists, &sim.car_state, stepped, STEP_TIME)
+		step_car(sim.car, sim.tyre, sim.level, sim.assists, &sim.car_state, stepped, STEP_TIME, &events)
 		sim.time += STEP_TIME
 	}
+	return
 }

@@ -102,6 +102,30 @@ penetration_wall_does_not_push :: proc(test: ^testing.T) {
 }
 
 @(test)
+only_going_out_past_a_wall_barrier_is_a_crossing :: proc(test: ^testing.T) {
+	quads := []sim.Brake_Wall_Quad{{corners = BRAKE_WALL_CORNERS, kind = .Water}, {corners = BRAKE_WALL_CORNERS}}
+	testing.expect_value(test, sim.crossed_barrier(quads, {5, 8, 0}, {5, 12, 0}), Maybe(int)(1))
+	// from the road side of the slab straight through, in one fast step
+	testing.expect_value(test, sim.crossed_barrier(quads, {5, -3, 0}, {6, 30, 0}), Maybe(int)(1))
+	testing.expect_value(test, sim.crossed_barrier(quads, {5, 12, 0}, {5, 8, 0}), nil)
+	testing.expect_value(test, sim.crossed_barrier(quads, {5, 2, 0}, {5, 9, 0}), nil)
+	// past the barrier edge's end
+	testing.expect_value(test, sim.crossed_barrier(quads, {12, 8, 0}, {12, 12, 0}), nil)
+	testing.expect_value(test, sim.crossed_barrier(quads, {5, 10, 0}, {5, 10, 0}), nil)
+}
+
+@(test)
+only_coming_into_a_penetration_quad_is_an_entry :: proc(test: ^testing.T) {
+	beside := [4][2]f32{{10, 0}, {10, 10}, {20, 0}, {20, 10}}
+	quads := []sim.Brake_Wall_Quad{{corners = BRAKE_WALL_CORNERS}, {corners = BRAKE_WALL_CORNERS, kind = .Penetration}, {corners = beside, kind = .Penetration}}
+	testing.expect_value(test, sim.entered_penetration(quads, {5, -2, 0}, {5, 2, 0}), Maybe(int)(1))
+	testing.expect_value(test, sim.entered_penetration(quads, {5, 2, 0}, {5, 4, 0}), nil)
+	// from one quad into the one beside it is still inside the bounds
+	testing.expect_value(test, sim.entered_penetration(quads, {9, 5, 0}, {11, 5, 0}), nil)
+	testing.expect_value(test, sim.entered_penetration(quads, {5, 4, 0}, {5, -2, 0}), nil)
+}
+
+@(test)
 stage_goes_after_the_countdown :: proc(test: ^testing.T) {
 	clock := sim.rest_stage_clock()
 	testing.expect_value(test, sim.tick_stage(STAGE_LINES, &clock, 0, sim.COUNTDOWN - 2, STAGE_STEP), nil)
