@@ -5,13 +5,26 @@ import "core:encoding/json"
 
 GLB_MOST_BYTES :: 256 << 20
 
-// What a reader needs of a glb's JSON to find its meshes' data.
+// What a reader needs of a glb's JSON to find its meshes' data, their textures and where they hang.
 Read_Gltf :: struct {
+	scenes:      []struct {
+		nodes: []int,
+	},
+	nodes:       []Read_Node,
 	meshes:      []struct {
 		name:       string,
-		primitives: []struct {
-			attributes: map[string]int,
+		primitives: []Read_Primitive,
+	},
+	materials:   []Read_Material,
+	textures:    []struct {
+		extensions: struct {
+			dds: Maybe(struct {
+					source: int,
+				}) `json:"MSFT_texture_dds"`,
 		},
+	},
+	images:      []struct {
+		uri: string,
 	},
 	accessors:   []struct {
 		bufferView:    int,
@@ -26,6 +39,43 @@ Read_Gltf :: struct {
 		byteLength: int,
 		byteStride: int, // 0 when not given: elements packed
 	},
+}
+
+Read_Node :: struct {
+	name:       string,
+	children:   []int,
+	mesh:       Maybe(int),
+	transform:  Maybe([16]f32) `json:"matrix"`, // column major
+	extensions: struct {
+		visibility: Maybe(struct {
+				visible: bool,
+			}) `json:"KHR_node_visibility"`,
+	},
+}
+
+Read_Primitive :: struct {
+	attributes: map[string]int,
+	indices:    Maybe(int),
+	material:   Maybe(int),
+}
+
+Read_Material :: struct {
+	pbrMetallicRoughness: struct {
+		baseColorTexture: Maybe(Read_Texture_Info),
+	},
+	alphaMode:            Maybe(string), // OPAQUE when none
+	alphaCutoff:          Maybe(f32), // 0.5 when none
+	doubleSided:          bool,
+	extras:               struct {
+		rbr: struct {
+			blend_texture: Maybe(Read_Texture_Info), // drawn over the base by its alpha times the vertex alpha
+		},
+	},
+}
+
+Read_Texture_Info :: struct {
+	index:    int,
+	texCoord: int,
 }
 
 Read_Error :: enum {
