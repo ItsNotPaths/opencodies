@@ -1,0 +1,207 @@
+package main
+
+import "core:math"
+import "core:math/linalg"
+
+// A car's model file (.sgc): a 23 byte sign, then records of a header length (12), type, kind, version and data
+// length, then the data. All little endian, plain copies. Render space as the stages': Y up, left handed, the car's
+// front at -z and its left at +x. Nodes name their parent by identifier, and a parent comes before its children.
+CAR_MODEL_SIGN :: "|-|3<|&3|-|()& 5<3|\\|3\x00"
+CAR_MODEL_MOST_BYTES :: 16 << 20
+CAR_MODEL_HEADER_BYTES :: 12
+
+Car_Node :: struct {
+	name:          string,
+	identifier:    u32,
+	parent:        Maybe(u32), // none: a root
+	object_offset: [4][4]f32, // row vectors; moves the node's own vertices into its frame, not its children
+	transform:     [4][4]f32, // row vectors, in the parent's frame
+	mesh:          Maybe(Car_Mesh),
+}
+
+Car_Mesh :: struct {
+	positions:  [][3]f32,
+	normals:    [][3]f32,
+	uvs:        Maybe([][2]f32),
+	triangles:  [][3]u16,
+	blocks:     []Face_Block,
+	deformable: bool, // carries the game's damage data, not read yet
+}
+
+// A run of a mesh's triangles drawn with one material.
+Face_Block :: struct {
+	material:       string,
+	first_triangle: int,
+	triangle_count: int,
+}
+
+@(private = "file")
+Car_Record :: enum {
+	Mesh,
+	Deformable_Mesh,
+	Camera,
+	Dummy,
+	Point,
+	Other,
+}
+
+@(private = "file")
+VERTEX_POSITION_NORMAL :: 0x1
+@(private = "file")
+VERTEX_UV :: 0x4
+@(private = "file")
+VERTEX_COLOUR :: 0x10
+@(private = "file")
+LEAST_FACE_BLOCK_BYTES :: 1 + 4 * 4
+@(private = "file")
+LEAST_SET_BYTES :: 4
+@(private = "file")
+SET_ENTRY_BYTES :: 8
+
+// (hole car-model-damage :tags asset :sev missing-system :needs (car-model-export)) a deformable mesh's damage data (its vertex sets and the bytes after them, its MorphChannel controllers) is skipped, so a car never dents; the pc_e_window_* meshes are drawn at rest though they may be the broken glass.
+read_car_model :: proc(data: []u8, allocator := context.allocator) -> (nodes: []Car_Node, error: Read_Error) {
+	if len(data) < len(CAR_MODEL_SIGN) || string(data[:len(CAR_MODEL_SIGN)]) != CAR_MODEL_SIGN do return nil, .Bad_Layout
+	list := make([dynamic]Car_Node, allocator)
+	known := make(map[u32]bool, context.temp_allocator)
+	at := len(CAR_MODEL_SIGN)
+	for at < len(data) {
+		cursor := Cursor{data, at, len(data), false}
+		header := take_u32(&cursor)
+		type, kind := take_u32(&cursor), take_u32(&cursor)
+		take_u32(&cursor) // version
+		length := int(take_u32(&cursor))
+		if cursor.failed || header != CAR_MODEL_HEADER_BYTES || !inside(data, cursor.at, length) do return nil, .Bad_Layout
+		cursor.end = cursor.at + length
+		at = cursor.end
+		record := car_record(type, kind)
+		if record == .Other do continue
+		node := take_car_node(&cursor, record, allocator) or_return
+		if parent, has := node.parent.?; has && !known[parent] do return nil, .Bad_Layout
+		if known[node.identifier] do return nil, .Bad_Layout
+		known[node.identifier] = true
+		append(&list, node)
+	}
+	return list[:], .None
+}
+
+@(private = "file")
+car_record :: proc(type, kind: u32) -> Car_Record {
+	switch type {
+	case 0:
+		if kind == 1 do return .Mesh
+		if kind == 3 do return .Deformable_Mesh
+	case 2:
+		if kind == 0x0b do return .Camera
+	case 3:
+		if kind == 0x0d do return .Dummy
+	case 0x16:
+		if kind == 0 do return .Point
+	}
+	return .Other
+}
+
+@(private = "file")
+take_car_node :: proc(cursor: ^Cursor, record: Car_Record, allocator := context.allocator) -> (node: Car_Node, error: Read_Error) {
+	node.name = take_name(cursor, allocator)
+	node.identifier = take_u32(cursor)
+	if parent := take_u32(cursor); parent != max(u32) do node.parent = parent
+	node.object_offset = take_object_offset(cursor)
+	if record == .Camera do take_bytes(cursor, 3 * 4) // near, an unknown 1, field of view
+	node.transform = take_file_transform(cursor)
+	if cursor.failed do return {}, .Bad_Layout
+	if record == .Mesh || record == .Deformable_Mesh {
+		mesh := take_car_mesh(cursor, allocator) or_return
+		mesh.deformable = record == .Deformable_Mesh
+		node.mesh = mesh
+	}
+	if cursor.failed do return {}, .Bad_Layout
+	return node, .None
+}
+
+// Position, rotation angle and axis, scale, the scale's frame angle and axis, as the game composed them:
+// inverse(frame) * scale * frame * rotation * translation, row vectors.
+@(private = "file")
+take_object_offset :: proc(cursor: ^Cursor) -> [4][4]f32 {
+	position := take_vector(cursor)
+	angle := take_f32(cursor)
+	axis := take_vector(cursor)
+	scale := take_vector(cursor)
+	frame_angle := take_f32(cursor)
+	frame_axis := take_vector(cursor)
+
+	frame := axis_rotation(frame_angle, frame_axis)
+	columns := linalg.matrix4_translate_f32(position) * axis_rotation(angle, axis) * frame * linalg.matrix4_scale_f32(scale) * linalg.transpose(frame)
+	return transmute([4][4]f32)columns // column major storage of the column vector form: the row vector form's rows
+}
+
+// From the quaternion (axis sin(angle / 2), cos(angle / 2)) the game built; the axis is taken as stored.
+@(private = "file")
+axis_rotation :: proc(angle: f32, axis: [3]f32) -> matrix[4, 4]f32 {
+	half := 0.5 * angle
+	sine := math.sin(half)
+	return linalg.matrix4_from_quaternion_f32(quaternion(w = math.cos(half), x = axis.x * sine, y = axis.y * sine, z = axis.z * sine))
+}
+
+// Twelve floats in three groups of four: group g holds component g of the x, y and z axis rows and the translation.
+@(private = "file")
+take_file_transform :: proc(cursor: ^Cursor) -> (rows: [4][4]f32) {
+	for component in 0 ..< 3 do for row in 0 ..< 4 do rows[row][component] = take_f32(cursor)
+	rows[3][3] = 1
+	return
+}
+
+@(private = "file")
+take_car_mesh :: proc(cursor: ^Cursor, allocator := context.allocator) -> (mesh: Car_Mesh, error: Read_Error) {
+	take_bytes(cursor, 6 * 4) // bounds
+	count := int(take_u32(cursor))
+	flags := take_u32(cursor)
+	if flags & VERTEX_POSITION_NORMAL == 0 do return {}, .Unsupported
+	if !fits(cursor, count, 24) do return {}, .Bad_Layout
+	mesh.positions = make([][3]f32, count, allocator)
+	mesh.normals = make([][3]f32, count, allocator)
+	for index in 0 ..< count {
+		mesh.positions[index] = take_vector(cursor)
+		mesh.normals[index] = take_vector(cursor)
+	}
+	if flags & VERTEX_UV != 0 {
+		if !fits(cursor, count, 8) do return {}, .Bad_Layout
+		uvs := make([][2]f32, count, allocator)
+		for &uv in uvs do uv = {take_f32(cursor), take_f32(cursor)}
+		mesh.uvs = uvs
+	}
+	if flags & VERTEX_COLOUR != 0 do take_bytes(cursor, 4 * count) // all white in every shipped car
+
+	triangle_count := int(take_u32(cursor))
+	if !fits(cursor, triangle_count, 6) do return {}, .Bad_Layout
+	mesh.triangles = make([][3]u16, triangle_count, allocator)
+	for &triangle in mesh.triangles {
+		for &corner in triangle {
+			bytes := take_bytes(cursor, 2)
+			corner = word16(bytes, 0)
+			if int(corner) >= count do return {}, .Bad_Layout
+		}
+	}
+
+	block_count := int(take_u32(cursor))
+	if !fits(cursor, block_count, LEAST_FACE_BLOCK_BYTES) do return {}, .Bad_Layout
+	mesh.blocks = make([]Face_Block, block_count, allocator)
+	for &block in mesh.blocks {
+		block.material = take_name(cursor, allocator)
+		block.triangle_count = int(take_u32(cursor))
+		take_u32(cursor) // first vertex
+		take_u32(cursor) // vertex count
+		first_index := int(take_u32(cursor))
+		block.first_triangle = first_index / 3
+		if first_index % 3 != 0 || block.first_triangle > triangle_count || block.triangle_count > triangle_count - block.first_triangle do return {}, .Bad_Layout
+	}
+
+	set_count := int(take_u32(cursor))
+	if !fits(cursor, set_count, LEAST_SET_BYTES) do return {}, .Bad_Layout
+	for _ in 0 ..< set_count {
+		entries := int(take_u32(cursor))
+		if !fits(cursor, entries, SET_ENTRY_BYTES) do return {}, .Bad_Layout
+		take_bytes(cursor, SET_ENTRY_BYTES * entries)
+	}
+	if cursor.failed do return {}, .Bad_Layout
+	return mesh, .None
+}

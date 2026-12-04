@@ -154,12 +154,10 @@ cloud_file :: proc() -> []u8 {
 	return data[:]
 }
 
-@(private = "file")
 write_test_file :: proc(test: ^testing.T, path: string, data: []u8) {
 	testing.expectf(test, os.write_entire_file(path, data) == nil, "could not write %s", path)
 }
 
-@(private = "file")
 read_output_glb :: proc(test: ^testing.T, path: string) -> (document: json.Object, binary: []u8, parsed: gltf.Read_Gltf) {
 	data, read_error := os.read_entire_file_from_path(path, context.temp_allocator)
 	if !testing.expectf(test, read_error == nil, "no %s", path) do return
@@ -179,7 +177,6 @@ first_primitive :: proc(document: json.Object, name: string) -> (json.Object, bo
 	return nil, false
 }
 
-@(private = "file")
 accessor_values :: proc($T: typeid, test: ^testing.T, parsed: gltf.Read_Gltf, binary: []u8, index: json.Value, component_type: int, type: string) -> []T {
 	number, is_number := index.(json.Float)
 	if !testing.expectf(test, is_number, "no accessor: %v", index) do return nil

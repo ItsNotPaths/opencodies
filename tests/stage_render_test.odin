@@ -318,7 +318,6 @@ put32 :: proc(data: ^[dynamic]u8, value: u32) {
 	append(data, ..bytes[:])
 }
 
-@(private = "file")
 put_word :: proc(data: []u8, at: int, value: u32) {
 	endian.unchecked_put_u32le(data[at:], value)
 }
