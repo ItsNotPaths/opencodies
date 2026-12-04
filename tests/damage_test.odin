@@ -45,13 +45,19 @@ damage_table :: proc() -> ^sim.Damage_Table {
 	return table
 }
 
+// One hit on a fresh damage state at a setting.
+hit_at_setting :: proc(table: ^sim.Damage_Table, mode: sim.Damage_Mode, damaged: ^Damaged, part_zone, body_zone: u8, impulse: f32) -> sim.Damage_State {
+	state := sim.rest_damage(mode)
+	sim.report_hit(table^, &state, targets_of(damaged), part_zone, body_zone, impulse)
+	return state
+}
+
 @(test)
 damage_off_does_nothing :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
 	car := sound_car()
-	state: sim.Damage_State
-	sim.report_hit(table, .Off, &state, targets_of(&car), 6, 1, 50000)
+	state := hit_at_setting(table, .Off, &car, 6, 1, 50000)
 	testing.expect_value(test, car, sound_car())
 	testing.expect_value(test, state.dents[1], 0)
 }
@@ -60,15 +66,14 @@ damage_off_does_nothing :: proc(test: ^testing.T) {
 hit_past_the_threshold_sets_off_the_part :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	car := sound_car()
-	sim.report_hit(table, .Full, &state, targets_of(&car), 6, nil, 1500)
+	hit_at_setting(table, .Full, &car, 6, 0, 1500)
 	testing.expect_value(test, car, sound_car())
 
-	sim.report_hit(table, .Full, &state, targets_of(&car), 6, nil, 2500)
+	hit_at_setting(table, .Full, &car, 6, 0, 2500)
 	testing.expect(test, car.engine.radiator_hole > 0 && car.engine.radiator_hole < 0.2)
 	testing.expect(test, car.drivetrain.brakes)
-	sim.report_hit(table, .Full, &state, targets_of(&car), 6, nil, 4000)
+	hit_at_setting(table, .Full, &car, 6, 0, 4000)
 	testing.expect(test, !car.drivetrain.brakes)
 }
 
@@ -76,10 +81,9 @@ hit_past_the_threshold_sets_off_the_part :: proc(test: ^testing.T) {
 light_damage_spares_the_mechanicals :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	car := sound_car()
-	sim.report_hit(table, .Light, &state, targets_of(&car), 6, nil, 50000)
-	sim.report_hit(table, .Light, &state, targets_of(&car), 7, nil, 50000)
+	hit_at_setting(table, .Light, &car, 6, 0, 50000)
+	hit_at_setting(table, .Light, &car, 7, 0, 50000)
 	testing.expect_value(test, car.engine.radiator_hole, 0)
 	testing.expect(test, car.drivetrain.starter)
 	testing.expect(test, !car.drivetrain.brakes)
@@ -89,10 +93,9 @@ light_damage_spares_the_mechanicals :: proc(test: ^testing.T) {
 radiator_hole_has_a_most_per_setting :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	medium, full := sound_car(), sound_car()
-	sim.report_hit(table, .Medium, &state, targets_of(&medium), 6, nil, 50000)
-	sim.report_hit(table, .Full, &state, targets_of(&full), 6, nil, 50000)
+	hit_at_setting(table, .Medium, &medium, 6, 0, 50000)
+	hit_at_setting(table, .Full, &full, 6, 0, 50000)
 	testing.expect_value(test, medium.engine.radiator_hole, 0.6)
 	testing.expect_value(test, full.engine.radiator_hole, 0.9)
 }
@@ -101,10 +104,9 @@ radiator_hole_has_a_most_per_setting :: proc(test: ^testing.T) {
 body_zone_reaches_other_parts_and_dents_its_neighbours :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	car := sound_car()
 	// half of 4900 reaches zone 6: past its radiator threshold, short of its brakes
-	sim.report_hit(table, .Full, &state, targets_of(&car), nil, 1, 4900)
+	state := hit_at_setting(table, .Full, &car, 0, 1, 4900)
 	testing.expect(test, car.engine.radiator_hole > 0)
 	testing.expect(test, car.drivetrain.brakes)
 	testing.expect_value(test, state.dents[1], 1)
@@ -116,10 +118,9 @@ body_zone_reaches_other_parts_and_dents_its_neighbours :: proc(test: ^testing.T)
 hard_hit_sets_the_engine_on_fire :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	medium, full := sound_car(), sound_car()
-	sim.report_hit(table, .Medium, &state, targets_of(&medium), nil, 1, 20000)
-	sim.report_hit(table, .Full, &state, targets_of(&full), nil, 1, 20000)
+	hit_at_setting(table, .Medium, &medium, 0, 1, 20000)
+	hit_at_setting(table, .Full, &full, 0, 1, 20000)
 	testing.expect(test, medium.engine.cylinders[0].spark && medium.drivetrain.starter)
 	for cylinder in full.engine.cylinders do testing.expect(test, !cylinder.spark)
 	testing.expect(test, !full.drivetrain.starter)
@@ -129,10 +130,22 @@ hard_hit_sets_the_engine_on_fire :: proc(test: ^testing.T) {
 gears_wear_down_to_a_least_per_setting :: proc(test: ^testing.T) {
 	table := damage_table()
 	defer free(table)
-	state: sim.Damage_State
 	medium, full := sound_car(), sound_car()
-	sim.report_hit(table, .Medium, &state, targets_of(&medium), 8, nil, 50000)
-	sim.report_hit(table, .Full, &state, targets_of(&full), 8, nil, 50000)
+	hit_at_setting(table, .Medium, &medium, 8, 0, 50000)
+	hit_at_setting(table, .Full, &full, 8, 0, 50000)
 	testing.expect_value(test, medium.drivetrain.gears, 0.4)
 	testing.expect_value(test, full.drivetrain.gears, 0)
+}
+
+// A hit on cells no part is painted in still runs the fire check, with zone 0's share.
+@(test)
+unpainted_hit_can_still_set_the_engine_on_fire :: proc(test: ^testing.T) {
+	table := damage_table()
+	defer free(table)
+	table[0].fire_share = 0.5
+	glancing, hard := sound_car(), sound_car()
+	hit_at_setting(table, .Full, &glancing, 0, 0, 20000)
+	hit_at_setting(table, .Full, &hard, 0, 0, 23000)
+	testing.expect(test, glancing.engine.cylinders[0].spark)
+	for cylinder in hard.engine.cylinders do testing.expect(test, !cylinder.spark)
 }

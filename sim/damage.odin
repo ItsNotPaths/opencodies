@@ -97,8 +97,14 @@ Damage_Zone :: struct {
 Damage_Table :: [256]Damage_Zone
 
 Damage_State :: struct {
+	mode:  Damage_Mode, // the game's setting, fixed for the run
 	dents: [256]f32, // 0 to 1, how bent each zone of the body looks
 	seed:  u32,
+}
+
+// An undamaged car; the original's reset started its draws at 1.
+rest_damage :: proc(mode: Damage_Mode) -> Damage_State {
+	return {mode = mode, seed = 1}
 }
 
 Damage_Targets :: struct {
@@ -115,24 +121,21 @@ CLUTCH_DAMAGED :: 0.3
 
 // One hit on the body, with the impulse of the collision, N s.
 report_hit :: proc(
-	table: ^Damage_Table,
-	mode: Damage_Mode,
+	table: Damage_Table,
 	state: ^Damage_State,
 	targets: Damage_Targets,
-	part_zone, body_zone: Maybe(u8),
+	part_zone, body_zone: u8,
 	impulse: f32,
 ) {
-	if mode == .Off do return
-	setting := DAMAGE_SETTINGS[mode]
+	if state.mode == .Off do return
+	setting := DAMAGE_SETTINGS[state.mode]
 	strength := setting.hit_scale * impulse
-	if part, struck := part_zone.?; struck do set_off(&table[part], setting, state, targets, strength)
-	body, struck := body_zone.?
-	if !struck do return
-	zone := &table[body]
+	set_off(table[part_zone], setting, state, targets, strength)
+	zone := table[body_zone]
 	// the original stopped denting the neighbours at the first one it raised
-	dent(state, body, zone.dent_scale * impulse)
+	dent(state, body_zone, zone.dent_scale * impulse)
 	for link in zone.spreads[:zone.spread_count] do dent(state, link.zone, link.weight * zone.dent_scale * impulse)
-	for link in zone.reaches[:zone.reach_count] do set_off(&table[link.zone], setting, state, targets, link.weight * strength)
+	for link in zone.reaches[:zone.reach_count] do set_off(table[link.zone], setting, state, targets, link.weight * strength)
 	if setting.engine_fire && zone.fire_share * strength > ENGINE_FIRE_IMPULSE {
 		for &cylinder in targets.engine.cylinders do cylinder.spark = false
 		targets.drivetrain.starter = false
@@ -143,8 +146,9 @@ dent :: proc(state: ^Damage_State, zone: u8, amount: f32) {
 	state.dents[zone] = max(state.dents[zone], min(amount, 1))
 }
 
-set_off :: proc(zone: ^Damage_Zone, setting: Damage_Setting, state: ^Damage_State, targets: Damage_Targets, strength: f32) {
-	for entry in zone.entries[:zone.entry_count] {
+set_off :: proc(zone: Damage_Zone, setting: Damage_Setting, state: ^Damage_State, targets: Damage_Targets, strength: f32) {
+	entries := zone.entries
+	for entry in entries[:zone.entry_count] {
 		hit := strength * (1 - HIT_SCATTER + 2 * HIT_SCATTER * next_random(&state.seed))
 		apply_damage(entry, setting, targets, hit)
 	}

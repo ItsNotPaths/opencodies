@@ -35,7 +35,7 @@ pose_of :: proc(state: Body_State) -> Body_Pose {
 	return {state.position, state.orientation}
 }
 
-// (hole car-hull :tags (physics vehicle) :sev unchecked :needs (car-step level-load)) the body's hull against the ground every 4th step: swept points, sunk points, ridge edges, the centre fallback; springs and push out. Not yet: the contacts' damage zones and damage, brake walls, other bodies and props, and the part hulls (doors, bonnet, exhaust, bumpers, wing) which do not import
+// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull against the ground every 4th step: swept points, sunk points, ridge edges, the centre fallback; springs and push out; each impulse damages the car at the hull's zones there. Not yet: brake walls, other bodies and props, and the part hulls (doors, bonnet, exhaust, bumpers, wing) which do not import
 collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
 	body := &state.body
 	if len(car.hull.points) == 0 do return
@@ -49,7 +49,10 @@ collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
 		first := f32(1)
 		for contact in swept.items[:swept.count] do first = min(first, contact.fraction)
 		rewind(body, state.latch, first)
-		for contact in swept.items[:swept.count] do if contact.fraction - IMPULSE_WINDOW <= first do impact_with_world(car.body, body, contact.point, contact.normal, contact.material)
+		for contact in swept.items[:swept.count] {
+			if contact.fraction - IMPULSE_WINDOW > first do continue
+			hit(car, state, contact.point, impact_with_world(car.body, body, contact.point, contact.normal, contact.material))
+		}
 		move_on(body, (1 - first) * COLLISION_EVERY * STEP_TIME)
 	}
 
@@ -71,8 +74,17 @@ collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
 		state.spring_count += 1
 	}
 	push_out(body, pushes[:push_count])
-	for contact in sunk.items[:sunk.count] do impact_with_world(car.body, body, contact.point, contact.normal, contact.material)
+	for contact in sunk.items[:sunk.count] do hit(car, state, contact.point, impact_with_world(car.body, body, contact.point, contact.normal, contact.material))
 	state.latch = pose_of(body^)
+}
+
+// An impulse on the body damages the car at the zones of the hull it struck; contacts that only touched do nothing.
+@(private = "file")
+hit :: proc(car: Car, state: ^Car_State, point: [3]f32, impulse: f32) {
+	if impulse <= 0 do return
+	part_zone, body_zone := hull_zones_at(car.hull, unplace(pose_of(state.body), point))
+	targets := Damage_Targets{&state.engine_health, &state.drivetrain_health, &state.corners, &state.hinges, &state.mounts}
+	report_hit(car.damage, &state.damage, targets, part_zone, body_zone, impulse)
 }
 
 // Hull points past the ground seen from the hull's centre; for each edge that runs into the ground and out again

@@ -53,7 +53,7 @@ car_settles_drives_and_stops_on_flat_gravel :: proc(test: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	car, tyre, built := built_xsara(test)
 	if !built do return
-	state := sim.rest_car(car^, {0, 0, 0.6}, 1)
+	state := sim.rest_car(car^, .Full, {0, 0, 0.6}, 1)
 
 	drive(car, tyre, &state, {}, 4.5) // through the start hold
 	body := state.body

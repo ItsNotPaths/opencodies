@@ -49,7 +49,7 @@ hull_problem :: proc(hull: sim.Hull) -> string {
 	zones, has_zones := hull.zones.?
 	if !has_zones do return ""
 	if len(zones.point_uvs) != len(hull.points) || len(zones.triangle_uvs) != len(hull.triangles) || len(zones.edge_uvs) != len(hull.edges) do return "zone uvs do not match the hull"
-	for zone_map in zones.maps do if zone_map.width <= 0 || len(zone_map.cells) != zone_map.width * zone_map.width do return "a zone map is not width by width"
+	for zone_map in ([2]sim.Zone_Map{zones.body_map, zones.part_map}) do if zone_map.width <= 0 || len(zone_map.cells) != zone_map.width * zone_map.width do return "a zone map is not width by width"
 	return ""
 }
 

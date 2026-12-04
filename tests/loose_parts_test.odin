@@ -75,26 +75,25 @@ parts_table :: proc() -> ^sim.Damage_Table {
 hits_free_tear_and_shake_loose_the_parts :: proc(test: ^testing.T) {
 	table := parts_table()
 	defer free(table)
-	state: sim.Damage_State
 	car := sound_car()
-	sim.report_hit(table, .Full, &state, targets_of(&car), 9, nil, 10000)
+	hit_at_setting(table, .Full, &car, 9, 0, 10000)
 	testing.expect_value(test, car.hinges[.Door_Left].phase, sim.Hinge_Phase.Swinging)
-	sim.report_hit(table, .Full, &state, targets_of(&car), 9, nil, 30000)
+	hit_at_setting(table, .Full, &car, 9, 0, 30000)
 	testing.expect_value(test, car.hinges[.Door_Left].phase, sim.Hinge_Phase.Torn_Off)
 
 	// light damage scales the hit to 1000, but a mount feels all 5000
-	sim.report_hit(table, .Light, &state, targets_of(&car), 11, nil, 5000)
+	hit_at_setting(table, .Light, &car, 11, 0, 5000)
 	testing.expect_value(test, car.mounts[.Front_Bumper].phase, sim.Mount_Phase.Loose)
-	sim.report_hit(table, .Light, &state, targets_of(&car), 11, nil, 5000)
+	hit_at_setting(table, .Light, &car, 11, 0, 5000)
 	testing.expect_value(test, car.mounts[.Front_Bumper].phase, sim.Mount_Phase.Gone)
 
-	sim.report_hit(table, .Light, &state, targets_of(&car), 10, nil, 50000)
+	hit_at_setting(table, .Light, &car, 10, 0, 50000)
 	testing.expect_value(test, car.hinges[.Bonnet].phase, sim.Hinge_Phase.Latched)
-	sim.report_hit(table, .Medium, &state, targets_of(&car), 10, nil, 50000)
+	hit_at_setting(table, .Medium, &car, 10, 0, 50000)
 	testing.expect_value(test, car.hinges[.Bonnet].phase, sim.Hinge_Phase.Swinging)
 
 	knocked := sound_car()
-	sim.report_hit(table, .Full, &state, targets_of(&knocked), 11, nil, 9000)
+	hit_at_setting(table, .Full, &knocked, 11, 0, 9000)
 	testing.expect_value(test, knocked.mounts[.Front_Bumper].phase, sim.Mount_Phase.Gone)
 }
 

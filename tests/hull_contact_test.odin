@@ -34,7 +34,7 @@ drop :: proc(test: ^testing.T, height, speed: f32, orientation: quaternion128, s
 	hull, problem := importer.import_hull({cube_hull()}, {0.5, 0, 2}, context.temp_allocator) // centred on the body
 	testing.expect_value(test, problem, "")
 	car.hull = hull
-	state = sim.rest_car(car^, {0, 0, height}, orientation)
+	state = sim.rest_car(car^, .Full, {0, 0, height}, orientation)
 	state.recovery.phase = sim.Driving{}
 	state.body.velocity = {0, 0, -speed}
 	state.steps = steps_before
@@ -69,7 +69,7 @@ wheel_with_its_hub_under_the_ground_stays_a_number :: proc(test: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	car, tyre, built := built_xsara(test)
 	if !built do return
-	state := sim.rest_car(car^, {0, 0, -0.43}, 1) // the hubs 0.6 m under flat gravel
+	state := sim.rest_car(car^, .Full, {0, 0, -0.43}, 1) // the hubs 0.6 m under flat gravel
 	state.recovery.phase = sim.Driving{}
 	drive(car, tyre, &state, {}, sim.STEP_TIME)
 	body := state.body
@@ -84,8 +84,31 @@ car_on_its_side_is_not_thrown_up_by_its_tyres :: proc(test: ^testing.T) {
 	car, tyre, built := built_xsara(test)
 	if !built do return
 	roll := f32(82) * math.PI / 180 // left side down
-	state := sim.rest_car(car^, {0, 0, 0.86}, quaternion(w = math.cos(roll / 2), x = 0, y = math.sin(roll / 2), z = 0)) // left hubs 0.1 m up
+	state := sim.rest_car(car^, .Full, {0, 0, 0.86}, quaternion(w = math.cos(roll / 2), x = 0, y = math.sin(roll / 2), z = 0)) // left hubs 0.1 m up
 	state.recovery.phase = sim.Driving{}
 	drive(car, tyre, &state, {}, 0.05)
 	testing.expectf(test, state.body.velocity.z < 0.5, "thrown up at %v m/s", state.body.velocity.z)
+}
+
+// Roof down onto the gravel at 8 m/s: the cube's faces are body zone 9 and part zones 1 to 4, whose brakes give at
+// any real hit.
+@(test)
+hard_landing_damages_the_car_unless_damage_is_off :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	car, tyre, built := built_xsara(test)
+	if !built do return
+	hull, problem := importer.import_hull({cube_hull()}, {0.5, 0, 2}, context.temp_allocator)
+	if !testing.expect_value(test, problem, "") do return
+	car.hull = hull
+	car.damage[9].dent_scale = 0.0005
+	for zone in 1 ..= 4 do car.damage[zone] = {entries = {0 = {effect = .Brakes, threshold = 100}}, entry_count = 1}
+	roof_down := quaternion128(quaternion(w = 0, x = 0, y = 1, z = 0))
+	for mode in ([]sim.Damage_Mode{.Full, .Off}) {
+		state := sim.rest_car(car^, mode, {0, 0, 1.5}, roof_down)
+		state.recovery.phase = sim.Driving{}
+		state.body.velocity = {0, 0, -8}
+		drive(car, tyre, &state, {}, 0.5)
+		testing.expectf(test, (state.damage.dents[9] > 0) == (mode != .Off), "%v: dent %v", mode, state.damage.dents[9])
+		testing.expectf(test, state.drivetrain_health.brakes == (mode == .Off), "%v: brakes %v", mode, state.drivetrain_health.brakes)
+	}
 }

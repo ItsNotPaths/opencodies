@@ -62,7 +62,7 @@ hull_imports_as_the_exe_built_it :: proc(test: ^testing.T) {
 		if point == int(last[0]) || point == int(last[1]) || point == int(last[2]) do continue
 		testing.expect_value(test, zones.point_uvs[point], [2]u8{127, 127})
 	}
-	testing.expect_value(test, zones.maps[1].width, 2)
+	testing.expect_value(test, zones.part_map.width, 2)
 }
 
 // The exe skipped such hulls: they would not collide.
@@ -102,6 +102,26 @@ hulls_equal :: proc(left, right: sim.Hull) -> bool {
 	right_zones, right_has := right.zones.?
 	if left_has != right_has do return false
 	if !left_has do return true
-	for zone_map, index in left_zones.maps do if zone_map.width != right_zones.maps[index].width || !slice.equal(zone_map.cells, right_zones.maps[index].cells) do return false
+	zone_maps_equal :: proc(left, right: sim.Zone_Map) -> bool {return left.width == right.width && slice.equal(left.cells, right.cells)}
+	if !zone_maps_equal(left_zones.body_map, right_zones.body_map) || !zone_maps_equal(left_zones.part_map, right_zones.part_map) do return false
 	return slice.equal(left_zones.point_uvs, right_zones.point_uvs) && slice.equal(left_zones.triangle_uvs, right_zones.triangle_uvs) && slice.equal(left_zones.edge_uvs, right_zones.edge_uvs)
+}
+
+// The cube centred on the car's centre: every face on uv 127/256 of each map, but the last face (on top, where y > x),
+// on (65, 253)/256.
+@(test)
+hit_takes_the_zones_of_the_face_it_struck :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	hull, problem := importer.import_hull({cube_hull()}, {0.5, 0, 2}, context.temp_allocator)
+	if !testing.expect_value(test, problem, "") do return
+	part, body := sim.hull_zones_at(hull, {1, 0.3, 0.2})
+	testing.expect_value(test, part, 1)
+	testing.expect_value(test, body, 9)
+	part, body = sim.hull_zones_at(hull, {-0.5, 0.5, 1})
+	testing.expect_value(test, part, 3) // the part map's second row, first column
+	testing.expect_value(test, body, 9)
+	part, body = sim.hull_zones_at(hull, {0, 0, 0})
+	// no face met: zone 0, as the cells no part is painted in
+	testing.expect_value(test, part, 0)
+	testing.expect_value(test, body, 0)
 }

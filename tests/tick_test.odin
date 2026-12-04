@@ -37,7 +37,7 @@ step_keeps_world_time_with_uneven_frames :: proc(test: ^testing.T) {
 		surface_maps = FLAT_SURFACE_MAPS[:],
 		materials    = FLAT_MATERIALS[:],
 	}
-	world.car_state = sim.rest_car(car^, {0, 0, 0.6}, 1)
+	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.6}, 1)
 	frames := [?]f32{0.0083, 0.0121, 0.0094, 0.0140, 0.0072, 0.0105}
 	wall: f64
 	for index in 0 ..< 600 {

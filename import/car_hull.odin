@@ -76,11 +76,12 @@ build_hull :: proc(node: Car_Node, data: Car_Hull, centre_of_gravity: [3]f32, al
 	surface, has_surface := data.surface.?
 	maps, has_maps := data.zone_maps.?
 	if !has_surface || !has_maps do return hull, ""
-	coarse, has_coarse := maps[0].cells.?
-	fine, has_fine := maps[1].cells.?
-	if !has_coarse || !has_fine do return hull, ""
+	body, has_body := maps[0].cells.?
+	part, has_part := maps[1].cells.?
+	if !has_body || !has_part do return hull, ""
 	zones := sim.Hull_Zones {
-		maps         = {{maps[0].width, clone_bytes(coarse, allocator)}, {maps[1].width, clone_bytes(fine, allocator)}},
+		body_map     = {maps[0].width, clone_bytes(body, allocator)},
+		part_map     = {maps[1].width, clone_bytes(part, allocator)},
 		point_uvs    = make([][2]u8, len(hull.points), allocator),
 		triangle_uvs = make([][3][2]u8, len(hull.triangles), allocator),
 		edge_uvs     = make([][2][2]u8, len(hull.edges), allocator),

@@ -3,7 +3,7 @@ package sim
 import "core:math"
 import "core:math/linalg"
 
-// (hole loose-parts :tags (physics vehicle) :sev unchecked :needs (rigid-body collision)) doors, bonnet and exhaust swinging on their hinges, bumpers and wing wobbling on their mounts, ported; they push nothing back on the car; a part torn off becomes a free body in the world (car-step); the contacts a part takes while on the car, and the impulse that tears a door off, are not traced; ledger: ledger/loose_parts.txt
+// (hole loose-parts :tags (physics vehicle) :sev unchecked :needs (rigid-body collision)) doors, bonnet and exhaust swinging on their hinges, bumpers and wing wobbling on their mounts, ported, run each step after the body; they push nothing back on the car; a part torn off waits on loose-part-bodies; the contacts a part takes while on the car, and the impulse that tears a door off, are not traced; ledger: ledger/loose_parts.txt
 
 Hinged_Part :: enum {
 	Door_Left,

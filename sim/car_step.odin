@@ -15,6 +15,9 @@ Car_State :: struct {
 	control:           Control_Unit_State,
 	engine:            Engine_State,
 	engine_health:     Engine_Health,
+	damage:            Damage_State,
+	hinges:            [Hinged_Part]Hinge_State,
+	mounts:            [Mounted_Part]Mount_State,
 	recovery:          Recovery_State,
 	progress:          f32, // along the route spline, as nearest_progress counts it
 	steps:             u32, // since the start; the hull meets the ground on every COLLISION_EVERY-th
@@ -35,8 +38,8 @@ GROUND_SEARCH_REACH :: 1.0
 // wheel lowers it
 RIM_FLOOR :: 0.2
 
-// A sound car standing at a place, engine idling, in the start hold.
-rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (state: Car_State) {
+// A sound car standing at a place, engine idling, in the start hold, under the game's damage setting.
+rest_car :: proc(car: Car, damage_mode: Damage_Mode, position: [3]f32, orientation: quaternion128) -> (state: Car_State) {
 	state.body = {position = position, orientation = orientation}
 	state.latch = pose_of(state.body)
 	for &wheel, corner in state.wheels {
@@ -49,7 +52,14 @@ rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (sta
 	state.drivetrain = {engine_speed = IDLE_SPEED, gear = Neutral{}}
 	state.drivetrain_health = {clutch = 1, brakes = true, starter = true, battery = 1, gears = 1}
 	state.engine = rest_engine(car.engine, 0, 1)
-	state.engine_health = {cylinders = {{spark = true}, {spark = true}, {spark = true}, {spark = true}}, oil_pump = 1, coolant_flows = true}
+	state.engine_health = {
+		cylinders       = {{spark = true}, {spark = true}, {spark = true}, {spark = true}},
+		oil_pump        = 1,
+		coolant_flows   = true,
+		cylinders_break = DAMAGE_SETTINGS[damage_mode].cylinders_break,
+	}
+	state.damage = rest_damage(damage_mode)
+	for &hinge, part in state.hinges do hinge = rest_hinge(car.hinges[part])
 	rest_engine_health(car.engine, &state.engine)
 	state.recovery = rest_recovery()
 	return
@@ -57,8 +67,8 @@ rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (sta
 
 // One step of the car in the order read from the original: the controls through the start hold, the steering
 // and the control unit; the engine; the drivetrain against the tyres' hold of the last step; each wheel on the
-// ground; then the air, the contact springs and the body; on every 4th step the hull against the ground. The
-// wheels' forces reach the body in the same step.
+// ground; then the air, the contact springs and the body; the loose parts; on every 4th step the hull against the
+// ground, whose hits damage the car. The wheels' forces reach the body in the same step.
 step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^Car_State, controls: Controls, step: f32) {
 	state.steps += 1
 	// the respawn's wait runs every step; a car waiting frozen does not move
@@ -103,7 +113,7 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 			drive_torque       = sense * spin_up[corner],
 			car_spin           = linalg.quaternion_mul_vector3(to_car, body.angular_velocity),
 			anti_roll          = bars[corner],
-			damage_sensitivity = 1,
+			damage_sensitivity = DAMAGE_SETTINGS[state.damage.mode].damper_sensitivity,
 		}
 		output := update_wheel(wheel, tyre, &wheel_state, pose, wheel_contact(level, tyre, body^, pose, wheel_state), input, step)
 		force += linalg.quaternion_mul_vector3(to_world, output.force)
@@ -125,6 +135,9 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 	hold_still(body)
 	move(body, step)
 	measure_accelerations(body, step)
+	for &hinge, part in state.hinges do step_hinge(car.hinges[part], &hinge, body^, step)
+	for &mount, part in state.mounts do step_mount(car.mounts[part], &mount, body^, step)
+	// (hole loose-part-bodies :tags (physics vehicle) :sev missing-system :needs (loose-parts car-hull)) a part torn off or gone only stops moving with the car; the original made it a free body of its own (the car's centre velocity and spin, 20 kg a door, 5 kg the rest, unit inertia) with its part hull, hitting the ground and the car, put to sleep after its sleep delay
 	update_recovery_timers(&state.recovery, touching, nil, step)
 	if len(level.route_spline) >= 2 do state.progress = nearest_progress(level.route_spline, body.position, state.progress)
 	if state.steps % COLLISION_EVERY == 0 do collide_with_ground(car, level, state)

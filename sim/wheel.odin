@@ -3,7 +3,7 @@ package sim
 import "core:math"
 import "core:math/linalg"
 
-// (hole wheel :tags (physics chassis) :sev unchecked :needs (rigid-body collision spring-damper tyre)) geometry, travel, forces to the car, anti-roll bar, ground blend and bumps ported, not yet checked against the original; the ground contact search waits on the level, the corner damage on the damage unit; ledger: ledger/wheel.txt
+// (hole wheel :tags (physics chassis) :sev unchecked :needs (rigid-body collision spring-damper tyre)) geometry, travel, forces to the car, anti-roll bar, ground blend and bumps ported, not yet checked against the original; the corner's own load damage waits in corner-load-damage; ledger: ledger/wheel.txt
 
 // One corner's suspension: a lower wishbone hinged on the body, a strut from its outer joint up to the top
 // mount, and a steering rod from the hub carrier to the rack. Body points are in the car frame (x to the side,
@@ -219,6 +219,7 @@ update_wheel :: proc(wheel: Wheel, tyre: Tyre, state: ^Wheel_State, pose: Wheel_
 	// the wheel moves along the strut under the tyre, the springs and the bar, damped implicitly
 	suspension := suspension_force(wheel.spring_damper, state.damper_wear, state.travel, state.travel_speed)
 	wear_damper(&state.damper_wear, suspension.bump_load, input.damage_sensitivity)
+	// (hole corner-load-damage :tags (physics chassis) :sev missing-system :needs (wheel damage)) nothing bends a corner by its own loads: in the original a hard strut load pushed the top mount up (squared past a limit), a torque on the hub bent it, a side load on the rim past 28 kN shortened the steering rod (fully at 60 kN), each scaled by the setting's corner sensitivity; which loads these are is partly guessed, and the out of round tables that lower the rim floor have no writer found
 	inverse_mass := wheel.suspension.inverse_mass
 	push := input.anti_roll + suspension.force + linalg.dot(tyre_force, pose.strut_axis)
 	speed := (push * inverse_mass * step + state.travel_speed) / (suspension.damping * inverse_mass * step + 1)
