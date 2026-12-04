@@ -4,7 +4,8 @@ const std = @import("std");
 const body_model = @import("../shared/body.zig");
 const chassis = @import("../shared/chassis.zig");
 const ground = @import("../shared/ground.zig");
-const Mesh = @import("../shared/mesh.zig").Mesh;
+const mesh_model = @import("../shared/mesh.zig");
+const Mesh = mesh_model.Mesh;
 const jpk = @import("../shared/jpk.zig");
 const surface_xml = @import("../shared/surface.zig");
 const zon = @import("../zon.zig");
@@ -15,12 +16,18 @@ const Material = material_model.Material;
 const Car = @import("../car.zig").Car;
 const allocator = @import("../sim.zig").allocator;
 
+// whose wheels the level has materials for: the D3 and DR1 cars' (a track loaded from its game's files), or only
+// its own game's, which read their own surfaces (a level handed over as triangles, as rb-rowser's)
+pub const Tyres = enum { carried, own };
+
 // where the wheels find the ground: one plane per wheel until a level is loaded
 pub const Level = struct {
     planes: [4]ground.Plane = ground.flat,
     plane_material: Material = ground.plain,
     track: ?Mesh = null,
-    materials: []Material = &.{}, // the level's own materials, by material index
+    materials: []Material = &.{}, // the level's own materials for the wheels, by material index: tyres carried
+    surfaces: []contact.Surface = &.{}, // what a hull meets on each material, by material index
+    tyres: Tyres = .carried,
     sea_level: f64 = 0, // m; D3 levels have none: 0
     pose: body_model.State = contact.still, // of the level as a body: the world frame; nothing moves it
 
@@ -41,7 +48,7 @@ pub const Level = struct {
         var found: [contact.max_contacts]contact.Pair = undefined;
         var fixed: solver.FixedScratch(contact.max_contacts, bodies.len) = .{};
         var hits: [1]solver.Hit = undefined;
-        _ = solver.solve(&bodies, contact.collideLevel(&bodies, 1, .{}, track, &found, dt), dt, fixed.scratch(), &hits);
+        _ = solver.solve(&bodies, contact.collideLevel(&bodies, 1, .{}, track, level.surfaces, &found, dt), dt, fixed.scratch(), &hits);
     }
 
     // FH's hull path, frozen as it was before the world (ws.md, workstream W)
@@ -64,14 +71,32 @@ pub const Level = struct {
         try level.setTrack(try jpk.load(allocator, track, materials, packing));
     }
 
-    // sea level 0 until the level gives one
+    // sea level 0 until the level gives one; every material meets a hull as the D3 track does
     pub fn setTrack(level: *Level, mesh: Mesh) !void {
         var track = mesh;
         errdefer track.deinit();
         const materials = try allocator.dupe(Material, mesh.materials);
+        errdefer allocator.free(materials);
+        const surfaces = try allocator.alloc(contact.Surface, mesh.materials.len);
+        @memset(surfaces, contact.track_surface);
         level.deinit();
         level.track = mesh;
         level.materials = materials;
+        level.surfaces = surfaces;
+        level.tyres = .carried;
+        level.sea_level = 0;
+    }
+
+    // a level handed over as triangles, each with its surface by its material; no materials for the D3 and DR1
+    // wheels. Sea level 0
+    pub fn setTriangles(level: *Level, triangles: []const mesh_model.Triangle, surfaces: []const contact.Surface) !void {
+        var track = try Mesh.init(allocator, triangles, &.{});
+        errdefer track.deinit();
+        const own = try allocator.dupe(contact.Surface, surfaces);
+        level.deinit();
+        level.track = track;
+        level.surfaces = own;
+        level.tyres = .own;
         level.sea_level = 0;
     }
 
@@ -87,8 +112,11 @@ pub const Level = struct {
     pub fn deinit(level: *Level) void {
         if (level.track) |*track| track.deinit();
         allocator.free(level.materials);
+        allocator.free(level.surfaces);
         level.track = null;
         level.materials = &.{};
+        level.surfaces = &.{};
+        level.tyres = .carried;
     }
 };
 

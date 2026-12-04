@@ -73,8 +73,8 @@ pub fn FixedScratch(comptime contacts: usize, comptime bodies: usize) type {
     };
 }
 
-// a soft normal row per contact, then one friction patch per run of pairs with the same two bodies, bound by the
-// friction times the patch's normal sum. Then the position pass. The hits go in out, in pair order, up to its length.
+// a soft normal row per contact, then one friction patch per run of pairs with the same two bodies on the same
+// surface, bound by the friction times the patch's normal sum. Then the position pass. The hits go in out, in pair order, up to its length.
 // scratch holds at least the pairs and the bodies
 pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, scratch: Scratch, out: []Hit) []Hit {
     std.debug.assert(pairs.len <= scratch.rows.len and bodies.len <= scratch.ghosts.len);
@@ -94,8 +94,8 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, scratch: Scratc
         // capped by the depth the contact reaches in this step if nothing stops it, so an impact can stop
         const relative = body_model.pointVelocity(first.state.*, pair.contact.point) - body_model.pointVelocity(second.state.*, pair.contact.point);
         const approach = @max(-dot(pair.contact.normal, relative), 0);
-        row.high = softness(first.hull, second.hull) * @max(depth + approach * dt, 0);
-        if (pair_index == 0 or pair.first != pairs[pair_index - 1].first or pair.second != pairs[pair_index - 1].second) {
+        row.high = softness(first.hull.softness, pair.surface.softness) * @max(depth + approach * dt, 0);
+        if (pair_index == 0 or !samePatch(pair, pairs[pair_index - 1])) {
             patches[patch_count] = .{ .from = pair_index, .to = pair_index };
             patch_count += 1;
         }
@@ -123,9 +123,14 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, scratch: Scratc
     return out[0..count];
 }
 
+// a patch is a run of contacts between the same two bodies on the same surface
+fn samePatch(pair: Pair, before: Pair) bool {
+    return pair.first == before.first and pair.second == before.second and std.meta.eql(pair.surface, before.surface);
+}
+
 // N s/m, two softnesses in series; a static's is infinite
-fn softness(first: chassis.Hull, second: chassis.Hull) f32 {
-    return 1 / (1 / first.softness + 1 / second.softness);
+fn softness(first: f32, second: f32) f32 {
+    return 1 / (1 / first + 1 / second);
 }
 
 // one side of a row as the row sees it
@@ -205,7 +210,7 @@ const Patch = struct {
         patch.point = point;
         patch.normal = normal;
         patch.speed = dot(normal, body_model.pointVelocity(second.state.*, point) - body_model.pointVelocity(first.state.*, point));
-        patch.friction = if (first.kind == .car and second.kind == .car) pair_friction else @sqrt(first.hull.friction * second.hull.friction);
+        patch.friction = if (first.kind == .car and second.kind == .car) pair_friction else @sqrt(first.hull.friction * pair.surface.friction);
         patch.rows = .{ .twist(pair, normal), .at(pair, bodies, point, slide), .at(pair, bodies, point, cross(slide, normal)) };
     }
 };

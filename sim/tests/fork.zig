@@ -24,6 +24,8 @@ fn at(position: V3, axes: [3]V3) body.State {
     return .{ .position = position, .axes = axes, .velocity = @splat(0), .angular_velocity = @splat(0) };
 }
 
+const car_surface: contact.Surface = .{ .friction = hatch.hull.?.friction, .softness = hatch.hull.?.softness };
+
 fn car(state: *body.State) contact.Body {
     return .of(hatch.rigid(), hatch.hull.?, state, .car);
 }
@@ -290,8 +292,8 @@ test "contacts whose normals cancel leave both cars finite" {
     state_a.velocity = .{ 1, 0, 0 };
     const list = [_]contact.Body{ car(&state_a), car(&state_b) };
     const pairs = [_]contact.Pair{
-        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, -0.5, 0 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
-        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, 0.5, 0 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
+        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, -0.5, 0 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 }, .surface = car_surface },
+        .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, 0.5, 0 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 }, .surface = car_surface },
     };
     var hits: [fork.exports.max_hits]solver.Hit = undefined;
     var fixed: solver.FixedScratch(contact.max_contacts, 2) = .{};

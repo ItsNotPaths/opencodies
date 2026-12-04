@@ -56,15 +56,22 @@ pub const Meets = struct {
     }
 };
 
-// the level as a body: no mass, at the world frame and still; its pieces are its track's triangles
-pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = 0.55, .softness = std.math.inf(f32) }; // friction: the track material [measured], as chassis
+// what a contact's second side brings: a body's hull, or the level's surface under the contact. softness: N s/m,
+// infinite for a rigid one
+pub const Surface = struct { friction: f32, softness: f32 };
+pub const track_surface: Surface = .{ .friction = 0.55, .softness = std.math.inf(f32) }; // the D3 track material [measured], as chassis
+
+// the level as a body: no mass, at the world frame and still; its pieces are its track's triangles, each with its
+// surface
+pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = track_surface.friction, .softness = track_surface.softness };
 pub const still: body_model.State = .{ .position = splat(0), .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = splat(0), .angular_velocity = splat(0) };
 
 pub fn levelBody(state: *body_model.State) Body {
     return .{ .inverse_mass = 0, .inverse_inertia = splat(0), .hull = level_hull, .state = state, .kind = .level };
 }
 
-pub const Pair = struct { first: u16, second: u16, contact: chassis.Contact }; // first < second; contact.normal: the way out for first; depth < 0: a gap
+// first < second; contact.normal: the way out for first; depth < 0: a gap. surface: second's at the contact
+pub const Pair = struct { first: u16, second: u16, contact: chassis.Contact, surface: Surface };
 
 pub const per_pair = 8; // contacts a piece keeps on a body
 pub const max_contacts = 256; // a small solve's (one car, a few cars); when full, a collide keeps the ones it found first
@@ -100,7 +107,7 @@ fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_
     for (body_a.hull.pieces, 0..) |piece_a, piece_index| {
         const corners_a = all_a[at_a..][0..piece_a.len];
         at_a += piece_a.len;
-        var keep: Keep = .{ .out = out, .first = next, .count = next, .first_body = index_a, .second_body = index_b, .piece = @intCast(piece_index) };
+        var keep: Keep = .{ .out = out, .first = next, .count = next, .first_body = index_a, .second_body = index_b, .piece = @intCast(piece_index), .surface = .{ .friction = body_b.hull.friction, .softness = body_b.hull.softness } };
         var at_b: usize = 0;
         for (body_b.hull.pieces) |piece_b| {
             const corners_b = all_b[at_b..][0..piece_b.len];
@@ -116,8 +123,8 @@ fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_
 }
 
 // each movable body of bodies[0..level] against the track of bodies[level]: the same routine as a pair, the level's
-// pieces the triangles near the body
-pub fn collideLevel(bodies: []const Body, level: u16, meets: Meets, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
+// pieces the triangles near the body, each meeting it with its surface, by the triangle's material
+pub fn collideLevel(bodies: []const Body, level: u16, meets: Meets, track: *const mesh.Mesh, surfaces: []const Surface, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var world: [max_corners]V3 = undefined;
     var buffer: [max_faces]u32 = undefined;
@@ -134,10 +141,11 @@ pub fn collideLevel(bodies: []const Body, level: u16, meets: Meets, track: *cons
             const corners = all[at..][0..piece.len];
             at += piece.len;
             const piece_low, const piece_high = bounds(corners, bound);
-            var keep: Keep = .{ .out = out, .first = count, .count = count, .first_body = @intCast(body_index), .second_body = level, .piece = @intCast(piece_index) };
+            var keep: Keep = .{ .out = out, .first = count, .count = count, .first_body = @intCast(body_index), .second_body = level, .piece = @intCast(piece_index), .surface = undefined };
             for (faces) |face_index| {
                 const triangle = &track.triangles[face_index];
                 if (!triangle.overlaps(piece_low, piece_high)) continue;
+                keep.surface = surfaces[triangle.material];
                 const a: Piece = .{ .corners = corners, .whole = all, .outline = .{ .box = body.state.axes } };
                 const b: Piece = .{ .corners = &triangle.corners, .whole = &triangle.corners, .outline = .{ .flat = triangle } };
                 collidePieces(a, b, closing, .{ body.hull.margin, ground.hull.margin }, dt, &keep);
@@ -189,9 +197,10 @@ const Keep = struct {
     first_body: u16,
     second_body: u16,
     piece: u16,
+    surface: Surface, // of the second side, for the contacts added next
 
     fn add(keep: *Keep, point: V3, normal: V3, depth: f32) void {
-        const pair: Pair = .{ .first = keep.first_body, .second = keep.second_body, .contact = .{ .point = point, .normal = normal, .depth = depth, .piece = keep.piece } };
+        const pair: Pair = .{ .first = keep.first_body, .second = keep.second_body, .contact = .{ .point = point, .normal = normal, .depth = depth, .piece = keep.piece }, .surface = keep.surface };
         const kept = keep.out[keep.first..keep.count];
         if (close(kept, point) orelse if (kept.len == per_pair) shallowest(kept) else null) |old| {
             if (depth > old.contact.depth) old.* = pair;

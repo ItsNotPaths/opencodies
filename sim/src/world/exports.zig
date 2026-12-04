@@ -5,7 +5,9 @@ const zon = @import("../zon.zig");
 const Car = @import("../car.zig").Car;
 const body_model = @import("../shared/body.zig");
 const chassis = @import("../shared/chassis.zig");
-const V3 = @import("../shared/vec.zig").V3;
+const vec = @import("../shared/vec.zig");
+const V3 = vec.V3;
+const mesh_model = @import("../shared/mesh.zig");
 const contact = @import("contact.zig");
 const Material = @import("../material.zig").Material;
 const solver = @import("solver.zig");
@@ -124,19 +126,63 @@ pub export fn world_remove_loose_body(world: ?*World, index: u32) bool {
 }
 
 // a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); the DR1 cars fit to it
-// (hole level-from-triangles :tags world :sev missing-system) a level only from a D3 track.jpk; rb-rowser needs to hand over its ground and fixed props as triangles with materials
 pub export fn world_load_track(world: ?*World, jpk_path: ?[*:0]const u8, materials_path: ?[*:0]const u8) bool {
     const target = world orelse return false;
     target.loadTrack(jpk_path orelse return false, materials_path orelse return false) catch return false;
     return true;
 }
 
-// a D3 car from its file, at rest at the pose, in an open slot
+pub const max_level_triangles = 1 << 22;
+pub const max_level_surfaces = 1 << 16; // a triangle's material is a u16
+pub const max_level_cells = 1 << 24; // the triangles' grid cells, summed: a level's memory
+pub const max_level_extent = 1e6; // m, a corner's farthest from the origin on any axis
+
+pub const LevelTriangle = extern struct { corners: [3][3]f32, surface: u32 }; // surface: into the surfaces given with it
+pub const LevelSurface = extern struct { friction: f32, softness: f32 }; // softness N s/m; infinite: rigid
+
+// a level handed over as triangles, each with the surface a hull meets on it, as rb-rowser's ground and fixed props.
+// Its game's wheels read their own surfaces: there are no materials for the D3 and DR1 wheels. false and nothing
+// changed: a null pointer; no triangles or surfaces, or too many; a corner not finite or past max_level_extent; a
+// triangle with no area; a surface past the surfaces; a friction not finite or negative; a softness not over 0;
+// more than max_level_cells grid cells; a D3 or DR1 car in a slot
+pub export fn world_set_triangles(world: ?*World, triangles: ?[*]const LevelTriangle, count: u32, surfaces: ?[*]const LevelSurface, surface_count: u32) bool {
+    const target = world orelse return false;
+    const given = (triangles orelse return false)[0..count];
+    const given_surfaces = (surfaces orelse return false)[0..surface_count];
+    if (count == 0 or count > max_level_triangles or surface_count == 0 or surface_count > max_level_surfaces) return false;
+    const own_surfaces = allocator.alloc(contact.Surface, surface_count) catch return false;
+    defer allocator.free(own_surfaces);
+    for (given_surfaces, own_surfaces) |surface, *own| {
+        if (!(std.math.isFinite(surface.friction) and surface.friction >= 0 and surface.softness > 0)) return false; // NaN fails
+        own.* = .{ .friction = surface.friction, .softness = surface.softness };
+    }
+    const own_triangles = allocator.alloc(mesh_model.Triangle, count) catch return false;
+    defer allocator.free(own_triangles);
+    var cells: u64 = 0;
+    for (given, own_triangles) |triangle, *own| {
+        if (triangle.surface >= surface_count) return false;
+        var corners: [3]V3 = undefined;
+        for (triangle.corners, &corners) |corner, *out| {
+            for (corner) |value| if (!(@abs(value) <= max_level_extent)) return false; // NaN fails
+            out.* = corner;
+        }
+        const area = vec.cross(corners[1] - corners[0], corners[2] - corners[0]);
+        if (!(vec.dot(area, area) > 0)) return false;
+        own.* = .fromCorners(corners, @intCast(triangle.surface));
+        cells += own.cellCount();
+        if (cells > max_level_cells) return false;
+    }
+    target.setTriangles(own_triangles, own_surfaces) catch return false;
+    return true;
+}
+
+// a D3 car from its file, at rest at the pose, in an open slot; not on a level handed over as triangles
 pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const u8, pose: ?*const sim_model.State) bool {
     const target = world orelse return false;
     const path = car_path orelse return false;
     const start = pose orelse return false;
     if (slot >= target.slots.len or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
+    if (target.level.tyres == .own) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     const car = zon.load(Car, allocator, files.allocator(), std.mem.span(path)) catch {
         files.deinit();
@@ -147,13 +193,14 @@ pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const 
 }
 
 // a DR1 car from its files (spec.save) at rest at the pose, undamaged, in an open slot, at the level's sea level;
-// it borrows what the level's materials lack from its own
+// it borrows what the level's materials lack from its own. Not on a level handed over as triangles
 pub export fn world_add_dr1_car(world: ?*World, slot: u32, car_path: ?[*:0]const u8, materials_path: ?[*:0]const u8, pose: ?*const sim_model.State) bool {
     const target = world orelse return false;
     const car_file = car_path orelse return false;
     const materials_file = materials_path orelse return false;
     const start = pose orelse return false;
     if (slot >= target.slots.len or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
+    if (target.level.tyres == .own) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     addDr1(target, slot, &files, car_file, materials_file, start.*) catch {
         files.deinit();

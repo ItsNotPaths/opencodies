@@ -674,7 +674,7 @@ fn flyInto(into: Into) !Flight {
         box_state = root.body.advance(box_state, dt);
         var found: [root.contact.max_contacts]root.contact.Pair = undefined;
         const pairs = switch (into) {
-            .wall => root.contact.collideLevel(&bodies, 1, .{}, &wall, &found, dt),
+            .wall => root.contact.collideLevel(&bodies, 1, .{}, &wall, &.{root.contact.track_surface}, &found, dt),
             .fixed_box, .box => root.contact.collide(&bodies, .{}, &found, dt),
         };
         var hits: [1]root.Hit = undefined;
@@ -1059,4 +1059,76 @@ fn expectNear(first: root.body.State, second: root.body.State, tolerance: f32) !
     for ([_][2]@Vector(3, f32){ .{ first.position, second.position }, .{ first.velocity, second.velocity }, .{ first.angular_velocity, second.angular_velocity } }) |both| {
         try expect(@reduce(.Max, @abs(both[0] - both[1])) < tolerance);
     }
+}
+
+// two 50 m strips side by side along y, sharing the edge at x = 0: surface 0 left of it, surface 1 right
+fn strips(surface: u32) [4]exports.LevelTriangle {
+    return .{
+        .{ .corners = .{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 0, 50, 0 } }, .surface = 0 },
+        .{ .corners = .{ .{ 0, 50, 0 }, .{ -50, -50, 0 }, .{ 0, -50, 0 } }, .surface = 0 },
+        .{ .corners = .{ .{ 0, 50, 0 }, .{ 0, -50, 0 }, .{ 50, 50, 0 } }, .surface = surface },
+        .{ .corners = .{ .{ 50, 50, 0 }, .{ 0, -50, 0 }, .{ 50, -50, 0 } }, .surface = surface },
+    };
+}
+
+test "a level handed over as triangles holds bodies up, each surface with its own friction" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const surfaces = [_]exports.LevelSurface{ .{ .friction = 0.1, .softness = std.math.inf(f32) }, .{ .friction = 1.0, .softness = std.math.inf(f32) } };
+    const triangles = strips(1);
+    try expect(exports.world_set_triangles(&world, &triangles, triangles.len, &surfaces, surfaces.len));
+    try expect(world.level.tyres == .own);
+    for ([_]f32{ -10, 10 }, 0..) |x, slot| {
+        var sliding = boxAt(x, 0, box_rest);
+        sliding.velocity[1] = -5;
+        try expect(exports.world_add_body(&world, @intCast(slot), &box, &sliding));
+    }
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..60) |_| world.step(&none, dt);
+    var slick: sim.State = undefined;
+    var rough: sim.State = undefined;
+    try expect(exports.world_get_state(&world, 0, &slick));
+    try expect(exports.world_get_state(&world, 1, &rough));
+    try expectRestsAt(slick, box_rest);
+    try expectRestsAt(rough, box_rest);
+    try expect(slick.position[1] < rough.position[1] - 1); // slid farther on the slick strip
+}
+
+test "the C ABI refuses triangles it cannot file and changes nothing; a D3 car and such a level never meet" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const surfaces = [_]exports.LevelSurface{.{ .friction = 0.5, .softness = std.math.inf(f32) }};
+    const good = strips(0);
+    try expect(!exports.world_set_triangles(null, &good, good.len, &surfaces, 1));
+    try expect(!exports.world_set_triangles(&world, null, good.len, &surfaces, 1));
+    try expect(!exports.world_set_triangles(&world, &good, good.len, null, 1));
+    try expect(!exports.world_set_triangles(&world, &good, 0, &surfaces, 1));
+    try expect(!exports.world_set_triangles(&world, &good, good.len, &surfaces, 0));
+    try expect(!exports.world_set_triangles(&world, &good, exports.max_level_triangles + 1, &surfaces, 1));
+    var past = good;
+    past[0].surface = 1;
+    try expect(!exports.world_set_triangles(&world, &past, past.len, &surfaces, 1));
+    var not_finite = good;
+    not_finite[1].corners[2][0] = std.math.nan(f32);
+    try expect(!exports.world_set_triangles(&world, &not_finite, not_finite.len, &surfaces, 1));
+    var far = good;
+    far[1].corners[2][0] = 2 * exports.max_level_extent;
+    try expect(!exports.world_set_triangles(&world, &far, far.len, &surfaces, 1));
+    var no_area = good;
+    no_area[2].corners[2] = no_area[2].corners[1];
+    try expect(!exports.world_set_triangles(&world, &no_area, no_area.len, &surfaces, 1));
+    const huge = [1]exports.LevelTriangle{.{ .corners = .{ .{ -1e5, -1e5, 0 }, .{ 1e5, -1e5, 0 }, .{ 0, 1e5, 0 } }, .surface = 0 }}; // 625 million cells
+    try expect(!exports.world_set_triangles(&world, &huge, 1, &surfaces, 1));
+    for ([_]exports.LevelSurface{ .{ .friction = -0.1, .softness = 1 }, .{ .friction = std.math.inf(f32), .softness = 1 }, .{ .friction = 0.5, .softness = 0 }, .{ .friction = 0.5, .softness = std.math.nan(f32) } }) |bad| {
+        try expect(!exports.world_set_triangles(&world, &good, good.len, &.{bad}, 1));
+    }
+    try expect(world.level.track == null); // nothing changed
+
+    try expect(exports.world_add_d3_car(&world, 0, hatch_path, &poses[0]));
+    try expect(!exports.world_set_triangles(&world, &good, good.len, &surfaces, 1)); // the hatch's wheels need a track's materials
+    try expect(world.level.track == null);
+    try expect(exports.world_remove(&world, 0));
+    try expect(exports.world_set_triangles(&world, &good, good.len, &surfaces, 1));
+    try expect(!exports.world_add_d3_car(&world, 0, hatch_path, &poses[0]));
+    try expect(!exports.world_add_dr1_car(&world, 0, coupe_path, materials_path, &mixed_poses[1]));
 }

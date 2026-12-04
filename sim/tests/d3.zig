@@ -55,8 +55,8 @@ test "full throttle in 1st drives forward" {
 
 test "the car rests on a mesh and reports its surface" {
     var state: sim.Sim = .{};
-    state.level.track = try d3.mesh.Mesh.testQuad(allocator);
-    defer state.level.track.?.deinit();
+    try state.level.setTrack(try d3.mesh.Mesh.testQuad(allocator));
+    defer state.level.deinit();
     const flat = (try settled()).game.d3.body.position[2];
     for (0..100) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));
     try expectApproxEqAbs(flat, state.game.d3.body.position[2], 5e-3);
@@ -126,8 +126,9 @@ test "the hull pushes a sunk car out and stops its fall" {
 }
 
 test "the world pushes a car sunk in the track out and stops its fall" {
-    var world: d3.level.Level = .{ .track = try d3.mesh.Mesh.testQuad(allocator) };
-    defer world.track.?.deinit();
+    var world: d3.level.Level = .{};
+    try world.setTrack(try d3.mesh.Mesh.testQuad(allocator));
+    defer world.deinit();
     var state: d3.body.State = .{ .position = .{ 0, 0, -0.05 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = .{ 2, 0, -3 }, .angular_velocity = @splat(0) };
     world.collide(hatch.rigid(), hatch.hull.?, &state, 0.04);
     try expect(state.position[2] > -0.05); // the position pass lifts it
@@ -138,8 +139,8 @@ test "the world pushes a car sunk in the track out and stops its fall" {
 test "a car that backs hard into a thin tall box keeps a finite state" {
     const materials = try d3.zon.parse([]d3.material.Material, allocator, files.allocator(), data.materials);
     var state: sim.Sim = .{};
-    state.level.track = try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6);
-    defer state.level.track.?.deinit();
+    try state.level.setTrack(try groundAndPosts(materials, &.{.{ 0, -3 }}, 0.6));
+    defer state.level.deinit();
     for (0..300) |_| {
         try expect(sim.sim_step(&state, &.{ .throttle = 1, .steer = 0.3, .gear = 10 }, sim.d3_dt));
         const body = state.game.d3.body;
@@ -177,8 +178,8 @@ const Coast = struct { deepest: f32, passed: bool };
 // into the hull's (x ±0.7, forward -1.85..1.95), m (< 0 apart), and whether the car's middle got past a post
 fn coastInto(materials: []const d3.material.Material, posts: []const [2]f32, width: f32, offset: f32, speed: f32) !Coast {
     var state: sim.Sim = .{};
-    state.level.track = try groundAndPosts(materials, posts, width);
-    defer state.level.track.?.deinit();
+    try state.level.setTrack(try groundAndPosts(materials, posts, width));
+    defer state.level.deinit();
     state.game.d3.body.position = .{ offset, 8, 0.39 };
     d3.force.rest(state.car, &state.game.d3);
     for (0..25) |_| try expect(sim.sim_step(&state, &.{}, sim.d3_dt));

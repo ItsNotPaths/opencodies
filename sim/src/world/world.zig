@@ -15,6 +15,7 @@ const pack = @import("../shared/pack.zig");
 const Car = @import("../car.zig").Car;
 const Material = @import("../material.zig").Material;
 const Level = @import("level.zig").Level;
+const mesh_model = @import("../shared/mesh.zig");
 const chassis = @import("../shared/chassis.zig");
 const vec = @import("../shared/vec.zig");
 const V3 = vec.V3;
@@ -146,7 +147,7 @@ fn stateSize(slot: Slot) u32 {
 // ground up, then the bodies' with each other
 fn collideAll(world_level: *Level, meets: contact.Meets, bodies: []const contact.Body, level: u16, found: []contact.Pair, dt: f32) []contact.Pair {
     var count: usize = 0;
-    if (world_level.track) |*track| count = contact.collideLevel(bodies, level, meets, track, found, dt).len;
+    if (world_level.track) |*track| count = contact.collideLevel(bodies, level, meets, track, world_level.surfaces, found, dt).len;
     count += contact.collide(bodies[0..level], meets, found[count..], dt).len;
     return found[0..count];
 }
@@ -168,7 +169,7 @@ pub const World = struct {
     loose: [max_loose]?Free = @splat(null), // outside the snapshot
     hits: []solver.Hit, // of the last step, slot to slot
     hit_count: usize = 0,
-    level_hits: []LevelHit, // of the last step, one per slot at most
+    level_hits: []LevelHit, // of the last step, one per slot and surface it met
     level_hit_count: usize = 0,
     meets: contact.Meets = .{}, // which kinds collide: the match's setting, not in the snapshot
     props: Props = .{},
@@ -216,7 +217,7 @@ pub const World = struct {
         const slots = try arena.alloc(Slot, slot_count);
         @memset(slots, .open);
         const room: Room = try .init(arena, slot_count, 0);
-        return .{ .memory = memory, .slots = slots, .hits = try arena.alloc(solver.Hit, room.found.len), .level_hits = try arena.alloc(LevelHit, slot_count), .room = room };
+        return .{ .memory = memory, .slots = slots, .hits = try arena.alloc(solver.Hit, room.found.len), .level_hits = try arena.alloc(LevelHit, room.found.len), .room = room };
     }
 
     pub fn deinit(world: *World) void {
@@ -360,8 +361,27 @@ pub const World = struct {
         try world.setLevel(next);
     }
 
-    // the world takes level, and the DR1 cars fit to it; on an error nothing changed and level stays the caller's
+    // a level handed over as triangles (Level.setTriangles). On an error the old level stays
+    pub fn setTriangles(world: *World, triangles: []const mesh_model.Triangle, surfaces: []const contact.Surface) !void {
+        var next: Level = .{};
+        errdefer next.deinit();
+        try next.setTriangles(triangles, surfaces);
+        try world.setLevel(next);
+    }
+
+    // a D3 or DR1 car in a slot: their wheels read a track's materials
+    pub fn hasGameWheels(world: *const World) bool {
+        for (world.slots) |slot| switch (slot) {
+            .open, .free, .prop => {},
+            .d3, .dr1 => return true,
+        };
+        return false;
+    }
+
+    // the world takes level, and the DR1 cars fit to it; on an error nothing changed and level stays the caller's.
+    // A level with no tyres for the D3 and DR1 wheels is refused while one of their cars is in
     pub fn setLevel(world: *World, level: Level) !void {
+        if (level.tyres == .own and world.hasGameWheels()) return error.CarsNeedTyres;
         const fits = try allocator.alloc([]dr1_ground.Material, world.slots.len);
         defer allocator.free(fits);
         @memset(fits, &.{});

@@ -25,6 +25,12 @@ pub const Triangle = struct {
         return !@reduce(.Or, @min(corners[0], corners[1], corners[2]) > high) and !@reduce(.Or, @max(corners[0], corners[1], corners[2]) < low);
     }
 
+    // the grid cells it is filed in; corners finite and within i32 cells
+    pub fn cellCount(triangle: Triangle) u64 {
+        const low, const high = cellSpan(triangle);
+        return @as(u64, @intCast(high[0] - low[0] + 1)) * @as(u64, @intCast(high[1] - low[1] + 1));
+    }
+
     pub fn fromCorners(corners: [3]V3, material: u16) Triangle {
         const vertices = corners;
         return .{ .corners = vertices, .normal = vec.normalize(cross(vertices[1] - vertices[0], vertices[2] - vertices[0])), .material = material };
