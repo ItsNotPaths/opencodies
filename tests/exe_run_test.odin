@@ -155,15 +155,20 @@ exe_damage_table :: proc(test: ^testing.T) {
 
 	total := 0
 	for zone in table do total += zone.entry_count
-	testing.expect_value(test, total, 40) // 69 in the original, less the lamps, gearbox, wheel drive and flags
+	testing.expect_value(test, total, 57) // 69 in the original, less the gearbox, wheel drive, unused lamp set and flags
 
 	eight := table[8]
 	testing.expect_value(test, eight.entry_count, 3)
 	testing.expect_value(test, eight.entries[0], sim.Damage_Entry{effect = .Radiator_Hole, threshold = 1500, gain = 0.0002})
 	testing.expect_value(test, eight.entries[1], sim.Damage_Entry{effect = .Gears, threshold = 2000, gain = 0.0001})
 	testing.expect_value(test, eight.entries[2].effect, sim.Damage_Effect.Starter)
-	testing.expect_value(test, table[5].entry_count, 1)
-	testing.expect_value(test, table[5].entries[0], sim.Damage_Entry{effect = .Mount, threshold = 2500, gain = 1, target = sim.Mounted_Part.Front_Bumper})
+	testing.expect_value(test, table[5].entry_count, 2)
+	testing.expect_value(test, table[5].entries[0], sim.Damage_Entry{effect = .Lamp_Break, threshold = 50, gain = 1, target = sim.Lamp.Light_Right_Front})
+	testing.expect_value(test, table[5].entries[1], sim.Damage_Entry{effect = .Mount, threshold = 2500, gain = 1, target = sim.Mounted_Part.Front_Bumper})
+	testing.expect_value(test, table[13].entries[2], sim.Damage_Entry{effect = .Lamp_Break, threshold = 50, gain = 1, target = sim.Lamp.Brake_Right_Back})
+	testing.expect_value(test, table[37].entries[0], sim.Damage_Entry{effect = .Hard_Crack, threshold = 100, gain = 1, target = sim.Window_Crack{.Windscreen, {.Right}}})
+	testing.expect_value(test, table[46].entries[0], sim.Damage_Entry{effect = .Crack, threshold = 10, gain = 1, target = sim.Window_Crack{.Left_Front, {.Left}}})
+	testing.expect_value(test, table[48].entries[0].target, sim.Damage_Target(sim.Window_Crack{.Rear, {.Left, .Right}}))
 	testing.expect_value(test, table[42].entries[0], sim.Damage_Entry{effect = .Hard_Latch, threshold = 10000, gain = 1, target = sim.Hinged_Part.Bonnet})
 	testing.expect_value(test, table[17].entries[0], sim.Damage_Entry{effect = .Hinge, threshold = 8000, gain = 1, target = sim.Hinged_Part.Door_Right})
 	testing.expect_value(test, table[16].entries[0].target, sim.Damage_Target(sim.Corner.Front_Right))

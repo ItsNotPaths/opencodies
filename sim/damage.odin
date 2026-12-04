@@ -1,6 +1,6 @@
 package sim
 
-// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, the zone table and its effects on the engine, clutch, gears, brakes, starter and corners, ported; latches, hinges and mounts of the loose parts, ported; wheels' drive coming off and a broken gearbox wait on the drivetrain; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
+// (hole damage :tags (physics vehicle) :sev unchecked :needs (car)) settings, dents, window cracks, broken lamps, the zone table and its effects on the engine, clutch, gears, brakes, starter and corners, ported; latches, hinges and mounts of the loose parts, ported; wheels' drive coming off and a broken gearbox wait on the drivetrain; a hit's zones come from the car's own hull, by a ray from the centre out 10 m through the hit point; ledger: ledger/damage.txt
 
 // The game's damage setting. Off is no damage at all; the original still dented the body then.
 Damage_Mode :: enum {
@@ -61,12 +61,54 @@ Damage_Effect :: enum u8 {
 	Hard_Latch, // the same, only to mechanical damage (the bonnet's)
 	Hinge, // a swinging part is torn off
 	Mount, // a fixed part comes loose, or off from twice the threshold; a loose one comes off
+	Crack, // a window cracks
+	Hard_Crack, // the same, only to mechanical damage (the windscreen's)
+	Lamp_Break, // a lamp goes dark and loses its glass
 }
 
 Damage_Target :: union {
 	Corner,
 	Hinged_Part,
 	Mounted_Part,
+	Window_Crack,
+	Lamp,
+}
+
+// A car window, as the game numbered them for its cracks.
+Window :: enum {
+	Windscreen,
+	Right_Front, // in the right door
+	Right_Back,
+	Left_Front, // in the left door
+	Left_Back,
+	Rear,
+}
+
+// The half of the crack texture a window shows. The game cracked each half of the windscreen on its own and the
+// rear window whole; a side window showed one crack from either half, picked at random for the picture.
+Crack_Half :: enum {
+	Left,
+	Right,
+}
+
+Window_Crack :: struct {
+	window: Window,
+	halves: bit_set[Crack_Half],
+}
+
+// A lamp, by the switch box of the model that holds its lit mesh (light_lf .. reverse_m).
+Lamp :: enum {
+	Light_Left_Front,
+	Light_Right_Front,
+	Light_Left_Back,
+	Light_Right_Back,
+	Light_Middle_Back,
+	Brake_Left_Back,
+	Brake_Right_Back,
+	Brake_Middle_Back,
+	Reverse_Left_Back,
+	Reverse_Right_Back,
+	Reverse_Middle_Back,
 }
 
 Damage_Entry :: struct {
@@ -96,10 +138,14 @@ Damage_Zone :: struct {
 // Every byte a hull can name; the shipped cars use the first 64.
 Damage_Table :: [256]Damage_Zone
 
+// How the body looks, and the run's setting and draws.
 Damage_State :: struct {
-	mode:  Damage_Mode, // the game's setting, fixed for the run
-	dents: [256]f32, // 0 to 1, how bent each zone of the body looks
-	seed:  u32,
+	mode:         Damage_Mode, // the game's setting, fixed for the run
+	dents:        [256]f32, // 0 to 1, how bent each zone of the body looks
+	cracks:       [Window]bit_set[Crack_Half],
+	broken_lamps: bit_set[Lamp],
+	lamps_dead:   bool, // a fire killed the electrics: no lamp lights
+	seed:         u32,
 }
 
 // An undamaged car; the original's reset started its draws at 1.
@@ -139,6 +185,7 @@ report_hit :: proc(
 	if setting.engine_fire && zone.fire_share * strength > ENGINE_FIRE_IMPULSE {
 		for &cylinder in targets.engine.cylinders do cylinder.spark = false
 		targets.drivetrain.starter = false
+		state.lamps_dead = true
 	}
 }
 
@@ -150,11 +197,11 @@ set_off :: proc(zone: Damage_Zone, setting: Damage_Setting, state: ^Damage_State
 	entries := zone.entries
 	for entry in entries[:zone.entry_count] {
 		hit := strength * (1 - HIT_SCATTER + 2 * HIT_SCATTER * next_random(&state.seed))
-		apply_damage(entry, setting, targets, hit)
+		apply_damage(entry, setting, state, targets, hit)
 	}
 }
 
-apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Damage_Targets, hit: f32) {
+apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, state: ^Damage_State, targets: Damage_Targets, hit: f32) {
 	engine, drivetrain := targets.engine, targets.drivetrain
 	// latches and mounts see the hit before the setting scaled it
 	reached := hit / setting.hit_scale if entry.effect == .Latch || entry.effect == .Hard_Latch || entry.effect == .Mount else hit
@@ -206,5 +253,13 @@ apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, targets: Dama
 			mount.phase = .Gone
 		case .Gone:
 		}
+	case .Crack, .Hard_Crack:
+		crack, named := entry.target.(Window_Crack)
+		if !named || (entry.effect == .Hard_Crack && !setting.mechanical) do return
+		state.cracks[crack.window] += crack.halves
+	case .Lamp_Break:
+		lamp, named := entry.target.(Lamp)
+		if !named do return
+		state.broken_lamps += {lamp}
 	}
 }

@@ -149,3 +149,46 @@ unpainted_hit_can_still_set_the_engine_on_fire :: proc(test: ^testing.T) {
 	testing.expect(test, glancing.engine.cylinders[0].spark)
 	for cylinder in hard.engine.cylinders do testing.expect(test, !cylinder.spark)
 }
+
+@(test)
+engine_fire_puts_the_lamps_out :: proc(test: ^testing.T) {
+	table := damage_table()
+	defer free(table)
+	car := sound_car()
+	testing.expect(test, !hit_at_setting(table, .Full, &car, 0, 1, 10000).lamps_dead)
+	testing.expect(test, hit_at_setting(table, .Full, &car, 0, 1, 12000).lamps_dead)
+}
+
+// zone 20: the windscreen's left half and the rear window; zone 21: the left headlight
+@(private = "file")
+glass_table :: proc() -> ^sim.Damage_Table {
+	table := new(sim.Damage_Table)
+	table[20] = {
+		entries = {
+			0 = {effect = .Hard_Crack, threshold = 100, target = sim.Window_Crack{.Windscreen, {.Left}}},
+			1 = {effect = .Crack, threshold = 10, target = sim.Window_Crack{.Rear, {.Left, .Right}}},
+		},
+		entry_count = 2,
+	}
+	table[21] = {entries = {0 = {effect = .Lamp_Break, threshold = 50, target = sim.Lamp.Light_Left_Front}}, entry_count = 1}
+	return table
+}
+
+@(test)
+hits_crack_windows_and_break_lamps :: proc(test: ^testing.T) {
+	table := glass_table()
+	defer free(table)
+	car := sound_car()
+	full := hit_at_setting(table, .Full, &car, 20, 0, 1000)
+	testing.expect_value(test, full.cracks[.Windscreen], bit_set[sim.Crack_Half]{.Left})
+	testing.expect_value(test, full.cracks[.Rear], bit_set[sim.Crack_Half]{.Left, .Right})
+	testing.expect_value(test, full.cracks[.Left_Front], bit_set[sim.Crack_Half]{})
+	// the windscreen cracks only to mechanical damage; light damage scales 1000 to 200, still past the rear's 10
+	light := hit_at_setting(table, .Light, &car, 20, 0, 1000)
+	testing.expect_value(test, light.cracks[.Windscreen], bit_set[sim.Crack_Half]{})
+	testing.expect_value(test, light.cracks[.Rear], bit_set[sim.Crack_Half]{.Left, .Right})
+	lamp := hit_at_setting(table, .Full, &car, 21, 0, 100)
+	testing.expect_value(test, lamp.broken_lamps, bit_set[sim.Lamp]{.Light_Left_Front})
+	glancing := hit_at_setting(table, .Full, &car, 21, 0, 40)
+	testing.expect_value(test, glancing.broken_lamps, bit_set[sim.Lamp]{})
+}

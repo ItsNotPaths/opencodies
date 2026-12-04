@@ -59,9 +59,12 @@ extract_damage :: proc(run: ^Exe_Run, table: ^sim.Damage_Table, reader: ^Field_R
 	table[0].dent_scale = 0
 }
 
-// What an entry's code does in the sim. Codes the sim does not model (lamps, the gearbox, a wheel's drive coming
-// off, flags nothing read, empty ones) are left out; each entry drew a random scatter, so the ones kept may see
-// different draws than in the original, with the same spread.
+// What an entry's code does in the sim. Codes the sim does not model (the gearbox, a wheel's drive coming off, the
+// lamp set no model has a mesh for, flags nothing read, empty ones) are left out; each entry drew a random scatter, so
+// the ones kept may see different draws than in the original, with the same spread.
+// The game kept a window's crack as flags it drew from: four for the windscreen, a half each by even and odd, and one
+// for each other window, the rear one cracking whole. Its lamps came in sets by code, each naming the switch boxes
+// light, brake or reverse with a side: the front set from lf, the others from lb.
 @(private = "file")
 damage_entry :: proc(reader: ^Field_Reader, code: int, threshold, gain: f32, index: int) -> (entry: sim.Damage_Entry, modelled: bool) {
 	entry = {threshold = threshold, gain = gain}
@@ -96,6 +99,27 @@ damage_entry :: proc(reader: ^Field_Reader, code: int, threshold, gain: f32, ind
 	case 27:
 		if index >= len(sim.Mounted_Part) do return entry, bad_index(reader, code, index)
 		entry.effect, entry.target = .Mount, sim.Mounted_Part(index)
+	case 5:
+		if index >= 4 do return entry, bad_index(reader, code, index)
+		entry.effect, entry.target = .Hard_Crack, sim.Window_Crack{.Windscreen, index % 2 == 0 ? {.Left} : {.Right}}
+	case 6:
+		if index >= len(sim.Window) - 1 do return entry, bad_index(reader, code, index)
+		window := sim.Window(index + 1)
+		entry.effect, entry.target = .Crack, sim.Window_Crack{window, window == .Rear ? {.Left, .Right} : {.Left}}
+	case 20, 21, 28, 22:
+		if index >= 3 do return entry, bad_index(reader, code, index)
+		lamps: [3]sim.Lamp
+		switch code {
+		case 20:
+			lamps = {.Light_Left_Front, .Light_Right_Front, .Light_Left_Back}
+		case 21:
+			lamps = {.Light_Left_Back, .Light_Right_Back, .Light_Middle_Back}
+		case 28:
+			lamps = {.Brake_Left_Back, .Brake_Right_Back, .Brake_Middle_Back}
+		case 22:
+			lamps = {.Reverse_Left_Back, .Reverse_Right_Back, .Reverse_Middle_Back}
+		}
+		entry.effect, entry.target = .Lamp_Break, lamps[index]
 	case:
 		return entry, false
 	}
