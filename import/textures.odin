@@ -11,7 +11,7 @@ TEXTURE_FOLDERS :: [?]struct {
 	source, owner: string,
 }{{"Textures", "common"}, {"Generic", "generic"}, {"SGS/textures", "sgs"}}
 
-// (hole texture-export :tags asset :sev unchecked :needs (rbz-reader)) every texture the game has to textures/<owner>/ as DDS, paths lowercased: a DDS bytes as stored, a TGA converted; a car's owner is its name in CARS, a stage's its archive name (Maps/<stage>_textures.rbz), keeping the set folders (dry/new) inside it. Symlinks are not followed.
+// (hole texture-export :tags asset :sev unchecked :needs (rbz-reader)) every texture the game has to textures/<owner>/ as DDS, paths lowercased: a DDS bytes as stored, a TGA and a stage's shadow_N.dat converted; a car's owner is its name in CARS, a stage's its archive name (Maps/<stage>_textures.rbz), keeping the set folders (dry/new) inside it. Symlinks are not followed.
 export_textures :: proc(game_directory, output_directory: string) -> Export_Error {
 	textures := path_join(output_directory, "textures")
 	cars := CARS
@@ -68,9 +68,15 @@ copy_dds_archive :: proc(path, target: string) -> Export_Error {
 	if error != .None do return .Bad_Input
 	for entry in archive {
 		name := strings.to_lower(entry.name, context.temp_allocator)
-		if !strings.has_suffix(name, ".dds") do continue
 		slash := strings.index_byte(name, '/')
-		write_texture(path_join(target, name[slash + 1:]), entry.data) or_return
+		inside := name[slash + 1:]
+		if strings.has_suffix(name, ".dds") {
+			write_texture(path_join(target, inside), entry.data) or_return
+		} else if strings.has_prefix(inside, "shadow_") && strings.has_suffix(inside, ".dat") {
+			converted, convert_error := shadow_to_dds(entry.data, context.temp_allocator)
+			if convert_error != .None do return .Bad_Input
+			write_texture(path_join(target, strings.concatenate({strings.trim_suffix(inside, ".dat"), ".dds"}, context.temp_allocator)), converted) or_return
+		}
 	}
 	return .None
 }

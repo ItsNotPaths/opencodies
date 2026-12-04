@@ -29,7 +29,7 @@ textures_copy_every_dds_and_nothing_else :: proc(test: ^testing.T) {
 	archive := build_zip(
 		{
 			stored("track-1_O_textures/dry/new/Road.dds", transmute([]u8)string("road")),
-			stored("track-1_O_textures/shadow_0.dat", transmute([]u8)string("shadow")),
+			stored("track-1_O_textures/shadow_0.dat", []u8{2, 0, 0, 0, 1, 0, 0, 0, 178, 255}),
 		},
 	)
 	put_file(test, fmt.tprintf("%s/Maps/track-1_O_textures.rbz", game), string(archive))
@@ -43,6 +43,42 @@ textures_copy_every_dds_and_nothing_else :: proc(test: ^testing.T) {
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/common/notes.txt", out)))
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/sgs/link.dds", out)))
 	testing.expect(test, !os.exists(fmt.tprintf("%s/textures/track-1_o/shadow_0.dat", out)))
+	shadow, shadow_error := os.read_entire_file_from_path(fmt.tprintf("%s/textures/track-1_o/shadow_0.dds", out), context.temp_allocator)
+	testing.expect(test, shadow_error == nil && slice.equal(shadow[importer.DDS_HEADER_BYTES:], []u8{178, 255}))
+}
+
+@(test)
+shadow_map_becomes_luminance_dds :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dds, error := importer.shadow_to_dds([]u8{3, 0, 0, 0, 2, 0, 0, 0, 0, 178, 255, 200, 201, 202}, context.temp_allocator)
+	testing.expect_value(test, error, importer.Convert_Error.None)
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[12:]), 2) // height
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[16:]), 3) // width
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[20:]), 3) // row pitch: one byte a pixel
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[80:]), 0x20000) // luminance
+	testing.expect_value(test, endian.unchecked_get_u32le(dds[88:]), 8)
+	testing.expect(test, slice.equal(dds[importer.DDS_HEADER_BYTES:], []u8{0, 178, 255, 200, 201, 202}))
+}
+
+@(test)
+shadow_map_refuses_bad_sizes :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	cases := [?]struct {
+		data:  []u8,
+		error: importer.Convert_Error,
+	} {
+		{{}, .Bad_Image},
+		{{2, 0, 0}, .Bad_Image}, // header cut short
+		{{2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3}, .Bad_Image}, // one pixel missing
+		{{2, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3}, .Bad_Image}, // one byte past the pixels
+		{{0, 0, 0, 0, 5, 0, 0, 0}, .Bad_Image}, // no width
+		{{0, 0, 1, 0, 0, 0, 1, 0}, .Too_Large}, // 65536 x 65536 claimed
+		{{255, 255, 255, 255, 255, 255, 255, 255}, .Bad_Image}, // past any size
+	}
+	for item in cases {
+		_, error := importer.shadow_to_dds(item.data, context.temp_allocator)
+		testing.expect_value(test, error, item.error)
+	}
 }
 
 @(test)
