@@ -1,12 +1,9 @@
 package main
 
-import "core:strings"
-
 // A stage's render file (.lbs) and the sky's (Clouds.lbs). Records as the .trk's: a header length (8), type, kind,
 // data length, then the data. All little endian, plain copies. Render space: metres, x, height, z (the stage
 // frame with its y and z swapped). Texture numbers are the stage .ini's TextureN, SpecularTextureN and
 // ShadowTextureN.
-RENDER_MOST_NAME_BYTES :: 256
 
 // Which distance a ground mesh draws at: near inside the near distance, far beyond it less 50 m, any always.
 Detail :: enum {
@@ -85,14 +82,6 @@ Stage_Render :: struct {
 	water:       []Named_Object,
 	puddles:     []Named_Object, // stored but never loaded by the game
 	car_start:   [4][4]f32, // row vectors, as a prop's transform
-}
-
-@(private = "file")
-Cursor :: struct {
-	data:   []u8,
-	at:     int,
-	end:    int,
-	failed: bool,
 }
 
 @(private = "file")
@@ -501,57 +490,4 @@ take_triangles :: proc(indices: []u8, first, count: int, allocator := context.al
 		}
 	}
 	return triangles, .None
-}
-
-@(private = "file")
-fits :: proc(cursor: ^Cursor, count, least_bytes: int) -> bool {
-	return !cursor.failed && count >= 0 && count <= (cursor.end - cursor.at) / least_bytes
-}
-
-@(private = "file")
-take_bytes :: proc(cursor: ^Cursor, count: int) -> []u8 {
-	if cursor.failed || count < 0 || !inside(cursor.data[:cursor.end], cursor.at, count) {
-		cursor.failed = true
-		return nil
-	}
-	bytes := cursor.data[cursor.at:][:count]
-	cursor.at += count
-	return bytes
-}
-
-@(private = "file")
-take_u32 :: proc(cursor: ^Cursor) -> u32 {
-	bytes := take_bytes(cursor, 4)
-	return cursor.failed ? 0 : word32(bytes, 0)
-}
-
-@(private = "file")
-take_u8 :: proc(cursor: ^Cursor) -> u8 {
-	bytes := take_bytes(cursor, 1)
-	return cursor.failed ? 0 : bytes[0]
-}
-
-@(private = "file")
-take_vector :: proc(cursor: ^Cursor) -> (vector: [3]f32) {
-	for &axis in vector do axis = transmute(f32)take_u32(cursor)
-	return
-}
-
-@(private = "file")
-take_transform :: proc(cursor: ^Cursor) -> (transform: [4][4]f32) {
-	for &row in transform do for &cell in row do cell = transmute(f32)take_u32(cursor)
-	return
-}
-
-@(private = "file")
-take_name :: proc(cursor: ^Cursor, allocator := context.allocator) -> string {
-	end := cursor.at
-	for end < cursor.end && end - cursor.at < RENDER_MOST_NAME_BYTES && cursor.data[end] != 0 do end += 1
-	if end >= cursor.end || cursor.data[end] != 0 {
-		cursor.failed = true
-		return ""
-	}
-	name := strings.clone(string(cursor.data[cursor.at:end]), allocator)
-	cursor.at = end + 1
-	return name
 }

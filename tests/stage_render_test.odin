@@ -115,7 +115,7 @@ render_refuses_broken_files :: proc(test: ^testing.T) {
 		{"foliage far kind 3", proc(data: []u8, file: Render_File) {data[file.far_kind_at] = 3}, .Bad_Layout},
 		{"foliage for another block count", proc(data: []u8, file: Render_File) {put_word(data, file.foliage_count_at, 2)}, .Bad_Layout},
 		{"prop placement count past the file", proc(data: []u8, file: Render_File) {put_word(data, file.placement_count_at, 0x0100_0000)}, .Bad_Layout},
-		{"name longer than any", proc(data: []u8, file: Render_File) {slice.fill(data[file.name_at:][:importer.RENDER_MOST_NAME_BYTES + 1], 'A')}, .Bad_Layout},
+		{"name longer than any", proc(data: []u8, file: Render_File) {slice.fill(data[file.name_at:][:importer.MOST_NAME_BYTES + 1], 'A')}, .Bad_Layout},
 		{"record past the file", proc(data: []u8, file: Render_File) {put_word(data, file.last_record_at + 12, 0xffff_ff00)}, .Bad_Layout},
 	}
 	for item in cases {
