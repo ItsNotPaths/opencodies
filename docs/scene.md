@@ -111,6 +111,20 @@ plain arrays (`load_level(corners, codes)`, as opencodies' `sim_load_mesh`).
   along it (a missing one is `none`), and the brake walls as quads.
 - Surfaces: one table per game, name or code to parameters. The sim reads it with the car.
 
+A level made by hand or by a tool (`rbr-levelgen`) is one standard glb, with no files beside it:
+
+- Every triangle in the scene is ground; nodes may use a matrix or translation, rotation and scale, meshes may be
+  indexed or not. Each primitive's material name is a surface's base name (`Gravel_Fine_Shallow`): the host picks the
+  conditions, and the loader takes `<base>_<wetness>`, or the base itself for a surface with none (`Snowwall`). A name
+  that carries a wetness is refused.
+- A node with `extras.rbr.prop` (a body in `prop_bodies.forms`, `PIG`) is a prop: its mesh's corners, each once, are
+  the shape's convex hull, its world transform the placement and scale. Bodies that never move join the ground.
+- The node with `extras.rbr.route` is the road. Its translation animation is the spline: keys at metres along the road,
+  `CUBICSPLINE` as written (glTF's tangents are per metre; each key's in and out tangent must make one tangent per key),
+  `LINEAR` keys with tangents through their neighbours. `extras.rbr.route` holds the timing lines: `start`, `finish`
+  and `splits`, metres along it. Its parent's transform applies.
+- Not yet: brake walls and soft volumes; a `.gltf` with its own files.
+
 ## 3. Frame scene
 
 Plain data in one block (`scene/scene.odin`). It builds on openwavu's `ow_scene.h` (version 2), with three changes:

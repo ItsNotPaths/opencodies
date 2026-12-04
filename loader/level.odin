@@ -58,9 +58,23 @@ load_level :: proc(stage_folder, materials_path, prop_bodies_path: string, wetne
 	ground, ground_problem := read_ground(data, len(picked.maps), allocator)
 	if ground_problem != "" do return level, problem("%s: %s", glb_path, ground_problem, allocator = allocator)
 	append(&props.triangles, ..ground)
-	if prop_problem := add_fixed_props(&props, prop_collision, bodies, table); prop_problem != "" do return level, problem("%s: %s", stage_folder, prop_problem, allocator = allocator)
+	return assemble_level({props, prop_collision, route}, bodies, table, stage_folder, allocator)
+}
+
+// What a level is read from, whichever files gave it: the ground with its surfaces, the props and the road.
+Level_Parts :: struct {
+	ground:         Fixed_Props, // the fixed props join it
+	prop_collision: dataset.Stage_Prop_Collision,
+	route:          dataset.Stage_Route,
+}
+
+// The parts as the sim drives them: fixed props join the ground; props that move get their hulls, bodies and a grid
+// of their rest places; soft volumes are filed by what they cover seen from above. name: the level's, for its problems.
+assemble_level :: proc(parts: Level_Parts, bodies: dataset.Prop_Body_Table, table: dataset.Material_Table, name: string, allocator := context.allocator) -> (level: sim.Level, error: Load_Error) {
+	props, prop_collision, route := parts.ground, parts.prop_collision, parts.route
+	if prop_problem := add_fixed_props(&props, prop_collision, bodies, table); prop_problem != "" do return level, problem("%s: %s", name, prop_problem, allocator = allocator)
 	moving := Moving_Props{make([dynamic]sim.Prop_Shape, allocator), make([dynamic]sim.Prop_Body, allocator), make([dynamic]sim.Level_Prop, allocator)}
-	if prop_problem := add_moving_props(&moving, &props.materials, prop_collision, bodies, table, allocator); prop_problem != "" do return level, problem("%s: %s", stage_folder, prop_problem, allocator = allocator)
+	if prop_problem := add_moving_props(&moving, &props.materials, prop_collision, bodies, table, allocator); prop_problem != "" do return level, problem("%s: %s", name, prop_problem, allocator = allocator)
 	level.ground = props.triangles[:]
 	level.materials = props.materials[:]
 	level.surface_maps = props.surface_maps[:]
@@ -72,13 +86,13 @@ load_level :: proc(stage_folder, materials_path, prop_bodies_path: string, wetne
 	for prop, index in level.props do boxes[index] = sim.prop_box(prop)
 	level.prop_grid = sim.build_box_grid(boxes, allocator)
 	soft := make([dynamic]sim.Soft_Volume, allocator)
-	if soft_problem := add_soft_volumes(&soft, prop_collision, bodies); soft_problem != "" do return level, problem("%s: %s", stage_folder, soft_problem, allocator = allocator)
+	if soft_problem := add_soft_volumes(&soft, prop_collision, bodies); soft_problem != "" do return level, problem("%s: %s", name, soft_problem, allocator = allocator)
 	level.soft_volumes = soft[:]
 	soft_boxes := make([][2][2]f32, len(level.soft_volumes), context.temp_allocator)
 	for volume, index in level.soft_volumes do soft_boxes[index] = sim.soft_volume_box(volume)
 	level.soft_grid = sim.build_box_grid(soft_boxes, allocator)
 
-	if len(route.spline) < 2 do return level, problem("%s: a route of %d points", stage_folder, len(route.spline), allocator = allocator)
+	if len(route.spline) < 2 do return level, problem("%s: a route of %d points", name, len(route.spline), allocator = allocator)
 	level.route_spline = route.spline
 	level.brake_walls = route.brake_walls
 	// a stage without a start or finish line kept the clock's 0 m for it
@@ -134,7 +148,6 @@ read_ground :: proc(data: []u8, map_count: int, allocator := context.allocator) 
 }
 
 // A regular file of at most `most` bytes.
-@(private = "file")
 read_capped :: proc(path: string, most: int) -> ([]u8, string) {
 	information, stat_error := os.stat(path, context.temp_allocator)
 	if stat_error != nil || information.type != .Regular do return nil, fmt.tprintf("%s: no such file", path)
@@ -144,7 +157,6 @@ read_capped :: proc(path: string, most: int) -> ([]u8, string) {
 	return data, ""
 }
 
-@(private = "file")
 problem :: proc(format: string, arguments: ..any, allocator := context.allocator) -> Load_Error {
 	return {fmt.aprintf(format, ..arguments, allocator = allocator)}
 }
