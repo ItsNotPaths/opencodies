@@ -9,4 +9,5 @@ ninja -C vendor/unicorn/build >/dev/null
 (cd vendor/opencodies/sim && zig build -Drelease)
 mkdir -p build
 odin build import -out:build/rbr-import -vet -strict-style
-echo build/rbr-import
+odin build levelgen -out:build/rbr-levelgen -vet -strict-style
+echo build/rbr-import build/rbr-levelgen
