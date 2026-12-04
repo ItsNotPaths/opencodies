@@ -808,7 +808,7 @@ fn placeAt(model: u32, x: f32, y: f32, z: f32) exports.PropPlacement {
 // the slot the prop is awake in
 fn propSlot(world: *const World, index: u32) ?u32 {
     return switch (world.props.places[index]) {
-        .asleep => null,
+        .placed, .asleep => null,
         .awake => |slot| slot,
     };
 }
@@ -857,7 +857,7 @@ test "with no slot open a prop stays asleep, a static the car stops at" {
     for (0..50) |_| world.step(&none, dt);
     try expect(propSlot(&world, 0) == null);
     try expect(@abs(carSpeed(&world)) < 0.5);
-    try expect(std.mem.eql(f32, &@as([3]f32, world.props.places[0].asleep.position), &[3]f32{ 0, -8, post_rest }));
+    try expect(world.props.places[0] == .placed);
 }
 
 test "a woken prop settles and sleeps again where it lies, handing its slot back" {
@@ -916,30 +916,102 @@ test "a loose body rests on a sleeping prop and never wakes it" {
     try expect(state.position[2] > 1.3); // on top of the post
 }
 
-test "a restored world with an awake prop runs the same bits; a snapshot from before it woke is refused" {
+// a box slid into a post: the post wakes by step 15, is shoved and sleeps again, moved, by step 150
+fn knockedPost(world: *World) !void {
+    try world.level.setTrack(try level());
+    try expect(exports.world_set_props(world, &[_]exports.PropModel{propModel(25)}, 1, &[_]exports.PropPlacement{placeAt(0, 0, -2.5, post_rest)}, 1));
+    var sliding = boxAt(0, 0, box_rest);
+    sliding.velocity[1] = -6;
+    try expect(exports.world_add_body(world, 0, &box, &sliding));
+}
+
+fn saveWorld(world: *const World, out: *[max_snapshot_size]u8) []u8 {
+    const size = world.snapshotSize();
+    world.snapshot(out[0..size]);
+    return out[0..size];
+}
+
+test "a rollback crosses a wake and a sleep: from before the prop woke and from while it was awake, the same bits" {
     var world = try World.init(max_slots);
     defer world.deinit();
-    try coastAtProps(&world, &.{propModel(25)}, &.{placeAt(0, 0, -8, post_rest)});
-    var before: [max_snapshot_size]u8 = undefined;
-    const before_size = world.snapshotSize();
-    world.snapshot(before[0..before_size]);
+    try knockedPost(&world);
     const none: [max_slots]sim.Input = @splat(.{});
-    for (0..15) |_| world.step(&none, dt);
-    try expect(propSlot(&world, 0) != null);
-    var saved: [max_snapshot_size]u8 = undefined;
-    const size = world.snapshotSize();
-    world.snapshot(saved[0..size]);
-    var first: [10]u64 = undefined;
-    for (&first) |*hash| {
+    var before_buffer: [max_snapshot_size]u8 = undefined;
+    const before = saveWorld(&world, &before_buffer);
+    var awake_buffer: [max_snapshot_size]u8 = undefined;
+    var awake: []u8 = &.{};
+    var hashes: [150]u64 = undefined;
+    for (&hashes, 0..) |*hash, step| {
         world.step(&none, dt);
         hash.* = world.hash();
+        if (step == 20) {
+            try expect(propSlot(&world, 0) != null);
+            awake = saveWorld(&world, &awake_buffer);
+        }
     }
-    try expect(world.restore(saved[0..size]));
-    for (first) |hash| {
+    try expect(world.props.places[0] == .asleep); // moved, its slot open again
+    var after_buffer: [max_snapshot_size]u8 = undefined;
+    const after = saveWorld(&world, &after_buffer);
+
+    try expect(world.restore(before));
+    try expect(world.props.places[0] == .placed);
+    for (hashes) |hash| {
         world.step(&none, dt);
         try expect(world.hash() == hash);
     }
-    try expect(!world.restore(before[0..before_size])); // (prop-restore)
+    try expect(world.restore(awake));
+    try expect(propSlot(&world, 0) != null);
+    for (hashes[21..]) |hash| {
+        world.step(&none, dt);
+        try expect(world.hash() == hash);
+    }
+    try expect(world.restore(before));
+    try expect(world.restore(after)); // forward again: asleep where it was moved to
+    try expect(world.hash() == hashes[hashes.len - 1]);
+    try expect(world.props.places[0] == .asleep);
+}
+
+test "a restore refuses a prop past the props or named twice, a car's slot as a prop's, and changes nothing" {
+    var world = try World.init(4);
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    const placements = [_]exports.PropPlacement{ placeAt(0, 0, -20, post_rest), placeAt(0, 4, -20, post_rest), placeAt(0, 8, -20, post_rest) };
+    try expect(exports.world_set_props(&world, &[_]exports.PropModel{propModel(25)}, 1, &placements, placements.len));
+    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, 0, box_rest)));
+    var moved = world.props.placements[2];
+    moved.position[0] += 1;
+    world.props.places[2] = .{ .asleep = moved };
+    world.slots[1] = .{ .prop = .{ .index = 1, .state = world.props.placements[1], .still = 0 } };
+    world.props.places[1] = .{ .awake = 1 };
+    var good_buffer: [max_snapshot_size]u8 = undefined;
+    const good = saveWorld(&world, &good_buffer);
+    const hash = world.hash();
+    const pose_size = pack.packedSize(root.body.State);
+    const slots_size = good.len - 4 - (4 + pose_size); // then the count and one moved prop
+    const prop_at = 1 + pose_size; // slot 1's kind byte
+    var bytes: [max_snapshot_size]u8 = undefined;
+
+    @memcpy(bytes[0..good.len], good);
+    std.mem.writeInt(u32, bytes[prop_at + 1 ..][0..4], 3, .little); // past the props
+    try expect(!world.restore(bytes[0..good.len]));
+    @memcpy(bytes[0..good.len], good);
+    std.mem.writeInt(u32, bytes[slots_size + 4 ..][0..4], 1, .little); // the awake prop again, as moved
+    try expect(!world.restore(bytes[0..good.len]));
+    @memcpy(bytes[0..good.len], good);
+    bytes[0] = 4; // the solid body's slot as a prop's
+    try expect(!world.restore(bytes[0..good.len]));
+    @memcpy(bytes[0..good.len], good);
+    std.mem.writeInt(u32, bytes[slots_size..][0..4], 2, .little); // two moved props, one there
+    try expect(!world.restore(bytes[0..good.len]));
+    try expect(!world.restore(good[0 .. good.len - 1]));
+    @memcpy(bytes[0..good.len], good);
+    bytes[good.len] = 0;
+    try expect(!world.restore(bytes[0 .. good.len + 1]));
+    try expect(world.hash() == hash);
+    try expect(world.restore(good));
+    try expect(world.hash() == hash);
+    world.props.places[2].asleep.position[0] += 1; // a moved prop's pose is in the hash
+    try expect(world.hash() != hash);
 }
 
 test "the C ABI refuses props it cannot step and a prop's slot to remove" {

@@ -3,6 +3,7 @@ const std = @import("std");
 const sim_model = @import("../sim.zig");
 const zon = @import("../zon.zig");
 const Car = @import("../car.zig").Car;
+const body_model = @import("../shared/body.zig");
 const chassis = @import("../shared/chassis.zig");
 const V3 = @import("../shared/vec.zig").V3;
 const contact = @import("contact.zig");
@@ -283,13 +284,15 @@ fn buildProps(props: *world_model.Props, models: []const PropModel, placements: 
         model.* = .{ .body = copyBody(given.body, arena) catch return false, .settle = settleOf(given) catch return false };
     }
     props.model_of = arena.alloc(u32, placements.len) catch return false;
+    props.placements = arena.alloc(body_model.State, placements.len) catch return false;
     props.places = arena.alloc(world_model.PropPlace, placements.len) catch return false;
-    for (placements, props.model_of, props.places) |placement, *model, *place| {
+    @memset(props.places, .placed);
+    for (placements, props.model_of, props.placements) |placement, *model, *placed| {
         if (placement.model >= models.len) return false;
         const pose: sim_model.State = .{ .position = placement.position, .axes = placement.axes, .velocity = @splat(0), .angular_velocity = @splat(0) };
         if (!sim_model.validState(pose)) return false;
         model.* = placement.model;
-        place.* = .{ .asleep = sim_model.fromAbi(pose) };
+        placed.* = sim_model.fromAbi(pose);
     }
     return true;
 }
@@ -310,6 +313,7 @@ pub export fn world_get_prop_state(world: ?*const World, index: u32, out: ?*sim_
     const result = out orelse return false;
     if (index >= target.props.places.len) return false;
     result.* = switch (target.props.places[index]) {
+        .placed => sim_model.toAbi(target.props.placements[index]),
         .asleep => |pose| sim_model.toAbi(pose),
         .awake => |slot| sim_model.toAbi(target.slots[slot].prop.state),
     };
@@ -365,7 +369,8 @@ pub export fn world_snapshot(world: ?*const World, out: ?[*]u8, size: u32) bool 
     return true;
 }
 
-// false: another size, or other slots taken than when the snapshot was made
+// false, and nothing changed: not one whole snapshot, a car or solid body joined or left since it was made, or a prop
+// it names past the props or twice. Slots the sim fills with props may differ: a rollback crosses wakes and sleeps
 pub export fn world_restore(world: ?*World, source: ?[*]const u8, size: u32) bool {
     const target = world orelse return false;
     const bytes = source orelse return false;

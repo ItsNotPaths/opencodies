@@ -82,14 +82,16 @@ pub const Settle = union(enum) {
     after: struct { delay: f32, speed: f32, spin: f32 },
 };
 
-// where a level prop is: asleep at a pose with no motion, a static to every body, or awake in a slot
-pub const PropPlace = union(enum) { asleep: body_model.State, awake: u32 };
+// where a level prop is: asleep where the level placed it, asleep at a pose it was moved to, or awake in a slot.
+// Asleep it has no motion and is a static to every body
+pub const PropPlace = union(enum) { placed, asleep: body_model.State, awake: u32 };
 
-// a level's props: their kinds and where each one is
+// a level's props: their kinds, where the level placed each one and where each one is
 pub const Props = struct {
     memory: std.heap.ArenaAllocator = .init(allocator), // the models' hulls
     models: []PropModel = &.{},
     model_of: []u32 = &.{}, // per prop, into models
+    placements: []body_model.State = &.{}, // per prop, with no motion
     places: []PropPlace = &.{},
 };
 
@@ -128,6 +130,7 @@ const dr1_size = pack.packedSize(dr1_car.State);
 const free_size = pack.packedSize(body_model.State);
 const prop_size = pack.packedSize(PropSlot);
 pub const max_slot_size: u32 = 1 + @max(d3_size, dr1_size, free_size, prop_size); // its kind, then its state
+const moved_size = 4 + free_size; // a moved prop in the snapshot: its index, its pose
 
 fn stateSize(slot: Slot) u32 {
     return switch (slot) {
@@ -180,6 +183,7 @@ pub const World = struct {
         rested: []bool, // per slot, pushed off the level or a sleeping prop in the last solve
         copies: []body_model.State,
         before: []body_model.State, // the moving bodies' states before a solve that woke a prop
+        claimed: []bool, // per prop, named once in a snapshot being restored
         found: []contact.Pair,
         hits: []solver.Hit,
         scratch: solver.Scratch,
@@ -195,6 +199,7 @@ pub const World = struct {
                 .rested = try arena.alloc(bool, slot_count),
                 .copies = try arena.alloc(body_model.State, slot_count),
                 .before = try arena.alloc(body_model.State, slot_count),
+                .claimed = try arena.alloc(bool, prop_count),
                 .found = try arena.alloc(contact.Pair, contacts),
                 .hits = try arena.alloc(solver.Hit, contacts),
                 .scratch = try .init(arena, contacts, bodies),
@@ -248,15 +253,21 @@ pub const World = struct {
         return world.props.models[world.props.model_of[index]];
     }
 
+    // a sleeping prop's pose; null: awake
+    pub fn sleepingPose(world: *World, index: u32) ?*body_model.State {
+        return switch (world.props.places[index]) {
+            .placed => &world.props.placements[index],
+            .asleep => |*pose| pose,
+            .awake => null,
+        };
+    }
+
     // after bodies[0..count]: the sleeping props that a moving one of bodies[0..moving] can reach in the next step,
     // as bodies nothing moves; the new count
     fn gatherSleepers(world: *World, bodies: []contact.Body, moving: usize, count: usize, dt: f32) usize {
         var next = count;
-        for (world.props.places, 0..) |*place, index| {
-            const pose = switch (place.*) {
-                .asleep => |*pose| pose,
-                .awake => continue,
-            };
+        for (0..world.props.places.len) |index| {
+            const pose = world.sleepingPose(@intCast(index)) orelse continue;
             const model = world.propModel(@intCast(index));
             const sleeper = contact.Body.of(model.body.rigid(), model.body.hull, pose, .prop).fixed();
             const box = contact.reachBox(sleeper, dt);
@@ -287,7 +298,7 @@ pub const World = struct {
         const slot = for (world.slots, 0..) |slot, slot_index| {
             if (slot == .open) break slot_index;
         } else return false;
-        var prop: PropSlot = .{ .index = index, .state = world.props.places[index].asleep, .still = 0 };
+        var prop: PropSlot = .{ .index = index, .state = world.sleepingPose(index).?.*, .still = 0 };
         prop.fall(dt);
         world.slots[slot] = .{ .prop = prop };
         world.props.places[index] = .{ .awake = @intCast(slot) };
@@ -449,7 +460,7 @@ pub const World = struct {
             for (hits) |hit| {
                 if (hit.second < moving or hit.second >= count) continue;
                 const index = world.room.sleeper_of[hit.second - moving];
-                if (world.props.places[index] == .asleep and world.wakes(index, hit.impulse) and world.wake(index, dt)) woke = true;
+                if (world.props.places[index] != .awake and world.wakes(index, hit.impulse) and world.wake(index, dt)) woke = true;
             }
             if (!woke) break;
             for (bodies[0..moving], world.room.before[0..moving]) |body, state| body.state.* = state;
@@ -502,13 +513,26 @@ pub const World = struct {
     pub fn snapshotSize(world: *const World) u32 {
         var size: u32 = 0;
         for (world.slots) |slot| size += 1 + stateSize(slot);
-        return size;
+        return size + 4 + world.movedCount() * moved_size;
     }
 
-    // per slot its kind, a byte, then its car's state; out.len: snapshotSize
+    // per slot its kind, a byte, then its state; then the props asleep where they were moved to, a count and each
+    // one's index and pose, by index. The props asleep where placed are not in it. out.len: snapshotSize
     pub fn snapshot(world: *const World, out: []u8) void {
         var cursor = out.ptr;
         for (world.slots) |*slot| save(slot, &cursor);
+        var count = world.movedCount();
+        pack.move(&count, &cursor, .save);
+        for (world.props.places, 0..) |*place, index| switch (place.*) {
+            .placed, .awake => {},
+            .asleep => |*pose| saveMoved(@intCast(index), pose, &cursor),
+        };
+    }
+
+    fn movedCount(world: *const World) u32 {
+        var count: u32 = 0;
+        for (world.props.places) |place| count += @intFromBool(place == .asleep);
+        return count;
     }
 
     fn save(slot: *const Slot, cursor: *[*]u8) void {
@@ -523,39 +547,99 @@ pub const World = struct {
         }
     }
 
-    // false, and nothing changed: another size, or other slots taken, or another prop in a prop's slot
-    // (hole prop-restore :tags world :sev missing-system) restore needs the same slots taken and the same prop in each; a rollback across a wake or a sleep fails. The snapshot must carry each slot's occupant and the poses of the props that moved and sleep again
+    fn saveMoved(index: u32, pose: *const body_model.State, cursor: *[*]u8) void {
+        var named = index;
+        pack.move(&named, cursor, .save);
+        pack.move(pose, cursor, .save);
+    }
+
+    // false, and nothing changed: the bytes not one whole snapshot, a car or solid body's slot taken or open
+    // otherwise than in it, or a prop past the props or named twice. A slot may be open in one and hold a prop in
+    // the other: the sim fills and empties those, so a rollback crosses wakes and sleeps
     pub fn restore(world: *World, source: []const u8) bool {
-        if (source.len != world.snapshotSize()) return false;
-        var at: usize = 0;
-        for (world.slots) |slot| {
-            if (source[at] != @backingInt(std.meta.activeTag(slot))) return false;
-            var cursor = source.ptr + at + 1;
-            const fits = switch (slot) {
-                .open => true,
-                .d3 => pack.fits(force.State, &cursor),
-                .dr1 => pack.fits(dr1_car.State, &cursor),
-                .free => pack.fits(body_model.State, &cursor),
-                .prop => |prop| pack.fits(PropSlot, &cursor) and std.mem.readInt(u32, source[at + 1 ..][0..4], .little) == prop.index,
-            };
-            if (!fits) return false; // an enum's bytes name no tag
-            at += 1 + stateSize(slot);
-        }
+        if (!world.restorable(source)) return false;
         var cursor = source.ptr;
-        for (world.slots) |*slot| {
+        @memset(world.props.places, .placed);
+        for (world.slots, 0..) |*slot, slot_index| {
+            const kind = std.enums.fromInt(Kind, cursor[0]).?; // restorable checked it
             cursor += 1;
-            switch (slot.*) {
-                .open => {},
-                .d3 => |*d3| pack.move(&d3.state, &cursor, .load),
-                .dr1 => |*dr1| pack.move(&dr1.game.state, &cursor, .load),
-                .free => |*free| pack.move(&free.state, &cursor, .load),
-                .prop => |*prop| pack.move(prop, &cursor, .load),
+            switch (kind) {
+                .open => slot.* = .open,
+                .d3 => pack.move(&slot.d3.state, &cursor, .load),
+                .dr1 => pack.move(&slot.dr1.game.state, &cursor, .load),
+                .free => pack.move(&slot.free.state, &cursor, .load),
+                .prop => {
+                    var prop: PropSlot = undefined;
+                    pack.move(&prop, &cursor, .load);
+                    slot.* = .{ .prop = prop };
+                    world.props.places[prop.index] = .{ .awake = @intCast(slot_index) };
+                },
             }
+        }
+        var count: u32 = undefined;
+        pack.move(&count, &cursor, .load);
+        for (0..count) |_| {
+            var index: u32 = undefined;
+            var pose: body_model.State = undefined;
+            pack.move(&index, &cursor, .load);
+            pack.move(&pose, &cursor, .load);
+            world.props.places[index] = .{ .asleep = pose };
         }
         return true;
     }
 
-    // over the snapshot's bytes, a slot at a time
+    fn restorable(world: *World, source: []const u8) bool {
+        @memset(world.room.claimed, false);
+        var cursor = source.ptr;
+        const end = source.ptr + source.len;
+        for (world.slots) |slot| {
+            if (cursor == end) return false;
+            const kind = std.enums.fromInt(Kind, cursor[0]) orelse return false;
+            const own = std.meta.activeTag(slot);
+            const swaps = (kind == .open or kind == .prop) and (own == .open or own == .prop);
+            if (kind != own and !swaps) return false;
+            cursor += 1;
+            const size = switch (kind) {
+                .open => 0,
+                .d3 => d3_size,
+                .dr1 => dr1_size,
+                .free => free_size,
+                .prop => prop_size,
+            };
+            if (end - cursor < size) return false;
+            const state_start = cursor;
+            const fits = switch (kind) {
+                .open => true,
+                .d3 => pack.fits(force.State, &cursor),
+                .dr1 => pack.fits(dr1_car.State, &cursor),
+                .free => pack.fits(body_model.State, &cursor),
+                .prop => pack.fits(PropSlot, &cursor) and world.claim(std.mem.readInt(u32, state_start[0..4], .little)),
+            };
+            if (!fits) return false; // an enum's bytes name no tag
+        }
+        if (end - cursor < 4) return false;
+        const count = std.mem.readInt(u32, cursor[0..4], .little);
+        cursor += 4;
+        if (count > world.props.places.len or end - cursor != count * moved_size) return false;
+        var last: ?u32 = null;
+        for (0..count) |_| {
+            const index = std.mem.readInt(u32, cursor[0..4], .little);
+            if (last != null and index <= last.?) return false; // by index, once each
+            if (!world.claim(index)) return false;
+            last = index;
+            cursor += moved_size;
+        }
+        return true;
+    }
+
+    // a prop a snapshot names: false when past the props or named before
+    fn claim(world: *World, index: u32) bool {
+        if (index >= world.props.places.len or world.room.claimed[index]) return false;
+        world.room.claimed[index] = true;
+        return true;
+    }
+
+    // over the snapshot's bytes, a slot and then a moved prop at a time
     pub fn hash(world: *const World) u64 {
         var hasher: std.hash.Wyhash = .init(0);
         var bytes: [max_slot_size]u8 = undefined;
@@ -564,6 +648,18 @@ pub const World = struct {
             save(slot, &cursor);
             hasher.update(bytes[0 .. 1 + stateSize(slot.*)]);
         }
+        var count = world.movedCount();
+        var cursor: [*]u8 = &bytes;
+        pack.move(&count, &cursor, .save);
+        hasher.update(bytes[0..4]);
+        for (world.props.places, 0..) |*place, index| switch (place.*) {
+            .placed, .awake => {},
+            .asleep => |*pose| {
+                cursor = &bytes;
+                saveMoved(@intCast(index), pose, &cursor);
+                hasher.update(bytes[0..moved_size]);
+            },
+        };
         return hasher.final();
     }
 };
