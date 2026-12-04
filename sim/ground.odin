@@ -20,12 +20,13 @@ Ground_Triangle :: struct {
 // Cells over a triangle's uv square, row by row down v, each an index into Level.materials.
 Surface_Map :: [SURFACE_MAP_SIDE * SURFACE_MAP_SIDE]u8
 
-// The ground's triangles by the cells of a grid seen from above, so a search tests only those near it.
-Ground_Grid :: struct {
+// Things by the cells of a grid seen from above, so a search tests only those near it: the ground's triangles,
+// the props.
+Box_Grid :: struct {
 	origin:        [2]f32, // the low corner of cell 0
 	columns, rows: int,
-	starts:        []u32, // per cell, where its triangles begin; one more at the end
-	triangles:     []u32, // into Level.ground
+	starts:        []u32, // per cell, where its entries begin; one more at the end
+	entries:       []u32, // into what the grid files
 }
 
 Ground_Hit :: struct {
@@ -36,30 +37,37 @@ Ground_Hit :: struct {
 }
 
 // Each triangle goes in every cell its box seen from above overlaps.
-build_ground_grid :: proc(triangles: []Ground_Triangle, allocator := context.allocator) -> (grid: Ground_Grid) {
-	if len(triangles) == 0 {
+build_ground_grid :: proc(triangles: []Ground_Triangle, allocator := context.allocator) -> Box_Grid {
+	boxes := make([][2][2]f32, len(triangles), context.temp_allocator)
+	for triangle, index in triangles do boxes[index] = triangle_box(triangle)
+	return build_box_grid(boxes, allocator)
+}
+
+// Each box seen from above goes in every cell it overlaps; an entry is the box's index.
+build_box_grid :: proc(boxes: [][2][2]f32, allocator := context.allocator) -> (grid: Box_Grid) {
+	if len(boxes) == 0 {
 		grid.starts = make([]u32, 1, allocator)
 		return
 	}
-	low, high := triangles[0].corners[0].xy, triangles[0].corners[0].xy
-	for triangle in triangles do for corner in triangle.corners do low, high = linalg.min(low, corner.xy), linalg.max(high, corner.xy)
+	low, high := boxes[0][0], boxes[0][1]
+	for box in boxes do low, high = linalg.min(low, box[0]), linalg.max(high, box[1])
 	grid.origin = low
 	grid.columns = int((high.x - low.x) / GROUND_CELL_SIZE) + 1
 	grid.rows = int((high.y - low.y) / GROUND_CELL_SIZE) + 1
 	grid.starts = make([]u32, grid.columns * grid.rows + 1, allocator)
-	for triangle in triangles {
-		first, last, _ := grid_cells(grid, triangle_box(triangle))
+	for box in boxes {
+		first, last, _ := grid_cells(grid, box)
 		for row in first.y ..= last.y do for column in first.x ..= last.x do grid.starts[row * grid.columns + column + 1] += 1
 	}
 	for cell in 1 ..< len(grid.starts) do grid.starts[cell] += grid.starts[cell - 1]
-	grid.triangles = make([]u32, grid.starts[len(grid.starts) - 1], allocator)
+	grid.entries = make([]u32, grid.starts[len(grid.starts) - 1], allocator)
 	filled := make([]u32, grid.columns * grid.rows, context.temp_allocator)
-	for triangle, index in triangles {
-		first, last, _ := grid_cells(grid, triangle_box(triangle))
+	for box, index in boxes {
+		first, last, _ := grid_cells(grid, box)
 		for row in first.y ..= last.y {
 			for column in first.x ..= last.x {
 				cell := row * grid.columns + column
-				grid.triangles[grid.starts[cell] + filled[cell]] = u32(index)
+				grid.entries[grid.starts[cell] + filled[cell]] = u32(index)
 				filled[cell] += 1
 			}
 		}
@@ -77,7 +85,7 @@ ground_hit :: proc(level: Level, start, direction: [3]f32, length: f32) -> (near
 	for row in first.y ..= last.y {
 		for column in first.x ..= last.x {
 			cell := row * grid.columns + column
-			for index in grid.triangles[grid.starts[cell]:grid.starts[cell + 1]] {
+			for index in grid.entries[grid.starts[cell]:grid.starts[cell + 1]] {
 				triangle := level.ground[index]
 				a, b, c := triangle.corners[0], triangle.corners[1], triangle.corners[2]
 				edge_one, edge_two := b - a, c - a
@@ -128,7 +136,7 @@ ground_cast :: proc(level: Level, start, end: [3]f32) -> (nearest: Ground_Cast, 
 	for row in first.y ..= last.y {
 		for column in first.x ..= last.x {
 			cell := row * grid.columns + column
-			for index in grid.triangles[grid.starts[cell]:grid.starts[cell + 1]] {
+			for index in grid.entries[grid.starts[cell]:grid.starts[cell + 1]] {
 				triangle := level.ground[index]
 				a := triangle.corners[0]
 				edge_one, edge_two := triangle.corners[1] - a, triangle.corners[2] - a
@@ -164,7 +172,7 @@ point_under_ground :: proc(level: Level, point: [3]f32) -> (nearest: Ground_Cast
 	for row in first.y ..= last.y {
 		for column in first.x ..= last.x {
 			cell := row * grid.columns + column
-			for index in grid.triangles[grid.starts[cell]:grid.starts[cell + 1]] {
+			for index in grid.entries[grid.starts[cell]:grid.starts[cell + 1]] {
 				triangle := level.ground[index]
 				a, b, c := triangle.corners[0], triangle.corners[1], triangle.corners[2]
 				normal := linalg.cross(b - a, c - a)
@@ -208,8 +216,7 @@ triangle_box :: proc(triangle: Ground_Triangle) -> [2][2]f32 {
 }
 
 // The cells a box seen from above overlaps, clamped to the grid; false when it misses the grid.
-@(private = "file")
-grid_cells :: proc(grid: Ground_Grid, box: [2][2]f32) -> (first, last: [2]int, overlaps: bool) {
+grid_cells :: proc(grid: Box_Grid, box: [2][2]f32) -> (first, last: [2]int, overlaps: bool) {
 	if grid.columns == 0 do return
 	low := (box[0] - grid.origin) / GROUND_CELL_SIZE
 	high := (box[1] - grid.origin) / GROUND_CELL_SIZE

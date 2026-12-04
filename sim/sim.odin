@@ -32,12 +32,16 @@ Controls :: struct {
 // The stage as plain data the host keeps.
 Level :: struct {
 	ground:       []Ground_Triangle,
-	ground_grid:  Ground_Grid, // build_ground_grid of ground
+	ground_grid:  Box_Grid, // build_ground_grid of ground
 	surface_maps: []Surface_Map,
 	materials:    []Material, // by the surface maps' cells
 	route_spline: []Route_Point, // the road's centre line
 	lines:        Stage_Lines,
 	brake_walls:  []Brake_Wall_Quad,
+	prop_shapes:  []Prop_Shape,
+	prop_bodies:  []Prop_Body,
+	props:        []Level_Prop, // the ones that move; fixed props are part of the ground
+	prop_grid:    Box_Grid, // the props by their rest places
 }
 
 Sim :: struct {
@@ -46,6 +50,7 @@ Sim :: struct {
 	assists:   Assists,
 	car_state: Car_State,
 	level:     Level,
+	props:     Prop_World, // start_props of the level
 	clock: Stage_Clock,
 	tick:  Tick,
 	time:  f64, // s on the world clock
@@ -106,8 +111,15 @@ step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) -> (events: Events)
 		stepped := controls
 		stepped.gear = sim.shift
 		sim.shift = Keep_Gear{}
-		step_car(sim.car, sim.tyre, sim.level, sim.assists, &sim.car_state, stepped, STEP_TIME, &events)
-		sim.time += STEP_TIME
+		step_once(sim, stepped, &events)
 	}
 	return
+}
+
+// One fixed step of the car, then the props: the car meets them after its own pass against the ground.
+step_once :: proc(sim: ^Sim, controls: Controls, events: ^Events) {
+	step_car(sim.car, sim.tyre, sim.level, sim.assists, &sim.car_state, controls, STEP_TIME, events)
+	if sim.car_state.steps % COLLISION_EVERY == 0 do collide_car_with_props(sim.car, sim.level, &sim.props, &sim.car_state)
+	step_props(sim.level, &sim.props, STEP_TIME)
+	sim.time += STEP_TIME
 }

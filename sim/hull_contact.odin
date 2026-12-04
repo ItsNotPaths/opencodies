@@ -37,27 +37,54 @@ pose_of :: proc(state: Body_State) -> Body_Pose {
 
 // (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull against the ground every 4th step: swept points, sunk points, ridge edges, the centre fallback; springs and push out; each impulse damages the car at the hull's zones there. Not yet: brake walls, other bodies and props, and the part hulls (doors, bonnet, exhaust, bumpers, wing) which do not import
 collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
-	body := &state.body
-	if len(car.hull.points) == 0 do return
+	pass := Ground_Pass{car.body, car.hull, &state.body, &state.latch, &state.springs, &state.spring_count}
+	impacts := hull_against_ground(level, pass)
+	for impact in impacts.items[:impacts.count] do hit(car, state, impact.point, impact.impulse)
+}
+
+// One body's hull and what its pass against the ground keeps.
+Ground_Pass :: struct {
+	body:         Body,
+	hull:         Hull,
+	state:        ^Body_State,
+	latch:        ^Body_Pose, // at the last pass
+	springs:      ^[MOST_CONTACT_SPRINGS]Contact_Spring,
+	spring_count: ^int,
+}
+
+Ground_Impact :: struct {
+	point:   [3]f32, // world
+	impulse: f32, // along the contact's normal; 0 for a contact that only touched
+}
+
+Ground_Impacts :: struct {
+	items: [2 * MOST_HULL_CONTACTS]Ground_Impact,
+	count: int,
+}
+
+// The hull swept from the last pass's pose to now against the ground, then sunk in; the impulses it took, in order.
+hull_against_ground :: proc(level: Level, pass: Ground_Pass) -> (impacts: Ground_Impacts) {
+	body := pass.state
+	if len(pass.hull.points) == 0 do return
 	swept: Hull_Contacts
-	for point in car.hull.points {
+	for point in pass.hull.points {
 		// every point, however little it moved; the original skipped moves under 0.316 m against brake walls
-		hit := ground_cast(level, place(state.latch, point), place(pose_of(body^), point)) or_continue
+		hit := ground_cast(level, place(pass.latch^, point), place(pose_of(body^), point)) or_continue
 		add_contact(&swept, {hit.point, hit.normal, point, hit.fraction, ground_material(level, hit)})
 	}
 	if swept.count > 0 {
 		first := f32(1)
 		for contact in swept.items[:swept.count] do first = min(first, contact.fraction)
-		rewind(body, state.latch, first)
+		rewind(body, pass.latch^, first)
 		for contact in swept.items[:swept.count] {
 			if contact.fraction - IMPULSE_WINDOW > first do continue
-			hit(car, state, contact.point, impact_with_world(car.body, body, contact.point, contact.normal, contact.material))
+			add_impact(&impacts, {contact.point, impact_with_world(pass.body, body, contact.point, contact.normal, contact.material)})
 		}
 		move_on(body, (1 - first) * COLLISION_EVERY * STEP_TIME)
 	}
 
-	sunk := sunk_contacts(level, car.hull, body^)
-	state.spring_count = 0
+	sunk := sunk_contacts(level, pass.hull, body^)
+	pass.spring_count^ = 0
 	pushes: [MOST_CONTACT_SPRINGS][3]f32
 	push_count := 0
 	for contact in sunk.items[:sunk.count] {
@@ -68,14 +95,22 @@ collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
 			pushes[push_count] = -sink * contact.normal
 			push_count += 1
 		}
-		if state.spring_count == MOST_CONTACT_SPRINGS do continue
+		if pass.spring_count^ == MOST_CONTACT_SPRINGS do continue
 		friction := 0.5 * (contact.material.impact_friction_slow + contact.material.impact_friction_fast)
-		state.springs[state.spring_count] = {contact.point, contact.vertex, contact.normal, friction, contact.material.response}
-		state.spring_count += 1
+		pass.springs[pass.spring_count^] = {contact.point, contact.vertex, contact.normal, friction, contact.material.response}
+		pass.spring_count^ += 1
 	}
 	push_out(body, pushes[:push_count])
-	for contact in sunk.items[:sunk.count] do hit(car, state, contact.point, impact_with_world(car.body, body, contact.point, contact.normal, contact.material))
-	state.latch = pose_of(body^)
+	for contact in sunk.items[:sunk.count] do add_impact(&impacts, {contact.point, impact_with_world(pass.body, body, contact.point, contact.normal, contact.material)})
+	pass.latch^ = pose_of(body^)
+	return
+}
+
+@(private = "file")
+add_impact :: proc(impacts: ^Ground_Impacts, impact: Ground_Impact) {
+	if impacts.count == len(impacts.items) do return
+	impacts.items[impacts.count] = impact
+	impacts.count += 1
 }
 
 // An impulse on the body at a world point; contacts that only touched do nothing.
@@ -151,12 +186,10 @@ move_on :: proc(body: ^Body_State, time: f32) {
 	body.position += body.velocity * time
 }
 
-@(private = "file")
 place :: proc(pose: Body_Pose, point: [3]f32) -> [3]f32 {
 	return pose.position + linalg.quaternion_mul_vector3(pose.orientation, point)
 }
 
-@(private = "file")
 unplace :: proc(pose: Body_Pose, point: [3]f32) -> [3]f32 {
 	return linalg.quaternion_mul_vector3(conj(pose.orientation), point - pose.position)
 }

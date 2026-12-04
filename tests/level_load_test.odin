@@ -1,6 +1,7 @@
 package tests
 
 import "core:fmt"
+import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -88,10 +89,29 @@ level_loads_the_asked_surfaces_and_route :: proc(test: ^testing.T) {
 	glb := sample_ground_glb()
 	testing.expect(test, os.write_entire_file_from_bytes(fmt.tprintf("%s/collision.glb", folder), glb) == nil)
 	materials := fmt.tprintf("%s/materials.forms", folder)
+	bodies := fmt.tprintf("%s/prop_bodies.forms", folder)
+	write_form(test, folder, "prop_bodies.forms", dataset.Prop_Body_Table{{{"GENERIC", {motion = dataset.Fixed_Prop{}}}, {"TRAFFIC_CONE", {motion = dataset.Free_Prop{inverse_mass = 0.3}}}}})
+	// a 1 m post standing at (20, 0), twice as tall as its shape, and a cone that moves: only the post joins the ground
+	cube := [][3]f32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}}
+	// a second post mirrored across x: from 39 to 40
+	post := dataset.Prop_Shape{name = "POST", body = "GENERIC", solid = dataset.Solid_Part{"Gravel", cube}, placements = {{position = {20, 0, 0}, scale = {1, 1, 2}, rotation = 1}, {position = {40, 0, 0}, scale = {-1, 1, 2}, rotation = 1}}}
+	cone := dataset.Prop_Shape{name = "CONE", body = "TRAFFIC_CONE", solid = dataset.Solid_Part{"Gravel", cube}, placements = {{position = {30, 0, 0}, scale = 1, rotation = 1}}}
+	write_form(test, folder, "prop_collision.forms", dataset.Stage_Prop_Collision{{post, cone}})
 
-	level, error := loader.load_level(folder, materials, .Wet, .Worn)
+	level, error := loader.load_level(folder, materials, bodies, .Wet, .Worn)
 	testing.expect_value(test, error.problem, "")
-	testing.expect_value(test, len(level.materials), 2)
+	testing.expect_value(test, len(level.materials), 4) // the post's Gravel and the cone's get their own
+	testing.expect_value(test, len(level.props), 1)
+	if len(level.props) == 1 do testing.expect_value(test, level.props[0].rest.position, [3]f32{30, 0, 0})
+	top, on_post := sim.ground_hit(level, {20.5, 0.5, 5}, {0, 0, -1}, 10)
+	testing.expect(test, on_post && abs(top.distance - 3) < 1e-4)
+	_, on_cone := sim.ground_hit(level, {30.5, 0.5, 5}, {0, 0, -1}, 4.5)
+	testing.expect(test, !on_cone)
+	side, into_post := sim.ground_cast(level, {19, 0.5, 1}, {21, 0.5, 1})
+	testing.expect(test, into_post && abs(side.fraction - 0.5) < 1e-4)
+	testing.expect_value(test, side.normal, [3]f32{-1, 0, 0})
+	mirrored_side, into_mirrored := sim.ground_cast(level, {38, 0.5, 1}, {40.5, 0.5, 1})
+	testing.expect(test, into_mirrored && abs(mirrored_side.fraction - 0.4) < 1e-4)
 	if len(level.materials) == 2 do testing.expect_value(test, level.materials[1].kind, sim.Surface_Kind.Snow)
 	testing.expect_value(test, level.lines.start, 0) // none in the file: the clock's 0 m
 	testing.expect_value(test, level.lines.finish, 900)
@@ -100,10 +120,10 @@ level_loads_the_asked_surfaces_and_route :: proc(test: ^testing.T) {
 	testing.expect(test, found)
 	testing.expect_value(test, hit.surfaces, [2]u8{1, 1}) // the wet worn maps name Snow
 
-	_, no_set := loader.load_level(folder, materials, .Damp, .New)
+	_, no_set := loader.load_level(folder, materials, bodies, .Damp, .New)
 	testing.expect(test, strings.contains(no_set.problem, "no Damp New"))
 	write_form(test, folder, "materials.forms", dataset.Material_Table{table.materials[:1]})
-	_, no_material := loader.load_level(folder, materials, .Wet, .Worn)
+	_, no_material := loader.load_level(folder, materials, bodies, .Wet, .Worn)
 	testing.expect(test, strings.contains(no_material.problem, "Snow is not in"))
 }
 
@@ -129,4 +149,28 @@ write_form :: proc(test: ^testing.T, folder, name: string, value: any) {
 	builder := strings.builder_make()
 	importer.write_forms(&builder, value)
 	testing.expect(test, os.write_entire_file_from_bytes(fmt.tprintf("%s/%s", folder, name), builder.buf[:]) == nil)
+}
+
+@(test)
+convex_faces_wrap_the_points :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// a cube with a point inside and one in the middle of a side: neither is a corner
+	points := [][3]f32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}, {0.5, 0.5, 0.5}, {0.5, 0.5, 1}}
+	faces := loader.convex_faces(points, context.temp_allocator)
+	testing.expect_value(test, len(faces), 12)
+	area: f32
+	for face in faces {
+		a, b, c := points[face[0]], points[face[1]], points[face[2]]
+		normal := linalg.cross(b - a, c - a)
+		area += linalg.length(normal) / 2
+		testing.expect(test, linalg.dot(normal, a - {0.5, 0.5, 0.5}) > 0) // wound out
+		for corner in face do testing.expect(test, corner < 8)
+	}
+	testing.expect(test, abs(area - 6) < 1e-4)
+
+	flat := [][3]f32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}}
+	testing.expect_value(test, len(loader.convex_faces(flat, context.temp_allocator)), 0)
+	testing.expect_value(test, len(loader.convex_faces(points[:3], context.temp_allocator)), 0)
+	same := [][3]f32{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}
+	testing.expect_value(test, len(loader.convex_faces(same, context.temp_allocator)), 0)
 }
