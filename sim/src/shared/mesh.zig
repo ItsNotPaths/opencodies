@@ -26,13 +26,13 @@ pub const Triangle = struct {
     }
 };
 
-const cell_size = 8; // m, xz
+const cell_size = 8; // m, xy
 const pad = 1e-3; // m, the hit test reaches a little past the edges
 
-const Cell = [2]i32; // x, z
+const Cell = [2]i32; // x, y
 const Range = struct { start: u32, end: u32 };
 
-// a triangle soup with its surfaces, binned on an xz grid
+// a triangle soup with its surfaces, binned on an xy grid
 pub const Mesh = struct {
     arena: std.heap.ArenaAllocator,
     triangles: []Triangle,
@@ -100,20 +100,22 @@ pub const Mesh = struct {
         return .{ .fraction = chosen.fraction, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
     }
 
-    // the triangles whose box meets lo..hi, each once, by cell and then index
-    pub fn faces(mesh: Mesh, low: V3, high: V3, out: []Triangle) []Triangle {
+    // the indices of the triangles whose box meets low..high, each once, in mesh order, so the grid never shows in
+    // a result; past out.len the first found in the grid's order stay
+    pub fn faces(mesh: Mesh, low: V3, high: V3, out: []u32) []u32 {
         const first = cellOf(low);
         var cells = Cells.init(.{ first, cellOf(high) });
         var count: usize = 0;
-        while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
+        gather: while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
             const triangle = mesh.triangles[triangle_index];
             const triangle_low = cellSpan(triangle)[0];
             if (@max(triangle_low[0], first[0]) != cell[0] or @max(triangle_low[1], first[1]) != cell[1]) continue; // listed in an earlier cell
             if (!triangle.overlaps(low, high)) continue;
-            if (count == out.len) return out;
-            out[count] = triangle;
+            if (count == out.len) break :gather;
+            out[count] = triangle_index;
             count += 1;
         };
+        std.mem.sort(u32, out[0..count], {}, std.sort.asc(u32));
         return out[0..count];
     }
 
@@ -121,14 +123,14 @@ pub const Mesh = struct {
     pub fn testQuad(allocator: std.mem.Allocator) !Mesh {
         const materials = [_]Material{@import("ground.zig").plain};
         const quad = [2]Triangle{
-            .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
-            .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
+            .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+            .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
         };
         return init(allocator, &quad, &materials);
     }
 };
 
-// the cells of a box, z rows of x
+// the cells of a box, y rows of x
 const Cells = struct {
     low: Cell,
     high: Cell,
@@ -148,7 +150,7 @@ const Cells = struct {
 };
 
 fn cellOf(point: V3) Cell {
-    return .{ @intFromFloat(@floor(point[0] / cell_size)), @intFromFloat(@floor(point[2] / cell_size)) };
+    return .{ @intFromFloat(@floor(point[0] / cell_size)), @intFromFloat(@floor(point[1] / cell_size)) };
 }
 
 fn cellSpan(triangle: Triangle) [2]Cell {

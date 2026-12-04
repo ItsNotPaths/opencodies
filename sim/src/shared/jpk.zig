@@ -61,8 +61,8 @@ fn chunk(allocator: std.mem.Allocator, data: []const u8, materials: []const Mate
             @floatFromInt(std.mem.readInt(u16, record[3..5], .big)),
             @floatFromInt(std.mem.readInt(u24, record[5..8], .big)),
         };
-        vertex.* = quantized * (high - low) * V3{ 0x1p-24, 0x1p-16, 0x1p-24 } + low; // 0x870a90, for the hit test
-        normal_vertex.* = quantized * scale + low; // 0x86cde0, for the face normal
+        vertex.* = vec.fromYUp(quantized * (high - low) * V3{ 0x1p-24, 0x1p-16, 0x1p-24 } + low); // 0x870a90, for the hit test
+        normal_vertex.* = vec.fromYUp(quantized * scale + low); // 0x86cde0, for the face normal
     }
 
     var slots: [16]u16 = undefined;

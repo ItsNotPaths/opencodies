@@ -43,7 +43,8 @@ fn power(car: Car, rate: f32) f32 {
 // 0x7d8c40: the crank's speed change turns the body about its forward axis (inline engine)
 pub fn react(car: Car, state: *body.State, engine_state: *force.Engine, wheels: [4]force.Wheel) void {
     for (wheels) |wheel| if (wheel.ground == ground.none) return;
-    const change = (engine_state.mean - engine_state.reacted) * car.engine.inertia / car.inertia[2];
+    const change = (engine_state.mean - engine_state.reacted) * car.engine.inertia / car.inertia[1];
     engine_state.reacted = engine_state.mean;
-    state.angular_velocity += state.axes[2] * splat(change);
+    const forward = -state.axes[1];
+    state.angular_velocity += forward * splat(change);
 }

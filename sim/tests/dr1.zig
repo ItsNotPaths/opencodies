@@ -25,7 +25,7 @@ test "the sea level goes to the air density as whole mm" {
 
 test "a contact on an undamaged lattice point gives 15 body masses per strength per metre" {
     const point: dr1.softness.Point = .{ .position = .{ 0, 0, 0, 1 }, .velocity = @splat(0), .minimum = .{ -0.1, -0.1, -0.1, 1 }, .maximum = .{ 0.1, 0.1, 0.1, 2 } };
-    const absorbed = dr1.softness.absorbed(1200, &.{point}, 0.45, .{ 0, 0, 0, 1 }, .{ 0, 1, 0, 0 }, 0.05);
+    const absorbed = dr1.softness.absorbed(1200, &.{point}, 0.45, .{ 0, 0, 0, 1 }, .{ 0, 0, 1, 0 }, 0.05);
     try testing.expectEqual(@as(f32, 15 * 1200 / 2), absorbed.all);
     try testing.expectEqual(absorbed.all, absorbed.directional.?);
 }
@@ -43,9 +43,9 @@ test "the world moves the body by its end velocity" {
     var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 10, 20, 30, 1 } }, .velocity = .{ 6, -3, 12, 0 }, .angular_velocity = @splat(0) };
     dr1.body.integrateInWorld(&pose, 0.5);
     try testing.expectEqual([4]f32{ 13, 18.5, 36, 1 }, pose.rows[3]);
-    pose.angular_velocity = .{ 0, 2, 0, 0 };
+    pose.angular_velocity = .{ 0, 0, 2, 0 };
     dr1.body.integrateInWorld(&pose, 0.25);
-    const forward: V3 = .{ pose.rows[2][0], pose.rows[2][1], pose.rows[2][2] };
+    const forward: V3 = .{ -pose.rows[1][0], -pose.rows[1][1], -pose.rows[1][2] };
     try expectApproxEqAbs(@sin(@as(f32, 0.5)), forward[0], 1e-5); // half a radian of yaw
     try expectApproxEqAbs(1, @reduce(.Add, forward * forward), 1e-5);
 }
@@ -58,22 +58,22 @@ test "the hull pushes a car sunk into the ground out, and stops its fall" {
     const car = try coupe();
     var track = try dr1.mesh.Mesh.testQuad(allocator);
     defer track.deinit();
-    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.1, 0, 1 } }, .velocity = .{ 0, -3, 0, 0 }, .angular_velocity = @splat(0) };
+    var pose: dr1.body.WorldPose = .{ .rows = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0, 0.1, 1 } }, .velocity = .{ 0, 0, -3, 0 }, .angular_velocity = @splat(0) };
     dr1.world.collide(car.rigid(), car.hull.?, &pose, &track, 1.0 / 60.0);
-    try expect(pose.velocity[1] > 0);
-    try expect(pose.rows[3][1] > 0.1);
+    try expect(pose.velocity[2] > 0);
+    try expect(pose.rows[3][2] > 0.1);
 }
 
 // the coupe at rest on 100 m of made-up tarmac, through the sim as sim_load_dr1_car puts it
 fn onTarmac(car: dr1.Car) !dr1.sim.Sim {
     const all = try dr1.zon.parse([]dr1.material.Material, allocator, files.allocator(), data.materials);
     const quad = [2]dr1.mesh.Triangle{
-        .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
-        .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
+        .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+        .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
     };
     var sim: dr1.sim.Sim = .{ .car = car };
     try sim.level.setTrack(try dr1.mesh.Mesh.init(dr1.sim.allocator, &quad, all[dr1.material.find(all, "TSD*".*).?..][0..1]));
-    const pose = [4][4]f32{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 0.45, -40, 1 } };
+    const pose = [4][4]f32{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .{ 0, 40, 0.45, 1 } };
     sim.game = .{ .dr1 = .{ .state = dr1.spec.init(car, pose, dr1.spec.seaLevelRaw(0), dr1.spec.undamaged) } };
     try expect(sim.fitLevel());
     return sim;
@@ -84,7 +84,7 @@ fn run(sim: *dr1.sim.Sim, input: dr1.sim.Input, seconds: f32) !void {
 }
 
 fn height(sim: *const dr1.sim.Sim) f32 {
-    return sim.game.dr1.state.body.rows[3][1];
+    return sim.game.dr1.state.body.rows[3][2];
 }
 
 test "the coupe settles on its two-segment springs" {
@@ -107,9 +107,10 @@ test "the coupe drives forward in first and stops on the brake" {
     try run(&sim, .{}, 2);
     try run(&sim, .{ .throttle = 1, .gear = 1 }, 2);
     const velocity = sim.game.dr1.state.body.velocity;
-    try expect(velocity[2] > 5 and @abs(velocity[0]) < 0.05 * velocity[2]);
+    const forward = -velocity[1];
+    try expect(forward > 5 and @abs(velocity[0]) < 0.05 * forward);
     try run(&sim, .{ .brake = 1, .gear = 1 }, 4);
-    try expectApproxEqAbs(0, sim.game.dr1.state.body.velocity[2], 0.3);
+    try expectApproxEqAbs(0, sim.game.dr1.state.body.velocity[1], 0.3);
 }
 
 test "a saved car file loads back the same, over an older and longer file" {

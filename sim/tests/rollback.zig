@@ -10,7 +10,7 @@ const dt = sim.d3_dt;
 const expect = std.testing.expect;
 const allocator = std.testing.allocator;
 
-const wall_z = 30; // m
+const wall_ahead = 30; // m ahead of the start, along -y
 const before = 50; // steps before the snapshot
 const steps = 100; // after it
 
@@ -18,14 +18,14 @@ const Snap = [sim.d3_snapshot_size]u8;
 const Trace = [steps][2]Snap; // each step, up to two cars
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
-// flat tarmac, a wall across +z
+// flat tarmac, a wall across the way ahead
 fn onLevel(car: *sim.Sim) !void {
     const Triangle = mesh.Triangle;
     const triangles = [4]Triangle{
-        .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
-        .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
-        .fromCorners(.{ .{ -50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 0, wall_z } }, 0),
-        .fromCorners(.{ .{ 50, 0, wall_z }, .{ -50, 5, wall_z }, .{ 50, 5, wall_z } }, 0),
+        .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+        .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
+        .fromCorners(.{ .{ -50, -wall_ahead, 0 }, .{ -50, -wall_ahead, 5 }, .{ 50, -wall_ahead, 0 } }, 0),
+        .fromCorners(.{ .{ 50, -wall_ahead, 0 }, .{ -50, -wall_ahead, 5 }, .{ 50, -wall_ahead, 5 } }, 0),
     };
     try car.level.setTrack(try mesh.Mesh.init(sim.allocator, &triangles, &.{try tarmac()}));
     try expect(car.fitLevel());
@@ -48,7 +48,7 @@ fn input(step: usize, car: usize) sim.Input {
     };
 }
 
-const Seen = struct { reach: f32 = -std.math.inf(f32), hits: usize = 0 }; // reach: car 0's farthest z
+const Seen = struct { reach: f32 = -std.math.inf(f32), hits: usize = 0 }; // reach: car 0's farthest along -y
 
 // steps from..from+n: each car, then car against car
 fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) !Seen {
@@ -62,7 +62,7 @@ fn drive(cars: []const *sim.Sim, from: usize, count: usize, trace: ?*Trace) !See
         var hit_count: u32 = undefined;
         try expect(rollback.fork.sim_hits(&hit, 1, &hit_count));
         seen.hits += hit_count;
-        seen.reach = @max(seen.reach, cars[0].game.d3.body.position[2]);
+        seen.reach = @max(seen.reach, -cars[0].game.d3.body.position[1]);
         if (trace) |recording| for (cars, 0..) |car, car_index| try expect(sim.sim_snapshot(car, &recording[step_index][car_index], (&recording[step_index][car_index]).len));
     }
     return seen;
@@ -107,7 +107,7 @@ test "a restored car runs the same bits, into a wall" {
     var fresh = try hatchOnLevel();
     defer fresh.level.deinit();
     const seen = try replays(&.{&car}, &.{&fresh});
-    const nose = wall_z - 1.95; // m, the hatch's centre with its nose at the wall
+    const nose = wall_ahead - 1.95; // m, the hatch's centre with its nose at the wall
     try expect(seen.reach > nose - 0.3 and seen.reach < nose); // the hull met the wall and held
 }
 
@@ -116,10 +116,10 @@ test "two cars restored together run the same bits through a hit" {
     defer first_car.level.deinit();
     var second_car = try hatchOnLevel();
     defer second_car.level.deinit();
-    second_car.game.d3.body.position[2] = 22; // a runs into it after the snapshot and pushes it into the wall
+    second_car.game.d3.body.position[1] = -22; // a runs into it after the snapshot and pushes it into the wall
     var fresh: [2]sim.Sim = .{ try hatchOnLevel(), try hatchOnLevel() };
     defer for (&fresh) |*fresh_car| fresh_car.level.deinit();
-    fresh[1].game.d3.body.position[2] = 22;
+    fresh[1].game.d3.body.position[1] = -22;
     const seen = try replays(&.{ &first_car, &second_car }, &.{ &fresh[0], &fresh[1] });
     try expect(seen.hits > 0);
 }

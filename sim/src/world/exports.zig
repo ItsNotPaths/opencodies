@@ -35,7 +35,7 @@ pub export fn world_loose_places() u32 {
     return max_loose;
 }
 
-// a free body as C gives it: its hull in convex pieces, each its corners in the body frame (right, up, forward)
+// a free body as C gives it: its hull in convex pieces, each its corners in the body frame (left, back, up)
 pub const FreeBody = extern struct {
     mass: f32, // kg
     inertia: [3]f32, // body frame diagonal, kg m^2
@@ -115,6 +115,7 @@ pub export fn world_remove_loose_body(world: ?*World, index: u32) bool {
 }
 
 // a D3 level: its track.jpk and its materials (import/d3.py: <out>/d3/materials.zon); the DR1 cars fit to it
+// (hole level-from-triangles :tags world :sev missing-system) a level only from a D3 track.jpk; rb-rowser needs to hand over its ground and fixed props as triangles with materials
 pub export fn world_load_track(world: ?*World, jpk_path: ?[*:0]const u8, materials_path: ?[*:0]const u8) bool {
     const target = world orelse return false;
     target.loadTrack(jpk_path orelse return false, materials_path orelse return false) catch return false;

@@ -137,10 +137,10 @@ fn bar(wheel: car_model.Wheel) suspension.Bar {
 fn lockCurve(step_params: fh.Params, axles: car_model.Axles) [steering.samples]f32 {
     var lock_curve: [steering.samples]f32 = undefined;
     const rates = step_params.steering.rates orelse return @splat(step_params.steering.maximum);
-    const rear_z = (step_params.wheels[0].suspension.hub[2] + step_params.wheels[1].suspension.hub[2]) * 0.5;
-    const front_z = (step_params.wheels[2].suspension.hub[2] + step_params.wheels[3].suspension.hub[2]) * 0.5;
-    const front_share = -rear_z / (front_z - rear_z);
-    const wheelbase = front_z - rear_z;
+    const rear = (-step_params.wheels[0].suspension.hub[1] + -step_params.wheels[1].suspension.hub[1]) * 0.5; // along forward
+    const front = (-step_params.wheels[2].suspension.hub[1] + -step_params.wheels[3].suspension.hub[1]) * 0.5;
+    const front_share = -rear / (front - rear);
+    const wheelbase = front - rear;
     for (&lock_curve, 0..) |*entry, sample_index| {
         const speed = @max(@as(f32, @floatFromInt(sample_index)) * (steering.curve_speed / (steering.samples - 1.0)), 0.01);
         const axle_load = [2]f32{

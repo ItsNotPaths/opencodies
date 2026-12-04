@@ -29,6 +29,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # f32 arithmetic: an f64 operation on f32 values, rounded once more, gives the f32 result for + - * / sqrt
 
 
+# the game's frame (x left, y up, z forward) to the sim's (x left, y back, z up): a quarter turn about x
+def turned(vector):
+    return [vector[0], -vector[2], vector[1]]
+
 def f(x):
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
@@ -375,7 +379,8 @@ def hull(nd2, origin):
     across = (number(coll, "m_cs_right_x"), number(coll, "m_cs_left_x"))
     along = (number(coll, "m_cs_rear_centre_z"), number(coll, "m_cs_front_centre_z"))
     pieces = cut(planes, floor, across, along, cuts, TRACK_MARGIN, HULL_MARGIN, origin)
-    return dict(pieces=pieces, margin=HULL_MARGIN, friction=HULL_FRICTION, softness=HULL_SOFTNESS)
+    return dict(pieces=[[turned(corner) for corner in piece] for piece in pieces], margin=HULL_MARGIN, friction=HULL_FRICTION,
+                softness=HULL_SOFTNESS)
 
 
 def cut(planes, floor, across, along, cuts, overlap, margin, origin):
@@ -542,7 +547,7 @@ def car(install, name, abs_assist, simple):
         k, damping = springs[axle]
         lo, hi = extents[corner]
         wheels.append(dict(
-            rest_position=positions[i], spring_axis=axes[i], radius=c[axle + "_radius"],
+            rest_position=turned(positions[i]), spring_axis=turned(axes[i]), radius=c[axle + "_radius"],
             inertia=c["wheel_inertia_" + axle], minimum_height=c["min_wheel_height_" + axle],
             maximum_height=raise_to if raise_to > top else top, bump_stop_height=c["max_wheel_height_" + axle],
             spring={"linear": dict(rate=c["suspension_strength_" + axle], preload=pre[i])},
@@ -567,7 +572,7 @@ def car(install, name, abs_assist, simple):
     pad_step, pad_curve = c["pad_lock"]
     return {
         "mass": c["mass"],
-        "inertia": [c["inertia_x"], c["inertia_y"], c["inertia_z"]],
+        "inertia": [c["inertia_x"], c["inertia_z"], c["inertia_y"]],
         "front_weight": c["com_z"],
         "hull": hull(nd2, [f(0), shift[1], shift[2]]),
         "wheels": wheels,

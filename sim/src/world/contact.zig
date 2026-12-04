@@ -15,6 +15,7 @@ pub const Body = struct { rigid: body_model.Body, hull: chassis.Hull, state: *bo
 
 // a pair of cars keeps one point per piece pair and the pair friction, for their bits (tests/fork.zig). A pair with a
 // free body adds a patch, so a body on another does not balance on one point, and takes the hulls' friction
+// (hole collision-kinds :tags world :sev missing-system) every pair of kinds collides; no table of which kinds meet (car-car off for an RBR rally, on for D3 modes)
 pub const Kind = enum { car, free };
 
 // what the first body of a contact meets
@@ -184,11 +185,12 @@ pub fn validHull(hull: chassis.Hull) bool {
 
 // each body against the track triangles, as pairs: the cores closer than both margins plus what the body can
 // close toward a face in the next step. Per piece and track chunk up to per_pair, merged by point
+// (hole static-as-body :tags world :sev wrong-behavior) the track has its own contact routine and patch rule; a triangle should be a flat piece of a body with inverse mass 0 through collidePair, so a wall and an infinitely heavy box give the same contacts
 pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var chunks: [max_contacts]u16 = undefined;
     var world: [max_corners]V3 = undefined;
-    var buffer: [max_faces]mesh.Triangle = undefined;
+    var buffer: [max_faces]u32 = undefined;
     for (bodies, 0..) |body, body_index| {
         const all = place(body, &world);
         const range = body.hull.margin + chassis.track_margin;
@@ -202,7 +204,8 @@ pub fn collideTrack(bodies: []const Body, track: *const mesh.Mesh, out: []Pair, 
             at += piece.len;
             const piece_low, const piece_high = bounds(corners, range + most_ahead);
             const first = count;
-            for (faces) |face| {
+            for (faces) |face_index| {
+                const face = track.triangles[face_index];
                 if (!face.overlaps(piece_low, piece_high)) continue;
                 const toward = @max(-dot(body.state.velocity, face.normal), 0) + spin; // m/s, closing on the face's plane
                 const reach = range + @min(toward * dt, max_ahead);
@@ -378,7 +381,7 @@ fn contact(corners_a: []const V3, corners_b: []const V3, hull_a: []const V3, hul
 
 // on b's margin along normal, the middle of where the point sets overlap across it
 fn contactPoint(points_a: []const V3, points_b: []const V3, normal: V3, margin_b: f32) V3 {
-    const across_1 = vec.normalize(cross(if (@abs(normal[1]) <= 0.707) V3{ 0, 1, 0 } else V3{ 1, 0, 0 }, normal));
+    const across_1 = vec.normalize(cross(if (@abs(normal[2]) <= 0.707) V3{ 0, 0, 1 } else V3{ 1, 0, 0 }, normal));
     const across_2 = cross(across_1, normal);
     return normal * splat(span(points_b, normal)[1] + margin_b) + across_1 * splat(middle(points_a, points_b, across_1)) +
         across_2 * splat(middle(points_a, points_b, across_2));

@@ -96,7 +96,7 @@ pub const Input = struct {
 
 pub fn rest(params: Params, pose: body_model.State) State {
     var state: State = .{ .body = pose, .momentum = splat(0), .engine = params.engine.idle, .wheels = undefined };
-    for (&state.wheels, params.wheels) |*wheel, fitted| wheel.* = .{ .travel = .{ .y = fitted.suspension.hub[1], .velocity = 0 } };
+    for (&state.wheels, params.wheels) |*wheel, fitted| wheel.* = .{ .travel = .{ .z = fitted.suspension.hub[2], .velocity = 0 } };
     state.body.velocity = splat(0);
     state.body.angular_velocity = splat(0);
     return state;
@@ -120,7 +120,7 @@ pub fn step(params: Params, state: *State, input: Input, ground: ground_model.Gr
         .pedal = input.clutch,
         .engine = state.engine,
         .shaft = shaftSpeed(params, state.*),
-        .forward_speed = dot(body.velocity, body.axes[2]),
+        .forward_speed = dot(body.velocity, -body.axes[1]),
         .slip_ok = slip_ok,
     }, @abs(frame));
     if (state.box.phase == .stalled) state.engine = @max(state.engine, params.gearbox.stall);
@@ -175,7 +175,7 @@ fn integrate(params: Params, state: *State, derived: Deriv, substep_length: f32)
         const travel = &wheel.travel;
         travel.velocity += derived.wheel_acceleration[wheel_index] * substep_length;
         const mount_point = suspension.worldPoint(body.*, suspension.mount(fitted.suspension, travel.*));
-        travel.y += (travel.velocity - dot(body_model.pointVelocity(body.*, mount_point), body.axes[1])) * substep_length;
+        travel.z += (travel.velocity - dot(body_model.pointVelocity(body.*, mount_point), body.axes[2])) * substep_length;
         // a hard-braked wheel below pi rad/s stops
         if (@abs(wheel.spin) <= std.math.pi and wheel.pressure >= 0.6) wheel.spin = 0 else wheel.spin += derived.spin_acceleration[wheel_index] * substep_length;
         wheel.angle = wrapPi(wheel.angle + wheel.spin * substep_length);
@@ -197,10 +197,10 @@ const Found = struct { ground: suspension.Ground, material: *const Material };
 fn probe(body: body_model.State, wheel: suspension.Wheel, ground: ground_model.Ground, wheel_index: usize) ?Found {
     const top = wheel.maximum_compress + wheel.radius;
     const bottom = wheel.maximum_stretch - wheel.radius - 0.05;
-    const from = suspension.worldPoint(body, .{ wheel.hub[0], top, wheel.hub[2] });
-    const to = suspension.worldPoint(body, .{ wheel.hub[0], bottom, wheel.hub[2] });
+    const from = suspension.worldPoint(body, .{ wheel.hub[0], wheel.hub[1], top });
+    const to = suspension.worldPoint(body, .{ wheel.hub[0], wheel.hub[1], bottom });
     const hit = ground.cast(wheel_index, from, to) orelse return null;
-    if (dot(hit.normal, body.axes[1]) < 0) return null;
+    if (dot(hit.normal, body.axes[2]) < 0) return null;
     return .{ .ground = .{ .height = top + hit.fraction * (bottom - top), .normal = hit.normal }, .material = hit.material };
 }
 
@@ -212,9 +212,9 @@ fn derivative(params: Params, state: *State, input: Input, substep_length: f32) 
     for (state.wheels) |wheel| on_ground += @floatFromInt(@intFromBool(wheel.travel.contact));
     const airborne: f32 = if (on_ground == 0) airborne_gravity_scale - 1 else 0;
     const scale = gravity_scale + (off_ground_gravity_scale - 1) * (4 - on_ground) + airborne;
-    derived.force[1] -= scale * gravity * params.mass;
+    derived.force[2] -= scale * gravity * params.mass;
 
-    const air = aero.forces(params.aerodynamics, body, .{ axleZ(params, 0), axleZ(params, 1) });
+    const air = aero.forces(params.aerodynamics, body, .{ axleForward(params, 0), axleForward(params, 1) });
     derived.force += air.force;
     derived.torque += air.torque;
 
@@ -248,8 +248,8 @@ fn derivative(params: Params, state: *State, input: Input, substep_length: f32) 
     return derived;
 }
 
-fn axleZ(params: Params, axle: usize) f32 {
-    return (params.wheels[axle * 2].suspension.hub[2] + params.wheels[axle * 2 + 1].suspension.hub[2]) * 0.5;
+fn axleForward(params: Params, axle: usize) f32 {
+    return (-params.wheels[axle * 2].suspension.hub[1] + -params.wheels[axle * 2 + 1].suspension.hub[1]) * 0.5;
 }
 
 fn steerRate(params: Params, state: *State, input: Input, substep_length: f32) f32 {
@@ -264,7 +264,7 @@ fn steerRate(params: Params, state: *State, input: Input, substep_length: f32) f
     // the game's rule, mirrored: its x points to the car's right, the sim's to its left
     const opposed = if (state.steer.angle < 0) norm_slip_angles[0] > 0 else norm_slip_angles[1] < 0;
     const speed = @sqrt(dot(body.velocity, body.velocity));
-    return steering.rate(params.steering, &state.steer, input.steer, dot(body.velocity, body.axes[2]), speed, slip / @max(load, 1e-7), opposed, substep_length);
+    return steering.rate(params.steering, &state.steer, input.steer, dot(body.velocity, -body.axes[1]), speed, slip / @max(load, 1e-7), opposed, substep_length);
 }
 
 const Push = struct { force: V3, torque: V3 };
@@ -278,12 +278,12 @@ fn friction(params: Params, state: *State, fitted: Wheel, wheel: *WheelState, wh
         return .{ .force = splat(0), .torque = splat(0) };
     }
     const suspension_wheel = fitted.suspension;
-    const up = body.axes[1];
+    const up = body.axes[2];
     const centre = suspension.worldPoint(body, suspension.mount(suspension_wheel, travel));
     const contact_point = centre - up * splat(suspension_wheel.radius);
     const normal = travel.normal;
-    const yaw = if (fitted.steered) steering.ackermann(state.steer.angle, axleZ(params, 1) - axleZ(params, 0), suspension_wheel.hub[0]) else 0;
-    const heading = vec.toWorld(body.axes, .{ @sin(yaw), 0, @cos(yaw) });
+    const yaw = if (fitted.steered) steering.ackermann(state.steer.angle, axleForward(params, 1) - axleForward(params, 0), suspension_wheel.hub[0]) else 0;
+    const heading = vec.toWorld(body.axes, .{ @sin(yaw), -@cos(yaw), 0 });
     const forward = vec.normalize(heading - normal * splat(dot(heading, normal)));
     const right = cross(normal, forward);
     const velocity = body_model.pointVelocity(body, contact_point);
@@ -316,7 +316,7 @@ fn friction(params: Params, state: *State, fitted: Wheel, wheel: *WheelState, wh
 // their grip allows: sideways always, along the car on the brake or handbrake. The force acts at the centre of mass.
 fn lowSpeedHold(params: Params, state: State, input: Input, substep_length: f32, derived: *Deriv) void {
     const body = state.body;
-    if (dot(body.velocity, body.velocity) > 4 or dot(body.angular_velocity, body.angular_velocity) > 0.09 or body.axes[1][1] < 0.7 or input.throttle > 0) return;
+    if (dot(body.velocity, body.velocity) > 4 or dot(body.angular_velocity, body.angular_velocity) > 0.09 or body.axes[2][2] < 0.7 or input.throttle > 0) return;
     var load: f32 = 0;
     var grip: f32 = 0;
     for (state.wheels) |wheel| {
@@ -326,7 +326,7 @@ fn lowSpeedHold(params: Params, state: State, input: Input, substep_length: f32,
     }
     if (load <= 0) return;
     const friction_coefficient = grip / load;
-    for ([2]V3{ body.axes[0], body.axes[2] }, 0..) |axis, axis_index| {
+    for ([2]V3{ body.axes[0], -body.axes[1] }, 0..) |axis, axis_index| { // side, forward
         if (axis_index == 1 and !(input.brake > 0.787 or input.handbrake > 0.1)) continue;
         const need = -(dot(body.velocity, axis) * params.mass / substep_length + dot(derived.force, axis));
         if (@abs(need / params.mass) / gravity < friction_coefficient) derived.force += axis * splat(need);

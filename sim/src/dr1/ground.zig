@@ -86,9 +86,9 @@ const cos75: f32 = 0.258819043636322; // 0x2736320
 // 0xf59570; end_frame: the bumps move the contact
 pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBody, data: *[4]WheelData, wheels: *[4]Wheel, end_frame: bool, dt: f32) void {
     const count = @min(system.wheel_count, 4);
-    const right: V4 = body.rows[0];
-    const up: V4 = body.rows[1];
-    const forward: V4 = body.rows[2];
+    const left: V4 = body.rows[0];
+    const back: V4 = body.rows[1];
+    const up: V4 = body.rows[2];
     var old: [4]f32 = undefined;
     var push: [4]V4 = @splat(splat(0)); // the ellipsoid's push out of the triangles
     var start: [4]V4 = undefined;
@@ -103,14 +103,14 @@ pub fn doHeightChecks(ground: Ground, system: *System, body: body_model.RigidBod
         wheel.surface_normal = up;
         var offset: V4 = ground.car.render_offsets[wheel_index];
         offset[3] = 0;
-        var base = (splat(0) * @as(V4, body.rows[3]) + splat(offset[1]) * up) + (splat(offset[0]) * right + splat(offset[2]) * forward);
+        var base = (splat(0) * @as(V4, body.rows[3]) + splat(offset[2]) * up) + (splat(offset[0]) * left + splat(offset[1]) * back);
         base = base + @as(V4, entry.rest_position) + splat(system.computer_driver_centre_of_mass_offset) * up;
         base[3] = 1;
         const top = (0 + wheel.maximum_height) + wheel.maximum_radius;
         const bottom = wheel.minimum_height - 0.1;
         const air = entry.in_air_factor * 1.4 - 0.2;
         const splay = if (air > 1) 1 else math.maxss(air, 0);
-        const lean = right * splat(splay) * splat(math.sign(wheel.rest_position[0])); // a wheel long in the air feels outward
+        const lean = left * splat(splay) * splat(math.sign(wheel.rest_position[0])); // a wheel long in the air feels outward
         start[wheel_index] = splat(top) * up + base + splat(0.05) * lean;
         end[wheel_index] = (base + up * splat(bottom)) - lean * splat(0.2);
     }
@@ -190,7 +190,7 @@ fn bend(normal: V4, axis: V4) V4 {
     while (0.173 > dot4(axis, bent)) {
         const step = bent + splat(0.05) * axis;
         const squares = step * step;
-        bent = body_model.normalize4(step, (squares[0] + squares[2]) + (squares[1] + squares[3]));
+        bent = body_model.normalize4(step, (squares[0] + squares[1]) + (squares[2] + squares[3]));
     }
     return bent;
 }
@@ -208,16 +208,22 @@ fn point(vector: @Vector(3, f32)) V4 {
     return .{ vector[0], vector[1], vector[2], 1 };
 }
 
+// a vector in the game's lanes: x left, y up, z forward
+fn gameLanes(vector: V4) V4 {
+    return .{ vector[0], vector[2], -vector[1], vector[3] };
+}
+
 // 0xe0ab10 getTrianglesFromStaticCQTCs, on the mesh: the triangles testTriangleWithAABB passes, in mesh order
 pub fn gather(track: *const mesh.Mesh, low: V4, high: V4, cache: *Cache) void {
     if (!std.math.isFinite(@reduce(.Add, low + high))) return; // the mesh grid takes no NaN; the game's case is unchecked
     const half = (high - low) * splat(0.5);
     const center = half + low;
     const margin: @Vector(3, f32) = @splat(0.01); // the mesh's own box test only narrows the candidates
-    var near: [512]mesh.Triangle = undefined;
+    var near: [512]u32 = undefined;
     const low_xyz: @Vector(3, f32) = .{ low[0], low[1], low[2] };
     const high_xyz: @Vector(3, f32) = .{ high[0], high[1], high[2] };
-    for (track.faces(low_xyz - margin, high_xyz + margin, &near)) |face| {
+    for (track.faces(low_xyz - margin, high_xyz + margin, &near)) |face_index| {
+        const face = track.triangles[face_index];
         const corners: [3][4]f32 = .{ point(face.corners[0]), point(face.corners[1]), point(face.corners[2]) };
         if (!boxOverlaps(center, half, .{ corners[0], corners[1], corners[2] })) continue;
         if (cache.count == capacity) return;
@@ -226,11 +232,14 @@ pub fn gather(track: *const mesh.Mesh, low: V4, high: V4, cache: *Cache) void {
     }
 }
 
-// 0xdf6140 PhysicsCollisionFunctions::testTriangleWithAABB: separating axes, the box's own three first
-pub fn boxOverlaps(center: V4, half: V4, triangle: [3]V4) bool {
-    const first_corner = triangle[0] - center;
-    const second_corner = triangle[1] - center;
-    const third_corner = triangle[2] - center;
+// 0xdf6140 PhysicsCollisionFunctions::testTriangleWithAABB: separating axes, the box's own three first. Worked in the
+// game's lanes (x, z, -y), so its axes come in its order; the answer has no frame
+pub fn boxOverlaps(box_center: V4, box_half: V4, triangle: [3]V4) bool {
+    const center = gameLanes(box_center);
+    const half: V4 = .{ box_half[0], box_half[2], box_half[1], box_half[3] };
+    const first_corner = gameLanes(triangle[0]) - center;
+    const second_corner = gameLanes(triangle[1]) - center;
+    const third_corner = gameLanes(triangle[2]) - center;
     inline for (.{ 1, 0, 2 }) |axis_index| {
         const low = math.minss(third_corner[axis_index], math.minss(second_corner[axis_index], first_corner[axis_index]));
         const high = math.maxss(third_corner[axis_index], math.maxss(second_corner[axis_index], first_corner[axis_index]));
@@ -302,7 +311,7 @@ pub fn rayCast(triangles: []const Triangle, start: V4, end: V4) ?Hit {
     const corner: V4 = triangle.vertices[0];
     const unscaled_normal = body_model.cross(@as(V4, triangle.vertices[1]) - corner, @as(V4, triangle.vertices[2]) - corner);
     const squares = unscaled_normal * unscaled_normal;
-    return .{ .fraction = best, .normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[2]) + (squares[1] + squares[3])), .material = triangle.material };
+    return .{ .fraction = best, .normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[1]) + (squares[2] + squares[3])), .material = triangle.material };
 }
 
 pub const Push = extern struct { depth: f32 = 0, push: [4]f32 = .{ 0, 0, 0, 0 }, normal: [4]f32 = .{ 0, 0, 0, 0 }, material: u16 = none };
@@ -317,14 +326,14 @@ pub fn ellipsoid(triangles: []const Triangle, materials: [*]const Material, whee
         const corners = [3]V4{ triangle.vertices[0], triangle.vertices[1], triangle.vertices[2] };
         const unscaled_normal = body_model.cross(corners[1] - corners[0], corners[2] - corners[0]);
         const squares = unscaled_normal * unscaled_normal;
-        const unit_normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[2]) + (squares[1] + squares[3]));
+        const unit_normal = body_model.normalize4(unscaled_normal, (squares[0] + squares[1]) + (squares[2] + squares[3]));
         var closest = center - splat(dot4(unit_normal, center) - dot4(corners[0], unit_normal)) * unit_normal; // center in the plane, then into the triangle
         for (0..3) |edge_index| {
             const start_corner = corners[edge_index];
             const edge = corners[(edge_index + 1) % 3] - start_corner;
             const unscaled_inward = body_model.cross(edge, unit_normal);
             const inward_squares = unscaled_inward * unscaled_inward;
-            const inward = body_model.normalize4(unscaled_inward, (inward_squares[0] + inward_squares[2]) + (inward_squares[1] + inward_squares[3]));
+            const inward = body_model.normalize4(unscaled_inward, (inward_squares[0] + inward_squares[1]) + (inward_squares[2] + inward_squares[3]));
             const relative = closest - start_corner;
             const out_of_edge = dot4(inward, relative);
             if (!(out_of_edge > 0)) continue;
@@ -338,7 +347,7 @@ pub fn ellipsoid(triangles: []const Triangle, materials: [*]const Material, whee
         }
         const difference = center - closest;
         const difference_squares = difference * difference;
-        const distance = @sqrt((difference_squares[0] + difference_squares[2]) + (difference_squares[1] + difference_squares[3]));
+        const distance = @sqrt((difference_squares[0] + difference_squares[1]) + (difference_squares[2] + difference_squares[3]));
         if (0.0001 > distance or distance > wheel.maximum_radius) continue;
         var direction = difference / splat(distance);
         const cosine = @abs(dot4(side, direction));
@@ -361,11 +370,11 @@ pub fn velocityAt(body: body_model.RigidBody, offset: V4) V4 {
     return body_model.cross(body.angular_velocity, offset) + @as(V4, body.velocity);
 }
 
-// 0xf34430 SuspensionSystem::getBumpOffsetForSurface: value noise on a 256 x 256 lattice over x, z in wavelengths,
+// 0xf34430 SuspensionSystem::getBumpOffsetForSurface: value noise on a 256 x 256 lattice over x, -y in wavelengths,
 // the lattice values hashed from square roots
 pub fn bumpOffset(material: Material, position: V4, scale: f32) f32 {
     const lattice_x: u32 = @bitCast(math.truncate(position[0] / material.bumps_wavelength * 256));
-    const lattice_z: u32 = @bitCast(math.truncate(position[2] / material.bumps_wavelength * 256));
+    const lattice_z: u32 = @bitCast(math.truncate(-position[1] / material.bumps_wavelength * 256)); // the game's z
     const fraction_x, const cell_x = .{ lattice_x & 0xff, lattice_x >> 8 & 0xff };
     const fraction_z, const cell_z = .{ lattice_z & 0xff, lattice_z >> 8 & 0xff };
     const next_cell_x = (cell_x + 1) & 0xff;

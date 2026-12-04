@@ -1,12 +1,12 @@
 // A made-up family estate for the curve-table tyre step: four-wheel drive, six gears, heavier. Round numbers, no game's data.
 .{
     .mass = 1550,
-    .inertia = .{ 3000, 3150, 670 },
+    .inertia = .{ 3000, 670, 3150 },
     .front_weight = 0.58,
     .wheels = .{
         .{ // rear left
-            .rest_position = .{ 0.78, -0.17, -1.54 },
-            .spring_axis = .{ 0, 1, 0 },
+            .rest_position = .{ 0.78, 1.54, -0.17 },
+            .spring_axis = .{ 0, 0, 1 },
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
@@ -89,8 +89,8 @@
             .handbrake = true,
             .drive_proportion = 0.3,
         }, .{ // rear right
-            .rest_position = .{ -0.78, -0.17, -1.54 },
-            .spring_axis = .{ 0, 1, 0 },
+            .rest_position = .{ -0.78, 1.54, -0.17 },
+            .spring_axis = .{ 0, 0, 1 },
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
@@ -173,8 +173,8 @@
             .handbrake = true,
             .drive_proportion = 0.3,
         }, .{ // front left
-            .rest_position = .{ 0.78, -0.17, 1.11 },
-            .spring_axis = .{ 0, 1, 0 },
+            .rest_position = .{ 0.78, -1.11, -0.17 },
+            .spring_axis = .{ 0, 0, 1 },
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
@@ -257,8 +257,8 @@
             .handbrake = false,
             .drive_proportion = 0.2,
         }, .{ // front right
-            .rest_position = .{ -0.78, -0.17, 1.11 },
-            .spring_axis = .{ 0, 1, 0 },
+            .rest_position = .{ -0.78, -1.11, -0.17 },
+            .spring_axis = .{ 0, 0, 1 },
             .radius = 0.32,
             .width = 0.225,
             .inertia = 2.2,
@@ -343,7 +343,7 @@
         },
     },
     .hull = .{
-        .pieces = .{.{ .{ -0.79, -0.26, -2.35 }, .{ -0.79, -0.26, 2 }, .{ -0.79, 0.95, -2.35 }, .{ -0.79, 0.95, 2 }, .{ 0.79, -0.26, -2.35 }, .{ 0.79, -0.26, 2 }, .{ 0.79, 0.95, -2.35 }, .{ 0.79, 0.95, 2 } }},
+        .pieces = .{.{ .{ -0.79, 2.35, -0.26 }, .{ -0.79, -2, -0.26 }, .{ -0.79, 2.35, 0.95 }, .{ -0.79, -2, 0.95 }, .{ 0.79, 2.35, -0.26 }, .{ 0.79, -2, -0.26 }, .{ 0.79, 2.35, 0.95 }, .{ 0.79, -2, 0.95 } }},
         .margin = 0.1,
         .friction = 0.4,
         .softness = 50000,

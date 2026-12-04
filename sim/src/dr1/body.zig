@@ -22,10 +22,10 @@ pub fn pointVelocity(body: Body, point: V4) V4 {
     return @as(V4, body.velocity) + (spin_yzx * offset_zxy - spin_zxy * offset_yzx);
 }
 
-// XMVector4Dot: (y + w) + (x + z)
+// XMVector4Dot: (y + w) + (x + z) in the game's lanes; its y is our z, its z our -y
 pub fn dot4(first: V4, second: V4) f32 {
     const product = first * second;
-    return (product[1] + product[3]) + (product[0] + product[2]);
+    return (product[2] + product[3]) + (product[0] + product[1]);
 }
 
 // XMVector4Normalize with the sum of squares given (its order differs between call sites):
@@ -48,9 +48,9 @@ pub fn cross(left: V4, right: V4) V4 {
 
 // in Car::updateAllCars (0xf75f70) after the car jobs: the pose rows made orthonormal again, forward first
 pub fn orthonormal(rows: [4][4]f32) [4][4]f32 {
-    const forward = unit(rows[2]);
+    const forward = unit(-@as(V4, rows[1]));
     const up = unit(cross(forward, rows[0]));
-    return .{ unit(cross(up, forward)), up, forward, rows[3] };
+    return .{ unit(cross(up, forward)), -forward, up, rows[3] };
 }
 
 fn unit(vector: V4) V4 {
@@ -64,18 +64,18 @@ pub const RigidBody = extern struct {
     inertia: [3]f32, // body frame diagonal
     velocity: [4]f32, // +0x20
     angular_velocity: [4]f32, // +0x30, world
-    rows: [4][4]f32, // +0x40 orientation rows (right, up, forward) and position
+    rows: [4][4]f32, // +0x40 orientation rows (left, back, up) and position; the game's are (left, up, forward)
     force: [4]f32, // +0x80, summed until the integration
     torque: [4]f32, // +0x90
 };
 
-// XMVector4Transform by the orientation rows: lane k = (y r1 + w r3) + (z r2 + x r0)
+// XMVector4Transform by the orientation rows: lane k = (y r1 + w r3) + (z r2 + x r0) in the game's rows
 pub fn transform(rows: [4][4]f32, vector: V4) V4 {
-    const right_row: V4 = rows[0];
-    const up_row: V4 = rows[1];
-    const forward_row: V4 = rows[2];
+    const left_row: V4 = rows[0];
+    const back_row: V4 = rows[1];
+    const up_row: V4 = rows[2];
     const position_row: V4 = rows[3];
-    return (@as(V4, @splat(vector[1])) * up_row + @as(V4, @splat(vector[3])) * position_row) + (@as(V4, @splat(vector[2])) * forward_row + @as(V4, @splat(vector[0])) * right_row);
+    return (@as(V4, @splat(vector[2])) * up_row + @as(V4, @splat(vector[3])) * position_row) + (@as(V4, @splat(vector[1])) * back_row + @as(V4, @splat(vector[0])) * left_row);
 }
 
 // 0xf4f0d0 calculateChangeInAngularVelocity: of an impulse at offset from the position
@@ -163,7 +163,7 @@ fn turn(result: *[4][4]f32, rows: [3]V4, axis: V4, angle: f32) void {
     for (&rotation) |*row| row[3] = 0;
     const position_rotation: V4 = .{ 0, 0, 0, 1 };
     for (result[0..3], rows) |*target_row, source_row| {
-        target_row.* = (splat(source_row[1]) * rotation[1] + splat(source_row[3]) * position_rotation) + (splat(source_row[0]) * rotation[0] + splat(source_row[2]) * rotation[2]);
+        target_row.* = (splat(source_row[2]) * rotation[2] + splat(source_row[3]) * position_rotation) + (splat(source_row[0]) * rotation[0] + splat(source_row[1]) * rotation[1]);
     }
 }
 
@@ -188,20 +188,20 @@ pub fn integrateInWorld(pose: *WorldPose, dt: f32) void {
 // 0xf54030 RigidBody::integrate: the summed force and torque over dt, semi-implicit; the rotation as the
 // orientation times the rotation about the new angular velocity
 pub fn integrate(body: *RigidBody, dt: f32) void {
-    const right_row: V4 = body.rows[0];
-    const up_row: V4 = body.rows[1];
-    const forward_row: V4 = body.rows[2];
+    const left_row: V4 = body.rows[0];
+    const back_row: V4 = body.rows[1];
+    const up_row: V4 = body.rows[2];
     const position_row: V4 = body.rows[3];
     const torque_step = @as(V4, body.torque) * splat(dt);
     const velocity_change = splat(body.inverse_mass * dt) * @as(V4, body.force);
-    const local_angular: V4 = .{ dot4(torque_step, right_row) / body.inertia[0], dot4(torque_step, up_row) / body.inertia[1], dot4(torque_step, forward_row) / body.inertia[2], 0 };
-    const angular_change = (forward_row * splat(local_angular[2]) + splat(local_angular[0]) * right_row) + (splat(0) * position_row + up_row * splat(local_angular[1]));
+    const local_angular: V4 = .{ dot4(torque_step, left_row) / body.inertia[0], dot4(torque_step, back_row) / body.inertia[1], dot4(torque_step, up_row) / body.inertia[2], 0 };
+    const angular_change = (back_row * splat(local_angular[1]) + splat(local_angular[0]) * left_row) + (splat(0) * position_row + up_row * splat(local_angular[2]));
     const new_position = splat(dt) * (splat(0.5) * velocity_change + @as(V4, body.velocity)) + position_row;
     const angular_velocity = @as(V4, body.angular_velocity) + angular_change;
     const angular_speed_squared = dot4(angular_velocity, angular_velocity);
     if (angular_speed_squared > bits(0x0704ec3c)) {
         const length = @sqrt(angular_speed_squared);
-        turn(&body.rows, .{ right_row, up_row, forward_row }, splat(1 / length) * angular_velocity, length * dt);
+        turn(&body.rows, .{ left_row, back_row, up_row }, splat(1 / length) * angular_velocity, length * dt);
     }
     body.rows[3] = new_position;
     body.angular_velocity = angular_velocity;

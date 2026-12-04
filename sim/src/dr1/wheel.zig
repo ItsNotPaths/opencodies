@@ -21,14 +21,14 @@ pub const Solver = extern struct {
 
 // 0xee39b0 Car::updatePreCalculateValues: the first wheels.len entries
 pub fn precalculate(solver: *Solver, wheels: []const Wheel, rows: [4][4]f32) void {
-    const right_row: V4 = rows[0];
-    const forward_row: V4 = rows[2];
+    const left_row: V4 = rows[0];
+    const forward_row = -@as(V4, rows[1]);
     for (wheels, 0..) |wheel, wheel_index| {
         const rest = wheel.rest_position;
-        solver.relative_position[wheel_index] = body.transform(rows, .{ rest[0], (rest[1] + wheel.height) - wheel.radius, rest[2], 0 });
-        const direction_z, const direction_x = wheel.direction;
-        solver.forward[wheel_index] = splat(direction_x) * right_row + splat(direction_z) * forward_row;
-        solver.right[wheel_index] = forward_row * splat(-direction_x) + right_row * splat(direction_z);
+        solver.relative_position[wheel_index] = body.transform(rows, .{ rest[0], rest[1], (rest[2] + wheel.height) - wheel.radius, 0 });
+        const direction_forward, const direction_x = wheel.direction;
+        solver.forward[wheel_index] = splat(direction_x) * left_row + splat(direction_forward) * forward_row;
+        solver.right[wheel_index] = forward_row * splat(-direction_x) + left_row * splat(direction_forward);
     }
 }
 
@@ -74,10 +74,10 @@ pub fn temperature(wheel: *Wheel, heat_model: Heat, rows: [4][4]f32, dt: f32) vo
     const limit = wheel.upward_force[1] * 8;
     const work = if (force > limit) limit else if (0 < force) force else 0;
     const heat = work * heat_model.work_rate + roll;
-    const shape = if (0 < wheel.rest_position[2]) heat_model.patch_shape[0] else heat_model.patch_shape[1];
+    const shape = if (0 > wheel.rest_position[1]) heat_model.patch_shape[0] else heat_model.patch_shape[1]; // a front wheel
     const side: f32 = if (0 > wheel.rest_position[0]) -1 else 1;
     const sine, const cosine = .{ math.sin(wheel.camber), math.cos(wheel.camber) };
-    const axle = (splat(side) * @as(V4, rows[1])) * splat(sine) + splat(cosine) * @as(V4, rows[0]);
+    const axle = (splat(side) * @as(V4, rows[2])) * splat(sine) + splat(cosine) * @as(V4, rows[0]);
     const tilt = side * dot4(axle, wheel.surface_normal);
     const inner = (0.5 * shape + 1) - tilt;
     const outer = (0.5 * shape + 1) + tilt;

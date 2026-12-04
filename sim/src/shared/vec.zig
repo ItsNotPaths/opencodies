@@ -1,6 +1,11 @@
 const d3math = @import("d3math.zig");
 
-pub const V3 = @Vector(3, f32);
+pub const V3 = @Vector(3, f32); // Z up: x left, y back, z up, right handed (Blender's frame)
+
+// a vector from the games' frame (x left, y up, z forward): a quarter turn about x
+pub fn fromYUp(vector: V3) V3 {
+    return .{ vector[0], -vector[2], vector[1] };
+}
 
 // 0x4818b0: rows of the right-handed rotation about a unit axis, applied as toWorld(m, v)
 pub fn rotation(axis: V3, angle: f32) [3]V3 {
@@ -17,7 +22,7 @@ pub fn toBody(axes: [3]V3, vector: V3) V3 {
 }
 
 pub fn toWorld(axes: [3]V3, vector: V3) V3 {
-    return axes[1] * splat(vector[1]) + (axes[2] * splat(vector[2]) + axes[0] * splat(vector[0])); // sum order of 0x7e9e00
+    return axes[2] * splat(vector[2]) + (axes[1] * splat(vector[1]) + axes[0] * splat(vector[0])); // sum order of 0x7e9e00 (its y, z, x)
 }
 
 pub fn splat(value: f32) V3 {
@@ -25,15 +30,15 @@ pub fn splat(value: f32) V3 {
 }
 
 pub fn dot(left: V3, right: V3) f32 {
-    return left[0] * right[0] + left[1] * right[1] + left[2] * right[2]; // SSE sum order of D3
+    return left[0] * right[0] + left[2] * right[2] + left[1] * right[1]; // SSE sum order of D3 (its x, y, z)
 }
 
-// D3's SSE normalize: a horizontal sum in every lane, so y sums in another order; then rsqrtps and one
+// D3's SSE normalize: a horizontal sum in every lane, so its y (our z) sums in another order; then rsqrtps and one
 // Newton step (the emulator's rsqrtps is exact, real hardware has 12 bits)
 pub fn normalize(vector: V3) V3 {
     const squared = vector * vector;
-    const xz = invSqrt((squared[0] + squared[1]) + squared[2]);
-    return .{ xz * vector[0], invSqrt(squared[0] + (squared[1] + squared[2])) * vector[1], xz * vector[2] };
+    const across = invSqrt((squared[0] + squared[2]) + squared[1]);
+    return .{ across * vector[0], across * vector[1], invSqrt(squared[0] + (squared[2] + squared[1])) * vector[2] };
 }
 
 // D3's SSE length: s = rsqrt(x)·x refined by one Newton step; 0 stays 0

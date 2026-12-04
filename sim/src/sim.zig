@@ -37,13 +37,13 @@ pub const Input = extern struct { steer: f32 = 0, throttle: f32 = 0, brake: f32 
 
 pub const State = extern struct {
     position: [3]f32,
-    axes: [3][3]f32, // body axes in world: right, up, forward
+    axes: [3][3]f32, // body axes in world: left, back, up (z up, right handed)
     velocity: [3]f32,
     angular_velocity: [3]f32, // world frame
 };
 
 const start: body_model.State = .{ // wheels just touching flat ground
-    .position = .{ 0, 0.39, 0 },
+    .position = .{ 0, 0, 0.39 },
     .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } },
     .velocity = splat(0),
     .angular_velocity = splat(0),
@@ -360,17 +360,17 @@ pub export fn sim_dr1_state(sim: ?*Sim, out: ?**dr1_car.State) bool {
     return true;
 }
 
-// the track height under x, z (a ray from 1 km above); false: no track there
-pub export fn sim_track_height(sim: ?*const Sim, x: f32, z: f32, out: ?*f32) bool {
+// the track height under x, y (a ray from 1 km above); false: no track there
+pub export fn sim_track_height(sim: ?*const Sim, x: f32, y: f32, out: ?*f32) bool {
     const target = sim orelse return false;
     const result = out orelse return false;
     const track = if (target.level.track) |*track| track else return false;
-    const hit = track.raycast(.{ x, 1000, z }, .{ x, -1000, z }) orelse return false;
+    const hit = track.raycast(.{ x, y, 1000 }, .{ x, y, -1000 }) orelse return false;
     result.* = 1000 - 2000 * hit.fraction;
     return true;
 }
 
-// body rows: right, up, forward, position
+// body rows: left, back, up, position
 pub fn rowsOf(abi_state: State) [4][4]f32 {
     const axes = abi_state.axes;
     return .{ .{ axes[0][0], axes[0][1], axes[0][2], 0 }, .{ axes[1][0], axes[1][1], axes[1][2], 0 }, .{ axes[2][0], axes[2][1], axes[2][2], 0 }, .{ abi_state.position[0], abi_state.position[1], abi_state.position[2], 1 } };

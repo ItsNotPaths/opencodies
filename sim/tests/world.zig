@@ -20,15 +20,15 @@ const materials_path = "data/materials/generic.zon";
 const steps = 150;
 var files: std.heap.ArenaAllocator = .init(std.heap.page_allocator); // parsed test data, kept until exit
 
-// flat tarmac, a wall across +z at 30 m
+// flat tarmac, a wall across the way ahead, 30 m along -y
 fn level() !mesh.Mesh {
     const Triangle = mesh.Triangle;
     const materials = try root.zon.parse([]root.material.Material, std.testing.allocator, files.allocator(), data.materials);
     const triangles = [4]Triangle{
-        .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
-        .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
-        .fromCorners(.{ .{ -50, 0, 30 }, .{ -50, 5, 30 }, .{ 50, 0, 30 } }, 0),
-        .fromCorners(.{ .{ 50, 0, 30 }, .{ -50, 5, 30 }, .{ 50, 5, 30 } }, 0),
+        .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+        .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
+        .fromCorners(.{ .{ -50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 0 } }, 0),
+        .fromCorners(.{ .{ 50, -30, 0 }, .{ -50, -30, 5 }, .{ 50, -30, 5 } }, 0),
     };
     return mesh.Mesh.init(sim.allocator, &triangles, materials[root.material.find(materials, "TSD*".*).?..][0..1]);
 }
@@ -39,10 +39,10 @@ fn tarmacLevel() !root.level.Level {
     return next;
 }
 
-// two hatches head on: slot 0 from z = 0 north, slot 3 from z = 14 south, 0.6 m apart across
+// two hatches head on: slot 0 from the origin along -y, slot 3 from y = -14 back toward it, 0.6 m apart across
 const poses = [2]sim.State{
-    .{ .position = .{ 0, 0.39, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
-    .{ .position = .{ 0.6, 0.39, 14 }, .axes = .{ .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, -1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+    .{ .position = .{ 0, 0, 0.39 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+    .{ .position = .{ 0.6, -14, 0.39 }, .axes = .{ .{ -1, 0, 0 }, .{ 0, -1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
 };
 const taken = [2]usize{ 0, 3 };
 
@@ -133,8 +133,8 @@ test "a restored world runs the same bits, through a crash" {
 
 // a hatch in slot 1 from z = 0 north, a DR1 coupe in slot 5 from z = 12 south, on the same line
 const mixed_poses = [2]sim.State{
-    .{ .position = .{ 0, 0.39, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
-    .{ .position = .{ 0, 0.45, 12 }, .axes = .{ .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, -1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+    .{ .position = .{ 0, 0, 0.39 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
+    .{ .position = .{ 0, -12, 0.45 }, .axes = .{ .{ -1, 0, 0 }, .{ 0, -1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) },
 };
 const hatch_slot = 1;
 const coupe_slot = 5;
@@ -312,11 +312,11 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
 
 // free bodies: a made-up box the size of a hay bale, 0.5 x 0.4 x 0.9 m with its margin
 const box_corners = [8][3]f32{
-    .{ -0.22, -0.17, -0.42 }, .{ -0.22, -0.17, 0.42 }, .{ -0.22, 0.17, -0.42 }, .{ -0.22, 0.17, 0.42 },
-    .{ 0.22, -0.17, -0.42 },  .{ 0.22, -0.17, 0.42 },  .{ 0.22, 0.17, -0.42 },  .{ 0.22, 0.17, 0.42 },
+    .{ -0.22, 0.42, -0.17 }, .{ -0.22, -0.42, -0.17 }, .{ -0.22, 0.42, 0.17 }, .{ -0.22, -0.42, 0.17 },
+    .{ 0.22, 0.42, -0.17 },  .{ 0.22, -0.42, -0.17 },  .{ 0.22, 0.42, 0.17 },  .{ 0.22, -0.42, 0.17 },
 };
 const box_pieces = [1]exports.Piece{.{ .corners = &box_corners, .corner_count = box_corners.len }};
-const box: exports.FreeBody = .{ .mass = 25, .inertia = .{ 2.0, 2.2, 0.85 }, .margin = 0.03, .friction = 0.6, .softness = 1000, .pieces = &box_pieces, .piece_count = 1 };
+const box: exports.FreeBody = .{ .mass = 25, .inertia = .{ 2.0, 0.85, 2.2 }, .margin = 0.03, .friction = 0.6, .softness = 1000, .pieces = &box_pieces, .piece_count = 1 };
 const box_rest = 0.22; // m, its centre on the track: half its core, its margin, the track's
 
 fn boxAt(x: f32, y: f32, z: f32) sim.State {
@@ -324,19 +324,19 @@ fn boxAt(x: f32, y: f32, z: f32) sim.State {
 }
 
 fn expectRestsAt(state: sim.State, height: f32) !void {
-    try expect(@abs(state.position[1] - height) < 0.03);
+    try expect(@abs(state.position[2] - height) < 0.03);
     try expect(@sqrt(@reduce(.Add, @as(@Vector(3, f32), state.velocity) * @as(@Vector(3, f32), state.velocity))) < 0.05);
-    try expect(state.axes[1][1] > 0.99);
+    try expect(state.axes[2][2] > 0.99);
 }
 
 test "a free body dropped on the track comes to rest on it, and a loose one slid into another pushes it" {
     var world: World = .{};
     defer world.deinit();
     try world.level.setTrack(try level());
-    try expect(exports.world_add_body(&world, 2, &box, &boxAt(0, 1, 0)));
-    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, 1, 0)));
-    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-6, box_rest, 0)));
-    var sliding = boxAt(-7.5, box_rest, 0);
+    try expect(exports.world_add_body(&world, 2, &box, &boxAt(0, 0, 1)));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, 0, 1)));
+    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-6, 0, box_rest)));
+    var sliding = boxAt(-7.5, 0, box_rest);
     sliding.velocity[0] = 6;
     try expect(exports.world_add_loose_body(&world, 2, &box, &sliding));
     const none: [max_slots]sim.Input = @splat(.{});
@@ -361,12 +361,12 @@ test "a free body dropped on another rests on it: solid on solid, loose on solid
     defer world.deinit();
     try world.level.setTrack(try level());
     const stacked = box_rest + 0.4; // two halves of a core, two margins
-    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, box_rest, 0)));
-    try expect(exports.world_add_body(&world, 1, &box, &boxAt(0, stacked + 0.3, 0)));
-    try expect(exports.world_add_body(&world, 2, &box, &boxAt(3, box_rest, 0)));
-    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, stacked + 0.3, 0)));
-    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-3, box_rest, 0)));
-    try expect(exports.world_add_loose_body(&world, 2, &box, &boxAt(-3, stacked + 0.3, 0)));
+    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, 0, box_rest)));
+    try expect(exports.world_add_body(&world, 1, &box, &boxAt(0, 0, stacked + 0.3)));
+    try expect(exports.world_add_body(&world, 2, &box, &boxAt(3, 0, box_rest)));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(3, 0, stacked + 0.3)));
+    try expect(exports.world_add_loose_body(&world, 1, &box, &boxAt(-3, 0, box_rest)));
+    try expect(exports.world_add_loose_body(&world, 2, &box, &boxAt(-3, 0, stacked + 0.3)));
     const none: [max_slots]sim.Input = @splat(.{});
     for (0..150) |_| {
         try expect(exports.world_step(&world, &none, max_slots, dt));
@@ -393,7 +393,7 @@ fn straight(_: usize) [max_slots]sim.Input {
     return all;
 }
 
-// a hatch in slot 0 drives north into a box at z = 6 m; the other world has no box
+// a hatch in slot 0 drives ahead (-y) into a box 6 m on; the other world has no box
 fn intoBox(with_box: *World, without: *World, add: *const fn (*World) bool) !void {
     for ([2]*World{ with_box, without }) |world| {
         try world.level.setTrack(try level());
@@ -403,11 +403,11 @@ fn intoBox(with_box: *World, without: *World, add: *const fn (*World) bool) !voi
 }
 
 fn looseBox(world: *World) bool {
-    return exports.world_add_loose_body(world, 0, &box, &boxAt(0, box_rest, 6));
+    return exports.world_add_loose_body(world, 0, &box, &boxAt(0, -6, box_rest));
 }
 
 fn solidBox(world: *World) bool {
-    return exports.world_add_body(world, 1, &box, &boxAt(0, box_rest, 6));
+    return exports.world_add_body(world, 1, &box, &boxAt(0, -6, box_rest));
 }
 
 test "a loose body never changes a car's bits, and the car pushes it" {
@@ -425,7 +425,7 @@ test "a loose body never changes a car's bits, and the car pushes it" {
     }
     var state: sim.State = undefined;
     try expect(exports.world_get_loose_state(&with_box, 0, &state));
-    try expect(state.position[2] > 7);
+    try expect(state.position[1] < -7);
 }
 
 test "a solid body pushes back on the car, and the hit names its slot" {
@@ -443,7 +443,7 @@ test "a solid body pushes back on the car, and the hit names its slot" {
     try expect(!std.mem.eql(u8, &stateBytes(&with_box, 0), &stateBytes(&without, 0)));
     var state: sim.State = undefined;
     try expect(exports.world_get_state(&with_box, 1, &state));
-    try expect(state.position[2] > 7);
+    try expect(state.position[1] < -7);
 }
 
 test "a restored world runs the same bits with a solid body; a loose one stays out of the snapshot" {
@@ -474,7 +474,7 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
     const world = exports.world_create() orelse return error.OutOfMemory;
     defer exports.world_destroy(world);
     var state: sim.State = undefined;
-    const pose = boxAt(0, 1, 0);
+    const pose = boxAt(0, 0, 1);
     try expect(!exports.world_add_body(null, 0, &box, &pose));
     try expect(!exports.world_add_body(world, 0, null, &pose));
     try expect(!exports.world_add_body(world, 0, &box, null));

@@ -64,7 +64,7 @@ pub fn collide(hull: Hull, state: body_model.State, track: *const Mesh, out: []C
         corner_count += 1;
     };
     const low, const high = bounds(world[0..corner_count], range);
-    var buffer: [max_faces]Triangle = undefined;
+    var buffer: [max_faces]u32 = undefined;
     const faces = track.faces(low, high, &buffer);
     var count: usize = 0;
     var corner_offset: usize = 0;
@@ -73,7 +73,8 @@ pub fn collide(hull: Hull, state: body_model.State, track: *const Mesh, out: []C
         corner_offset += piece.len;
         const piece_low, const piece_high = bounds(corners, range);
         const first = count;
-        for (faces) |face| {
+        for (faces) |face_index| {
+            const face = track.triangles[face_index];
             if (!face.overlaps(piece_low, piece_high)) continue;
             var candidate = contact(corners, face, range) orelse continue;
             candidate.piece = @intCast(index);
@@ -177,8 +178,8 @@ fn solve(body: body_model.Body, hull: Hull, state: *body_model.State, contacts: 
     }
     const count = splat(@floatFromInt(contacts.len));
     point /= count;
-    normal = if (vec.length(normal) > 1e-4) vec.normalize(normal / count) else .{ 0, 1, 0 }; // 0x82394d: normals that cancel
-    const axis: V3 = if (@abs(normal[1]) <= 0.707) .{ 0, 1, 0 } else .{ 1, 0, 0 };
+    normal = if (vec.length(normal) > 1e-4) vec.normalize(normal / count) else .{ 0, 0, 1 }; // 0x82394d: normals that cancel
+    const axis: V3 = if (@abs(normal[2]) <= 0.707) .{ 0, 0, 1 } else .{ 1, 0, 0 };
     const slide = vec.normalize(cross(axis, normal));
     const arm = point - state.position;
     var patch = [3]Row{ .{ .linear = splat(0), .angular = normal }, .at(arm, slide), .at(arm, cross(slide, normal)) };

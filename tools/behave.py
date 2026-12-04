@@ -12,6 +12,18 @@ OUT = ROOT / 'runs' / 'behave'
 MODES = {'ReleaseFast': ['--release'], 'Debug': []}
 
 
+# the runs are laid out in the games' frame (x left, y up, z forward), turned to the sim's (x left, y back, z up)
+def to_z_up(vector):  # a quarter turn about x
+    return [vector[0], -vector[2], vector[1]]
+
+
+# position, axis rows (left, up, forward -> left, back, up), velocity, angular velocity
+def state_to_z_up(values):
+    left, up, forward = values[3:6], values[6:9], values[9:12]
+    rows = to_z_up(left) + to_z_up([-value for value in forward]) + to_z_up(up)
+    return to_z_up(values[0:3]) + rows + to_z_up(values[12:15]) + to_z_up(values[15:18])
+
+
 def main():
     if len(sys.argv) == 6 and sys.argv[1] == 'run':
         return run_all(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if sys.argv[5] != '-' else None)
@@ -89,6 +101,7 @@ def run_all(lib_path, data_dir, out_path, base_path):
         for cx, cz in ((1.5, 18), (-2, 30), (0.5, 45), (3, 60), (-1, 75)):
             box(cx, cz, 0.3, 6)
         box(0, 120, 30, 4)  # a wall
+        tris = [(to_z_up(a), to_z_up(b), to_z_up(c)) for a, b, c in tris]
         corners = (C.c_float * 9 * len(tris))()
         for t, out in zip(tris, corners):
             for j, v in enumerate(t):
@@ -99,9 +112,12 @@ def run_all(lib_path, data_dir, out_path, base_path):
 
     MESH = terrain()
 
-    def pose(x, z, up=0.45):
+    # made in y-up; turned (pair) before placed
+    def pose(x, z, up=0.45, turned=False):
         s = State()
         vals = [x, height(x, z) + up, z, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+        if turned: vals[3], vals[11] = -1, -1
+        vals = state_to_z_up(vals)
         for i, v in enumerate(vals): s.f[i] = v
         return s
 
@@ -117,7 +133,7 @@ def run_all(lib_path, data_dir, out_path, base_path):
         st, cv = State(), CarView()
         assert lib.sim_get_state(s, C.byref(st)) and lib.view_car(s, C.byref(cv))
         h.update(struct.pack('<18f', *st.f))
-        TRACK.append(list(st.f[0:3]) + list(st.f[12:15]) + list(st.f[9:12]))
+        TRACK.append(list(st.f[0:3]) + list(st.f[12:15]) + [-value for value in st.f[6:9]])  # forward: -axes[1]
         h.update(struct.pack('<f', cv.engine_rpm))
         for w in cv.wheels:
             h.update(struct.pack('<10f', *w.centre, w.radius, w.steer, w.travel, w.spin, w.load, w.slip_angle, w.slip_ratio))
@@ -168,8 +184,7 @@ def run_all(lib_path, data_dir, out_path, base_path):
 
     def pair():
         a, b = with_mesh(lib.sim_create()), with_mesh(lib.sim_create())
-        pa, pb = pose(0, 0), pose(0.6, 25)
-        pb.f[3], pb.f[11] = -1, -1
+        pa, pb = pose(0, 0), pose(0.6, 25, turned=True)
         assert lib.sim_set_state(a, C.byref(pa)) and lib.sim_set_state(b, C.byref(pb))
         arr = (C.c_void_p * 2)(a, b)
         h, marks = hashlib.sha256(), []

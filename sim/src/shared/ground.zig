@@ -12,7 +12,7 @@ const clamp = std.math.clamp;
 
 pub const none: f32 = -1000; // 0xefe768, no hit
 
-pub const Plane = struct { normal: V3 = .{ 0, 1, 0 }, offset: f32 = 0 }; // dot(normal, x) = offset; normal 0: a hole
+pub const Plane = struct { normal: V3 = .{ 0, 0, 1 }, offset: f32 = 0 }; // dot(normal, x) = offset; normal 0: a hole
 pub const flat: [4]Plane = @splat(Plane{});
 
 pub const Ground = union(enum) {
@@ -47,17 +47,17 @@ pub const Probe = struct { // wheel i in the predicted pose
 
 pub const Contact = struct { height: f32, normal: V3, material: ?*const Material };
 
-pub const Wheel = struct { x: f32, ray_top: f32, travel_minimum: f32 }; // body frame x, the travel window the ray spans
+pub const Wheel = struct { x: f32, ray_top: f32, travel_minimum: f32 }; // body frame x (to the left), the travel window the ray spans
 
 // 0x7f4740 for wheel i: a ray along body up through the wheel travel, then the contact height chain
 pub fn query(fitted: Wheel, gain: bumps.Gain, ground: Ground, wheel_index: usize, probe: Probe, time: f32, speed: f32) Contact {
-    const up = probe.axes[1];
+    const up = probe.axes[2];
     const top = fitted.ray_top + 0.25;
     const bottom = fitted.travel_minimum - 0.25;
     const side: f32 = if (fitted.x <= 0) 1 else -1;
     const lean = splat(side * clamp(probe.air * 1.4 - 0.2, 0, 1)); // a wheel long in the air feels outward
     const offset = probe.ray_offset;
-    const base = (probe.axes[1] * splat(offset[1]) + probe.axes[2] * splat(offset[2]) + probe.axes[0] * splat(offset[0])) + probe.mount;
+    const base = (probe.axes[2] * splat(offset[2]) + probe.axes[1] * splat(offset[1]) + probe.axes[0] * splat(offset[0])) + probe.mount;
     const from = splat(top) * up + base + probe.axes[0] * splat(0.3) * lean;
     const to = splat(bottom) * up + base - probe.axes[0] * splat(0.05) * lean;
     const miss: Contact = .{ .height = none, .normal = bend(up, probe.axis), .material = null };
@@ -93,7 +93,7 @@ fn bend(normal: V3, axis: V3) V3 {
 
 // 0x7fd240: below 35 deg the tyre loses grip, down to 0.2; on metal only below 5 m/s
 pub fn slopeGrip(material: Material, normal: V3, speed: f32) f32 {
-    const incline = normal[1] - 0.8192;
+    const incline = normal[2] - 0.8192;
     if (incline >= 0 or (material.metal() and speed >= 5)) return 1;
     return @max(5 * incline + 1, 0.2);
 }

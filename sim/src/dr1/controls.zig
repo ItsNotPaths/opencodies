@@ -647,7 +647,7 @@ fn bestGear(state: *State, lifted: bool) i32 {
     const rates = state.setup.clutch[@intFromBool(!transmission.automatic_gearbox)];
     const clutch = get(state, .final_clutch);
     const pedal = throttle - state.brake;
-    const slope = body.dot4(.{ 0, -9.81, 0, 0 }, state.body.rows[2]);
+    const slope = body.dot4(.{ 0, 0, -9.81, 0 }, -@as(body.V4, state.body.rows[1])); // gravity along forward
     const projected = slope * rates.off_throttle_up / state.wheels[0].radius + now;
     const pedal_blend = (pedal + 1) * 0.5;
 

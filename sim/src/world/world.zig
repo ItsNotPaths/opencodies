@@ -22,7 +22,9 @@ const solver = @import("solver.zig");
 const allocator = sim_model.allocator;
 const Input = sim_model.Input;
 
+// (hole slot-count :tags world :sev missing-system) one slot count for every sim; RBR wants 64. With it: max_bodies, max_contacts and max_hits
 pub const max_slots = 16; // cars and solid bodies
+// (hole loose-props :tags world :sev missing-system :needs (level-props)) 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
 pub const max_loose = 16;
 
 pub const Slot = union(enum) {
@@ -54,7 +56,7 @@ pub const Free = struct {
 
     // gravity as D3's aero; then the solve with its track and pairs, then move
     fn fall(free: *Free, dt: f32) void {
-        free.state.velocity[1] += -9.81 * dt;
+        free.state.velocity[2] += -9.81 * dt;
     }
 
     fn move(free: *Free, dt: f32) void {
@@ -118,6 +120,7 @@ fn dr1Ground(own: []const Material, level: *const Level) ![]dr1_ground.Material 
     return sim_model.dr1Ground(views);
 }
 
+// (hole level-props :tags world :sev missing-system :needs (slot-count)) no props in the level: a table of rest poses, sleeping ones as statics found through a grid, a contact waking one into a slot, the sleep rule handing the slot back; collide pairs every body with every other
 pub const World = struct {
     level: Level = .{},
     slots: [max_slots]Slot = @splat(.open),
@@ -302,6 +305,7 @@ pub const World = struct {
     }
 
     // false, and nothing changed: another size, or other slots taken
+    // (hole prop-restore :tags world :sev missing-system :needs (level-props)) restore needs the same slots taken; with the sim filling slots on wake, the snapshot must carry each slot's occupant (the level's prop index) and the moved-prop list
     pub fn restore(world: *World, source: []const u8) bool {
         if (source.len != world.snapshotSize()) return false;
         var at: usize = 0;

@@ -12,8 +12,9 @@ pub fn handbrakeTorque(car: Car) f32 {
     return rear / (front + rear) * car.handbrake_strength * (front + rear);
 }
 
-pub fn pressureZ(car: Car, pressure: f32) f32 {
-    return pressure * car.wheels[2].rest_position[2] + (1 - pressure) * car.wheels[0].rest_position[2];
+// along the body's forward axis, -y
+pub fn pressureForward(car: Car, pressure: f32) f32 {
+    return pressure * -car.wheels[2].rest_position[1] + (1 - pressure) * -car.wheels[0].rest_position[1];
 }
 
 pub fn groundWheel(car: Car, index: usize) ground.Wheel {

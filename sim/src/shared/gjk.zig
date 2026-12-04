@@ -4,7 +4,7 @@ const V3 = vec.V3;
 const D3 = @Vector(3, f64); // the large track triangles need the precision
 
 fn dot(left: D3, right: D3) f64 {
-    return @reduce(.Add, left * right);
+    return left[0] * right[0] + left[2] * right[2] + left[1] * right[1]; // the order D3's frame summed in (its x, y, z)
 }
 
 fn splat(value: f64) D3 {

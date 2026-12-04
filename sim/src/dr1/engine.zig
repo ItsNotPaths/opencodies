@@ -92,7 +92,7 @@ pub const Motion = extern struct {
 // 0xf1ad00 Engine::update: returns the torque on the crank
 pub fn update(engine: *Engine, car: Motion, dt: f32, clutch: f32, external_pressure: f32) f32 {
     const velocity: body.V4 = car.velocity;
-    if (0 > car.up[1] and body.dot4(velocity, car.up) > -0.5) engine.upside_down = dt + engine.upside_down else engine.upside_down = 0;
+    if (0 > car.up[2] and body.dot4(velocity, car.up) > -0.5) engine.upside_down = dt + engine.upside_down else engine.upside_down = 0;
     engine.since_revolution_cut = engine.since_revolution_cut + dt;
     updateDamage(engine, dt);
     updateStarter(engine, dt);

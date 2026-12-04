@@ -143,7 +143,7 @@ fn viewD3(sim: *Sim, state: force.State, out: *CarView) void {
             .slip_angle = if (rolling) std.math.atan2(lateral, @abs(longitudinal)) else 0,
             .slip_ratio = (wheel.spin * fitted.radius - longitudinal) / @max(@abs(longitudinal), 1),
             .grounded = wheel.contact,
-            .surface = surfaceUnder(sim, contact, body.axes[1]),
+            .surface = surfaceUnder(sim, contact, body.axes[2]),
         };
     }
 }
@@ -174,10 +174,10 @@ fn viewFh(params: fh_car.Params, state: fh_car.State) CarView {
     for (&out.wheels, state.wheels, params.wheels) |*wheel_view, wheel, fitted| {
         const result = wheel.out;
         wheel_view.* = .{
-            .centre = .{ fitted.suspension.hub[0], wheel.travel.y, fitted.suspension.hub[2] },
+            .centre = .{ fitted.suspension.hub[0], fitted.suspension.hub[1], wheel.travel.z },
             .radius = fitted.suspension.radius,
             .steer = if (fitted.steered) state.steer.angle else 0,
-            .travel = wheel.travel.y - fitted.suspension.hub[1],
+            .travel = wheel.travel.z - fitted.suspension.hub[2],
             .spin = wheel.spin,
             .load = wheel.load,
             .slip_angle = if (result) |output| output.slip_angle else 0,

@@ -24,7 +24,7 @@ pub fn inertia(car: Car, speed: f32, air_yaw: f32) V3 {
     const low_speed, const middle_speed = yaw.speeds;
     const fraction = clamp((speed - low_speed) / (middle_speed - low_speed), 0, 1);
     var scaled = car.inertia;
-    scaled[1] = ((((yaw.mid_scale - 1) * fraction + 1) - 1) * fraction + 1) * scaled[1] * air_yaw; // x, z scales and the second curve: not in the dataset (1)
+    scaled[2] = ((((yaw.mid_scale - 1) * fraction + 1) - 1) * fraction + 1) * scaled[2] * air_yaw; // x, y scales and the second curve: not in the dataset (1)
     return scaled;
 }
 
@@ -41,7 +41,7 @@ pub fn camberGrip(fitted: Wheel, axes: [3]V3, normal: V3, grounded: bool) f32 {
     const circle = fitted.tyre.circle;
     const lean = if (fitted.rest_position[0] >= 0) -circle.camber else circle.camber;
     const sin_, const cos_ = d3math.sinCos(lean);
-    const up = axes[0] * splat(-sin_) + axes[1] * splat(cos_); // body up rolled about forward
+    const up = axes[0] * splat(-sin_) + axes[2] * splat(cos_); // body up rolled about forward
     const camber_cos = d3math.cos(circle.camber);
     const fraction = clamp((clamp(dot(up, normal), 0, 1) - camber_cos) / (1 - camber_cos), 0, 1);
     return 1 + (circle.camber_grip - 1) * fraction;
@@ -59,8 +59,8 @@ pub fn contactOffset(fitted: Wheel, travel: f32) f32 {
     const visual = fitted.visual_camber orelse return 0; // a round tyre
     const lean = (fitted.tyre.circle.camber + visual.angle) - visual.gain[if (travel < 0) 0 else 1] * travel;
     const sine, const cosine = d3math.sinCos(if (fitted.rest_position[0] > 0) -lean else lean);
-    const axle = V3{ cosine, sine, 0 }; // body frame; the game also steers it, which moves the last bit at most
-    const down = V3{ 0, -1, 0 };
+    const axle = V3{ cosine, 0, sine }; // body frame; the game also steers it, which moves the last bit at most
+    const down = V3{ 0, 0, -1 };
     const along = dot(axle, down);
     const under = vec.normalize(down - splat(along) * axle); // hub to the round contact
     const edge = splat(visual.rim[if (along > 0) 1 else 0]) * axle + splat(fitted.radius) * under;
@@ -81,19 +81,20 @@ pub fn anchor(fitted: Wheel, wheel: *force.Wheel, state: body.State, dt: f32) vo
     if (slip[0] * slip[0] + slip[1] * slip[1] > 0) wheel.anchor = splat(held[1]) * longitudinal + splat(held[0]) * lateral + patch;
 }
 
-// 0x7d5480: bottom of the wheel straight below the hub, travel along body y
+// 0x7d5480: bottom of the wheel straight below the hub, travel along body z
 pub fn patchPoint(fitted: Wheel, travel: f32, state: body.State) V3 {
     return patchArm(fitted, travel, state.axes) + state.position;
 }
 
 pub fn patchArm(fitted: Wheel, travel: f32, axes: [3]V3) V3 {
-    const height = (travel + fitted.rest_position[1]) - fitted.radius;
-    return vec.toWorld(axes, .{ fitted.rest_position[0], height, fitted.rest_position[2] });
+    const height = (travel + fitted.rest_position[2]) - fitted.radius;
+    return vec.toWorld(axes, .{ fitted.rest_position[0], fitted.rest_position[1], height });
 }
 
 fn directions(axes: [3]V3, steer: f32) [2]V3 {
     const cosine = @sqrt(1 - steer * steer);
-    return .{ axes[0] * splat(steer) + axes[2] * splat(cosine), axes[0] * splat(cosine) + axes[2] * splat(-steer) };
+    const forward = -axes[1];
+    return .{ axes[0] * splat(steer) + forward * splat(cosine), axes[0] * splat(cosine) + forward * splat(-steer) };
 }
 
 // 0x7e64a0 I-J: slip, friction circle, tyre impulses back through the coupling rows

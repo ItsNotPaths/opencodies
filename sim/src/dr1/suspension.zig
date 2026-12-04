@@ -326,7 +326,7 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
         const roll = rotation_rate * wheel.radius;
         const abs_roll = @abs(roll);
         const forward = body_model.dot4(body_model.pointVelocity(car.body, wheel_data.position), wheel_data.forward_axis);
-        const upright = !(car.up[1] < 0.7);
+        const upright = !(car.up[2] < 0.7);
 
         var request_lateral: f32 = 0; // lateral and longitudinal force request
         var request_longitudinal: f32 = 0;
@@ -423,7 +423,7 @@ pub fn tyreImpulses(system: *System, car: Car, data: *[4]WheelData, wheels: *[4]
 
 // the camber the tyre sees: static + dynamic (by travel) + the surface's tilt across the wheel
 fn cambers(car: Car, wheel: *Wheel, wheel_data: WheelData) f32 {
-    const params = if (wheel.rest_position[2] > 0) car.camber[0] else car.camber[1];
+    const params = if (wheel.rest_position[1] < 0) car.camber[0] else car.camber[1]; // a front wheel
     const dynamic = params.at(wheel.height + wheel.display_height_offset);
     const side: f32 = if (0 < wheel.rest_position[0]) -1 else 1;
     var camber = wheel.camber + side * dynamic;
@@ -434,10 +434,10 @@ fn cambers(car: Car, wheel: *Wheel, wheel_data: WheelData) f32 {
     const normal: V4 = wheel.surface_normal;
     const tangent = body_model.cross(normal, wheel_data.forward_axis);
     const tangent_squared = tangent * tangent;
-    const tangent_unit = body_model.normalize4(tangent, (tangent_squared[1] + tangent_squared[3]) + (tangent_squared[0] + tangent_squared[2]));
+    const tangent_unit = body_model.normalize4(tangent, (tangent_squared[2] + tangent_squared[3]) + (tangent_squared[0] + tangent_squared[1]));
     const side_axis: V4 = wheel_data.side_axis;
     const side_squared = side_axis * side_axis;
-    const side_unit = body_model.normalize4(side_axis, (side_squared[0] + side_squared[2]) + (side_squared[1] + side_squared[3]));
+    const side_unit = body_model.normalize4(side_axis, (side_squared[0] + side_squared[1]) + (side_squared[2] + side_squared[3]));
     const cos = body_model.dot4(tangent_unit, side_unit);
     const tilt = body_model.dot4(normal, side_unit);
     const surface = math.acos(if (cos > 1) 1 else math.maxss(cos, -1)) * math.sign(tilt);
@@ -611,9 +611,9 @@ fn damping(wheel_data: WheelData, wheel: Wheel, scale: f32) f32 {
 pub fn wheelPosition(system: System, body: body_model.RigidBody, wheel_data: *WheelData, wheel: Wheel) void {
     const axis = body_model.transform(body.rows, wheel_data.spring_axis);
     wheel_data.spring_axis_world = axis;
-    wheel_data.side_axis = body_model.transform(body.rows, .{ wheel.direction[0], 0, -wheel.direction[1], 0 });
-    wheel_data.forward_axis = body_model.transform(body.rows, .{ wheel.direction[1], 0, wheel.direction[0], 0 });
-    const rest = body_model.transform(body.rows, .{ wheel.rest_position[0], (wheel.rest_position[1] - wheel.radius) - system.computer_driver_centre_of_mass_offset, wheel.rest_position[2], 1 });
+    wheel_data.side_axis = body_model.transform(body.rows, .{ wheel.direction[0], wheel.direction[1], 0, 0 });
+    wheel_data.forward_axis = body_model.transform(body.rows, .{ wheel.direction[1], -wheel.direction[0], 0, 0 });
+    const rest = body_model.transform(body.rows, .{ wheel.rest_position[0], wheel.rest_position[1], (wheel.rest_position[2] - wheel.radius) - system.computer_driver_centre_of_mass_offset, 1 });
     wheel_data.rest_position = rest;
     wheel_data.position = rest + @as(V4, @splat(wheel_data.height)) * axis;
 }
@@ -668,7 +668,7 @@ pub fn forceResponseTables(system: *System, body: body_model.RigidBody, data: *[
 // external accelerations. roll_centre: AdvancedRollCentre front (setup+0x11c) and rear (+0x128)
 pub fn copyStateBack(system: System, body: *body_model.RigidBody, data: *[4]WheelData, wheels: *[4]Wheel, roll_centre: [2][3]f32, dt: f32) void {
     const inverse = 1 / dt;
-    const up_axis: V4 = body.rows[1];
+    const up_axis: V4 = body.rows[2];
     const body_position: V4 = body.rows[3];
     for (data[0..@min(system.wheel_count, 4)], wheels[0..@min(system.wheel_count, 4)], 0..) |*wheel_data, *wheel, wheel_index| {
         const side = wheel_data.side_impulse_sum * inverse;
@@ -678,8 +678,8 @@ pub fn copyStateBack(system: System, body: *body_model.RigidBody, data: *[4]Whee
         const force = @as(V4, @splat(side)) * @as(V4, wheel_data.side_axis) + @as(V4, @splat(forward)) * @as(V4, wheel_data.forward_axis);
         const centre = if (wheel_index > 1) roll_centre[0] else roll_centre[1];
         const row_right: V4 = body.rows[0];
-        const row_up: V4 = body.rows[1];
-        const row_forward: V4 = body.rows[2];
+        const row_up: V4 = body.rows[2];
+        const row_forward = -@as(V4, body.rows[1]);
         const at: V4 = wheel_data.position;
         const centre_height = -(centre[2] * wheel.height + centre[1]);
         const force_forward = body_model.dot4(force, row_forward);
@@ -837,7 +837,7 @@ pub fn subUpdate(system: *System, car: Car, springs: Springs, traction: Traction
     for (wheels[0..count]) |*wheel| surfaceTransition(wheel, rate);
     const torque = tractionLimit(system, car, traction, wheels.*, dt, engine_torque);
 
-    const gravity: V4 = .{ 0, -9.81, 0, 0 };
+    const gravity: V4 = .{ 0, 0, -9.81, 0 };
     for (data[0..count], system.car_acceleration[0..count]) |*wheel_data, acceleration| {
         const velocity_change = acceleration * dt;
         wheel_data.car_velocity = wheel_data.car_velocity + velocity_change;
@@ -1134,7 +1134,7 @@ fn gripMultiples(vehicle: Vehicle, data: [4]WheelData, wheels: [4]Wheel) [4]f32 
         } else {
             var grip = wheel.grip_coefficient;
             if (wheel.has_material and (!wheel.metal or 5 > vehicle.car.speed)) {
-                const slope = wheel.surface_normal[1] - 0.8192;
+                const slope = wheel.surface_normal[2] - 0.8192;
                 if (0 > slope) grip = grip * math.maxss(0.2, slope * 5 + 1);
             }
             const grip_total = wheel_data.external_grip * grip;

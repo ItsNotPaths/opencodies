@@ -1,6 +1,6 @@
 // Car against car on two made-up hatches (sim/data/cars/hatch.zon): where contacts must come out, which way, and
 // that the solve keeps the cars apart.
-// The hatch: body x ±0.7, y -0.07..0.25, z -1.85..1.95; cabin to y 0.85; margin 0.1 m
+// The hatch: body x ±0.7, y -1.95..1.85 (its front at -y), z -0.07..0.25; cabin to z 0.85; margin 0.1 m
 const std = @import("std");
 const fork = @import("fork");
 
@@ -16,9 +16,9 @@ const hatch = sim.default_car;
 const range = 2 * hatch.hull.?.margin;
 const dt = sim.d3_dt;
 
-const ahead = [3]V3{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
-const back = [3]V3{ .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, -1 } };
-const across = [3]V3{ .{ 0, 0, 1 }, .{ 0, 1, 0 }, .{ -1, 0, 0 } }; // forward along -x
+const ahead = [3]V3{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }; // forward along -y
+const back = [3]V3{ .{ -1, 0, 0 }, .{ 0, -1, 0 }, .{ 0, 0, 1 } };
+const across = [3]V3{ .{ 0, -1, 0 }, .{ 1, 0, 0 }, .{ 0, 0, 1 } }; // forward along -x
 
 fn at(position: V3, axes: [3]V3) body.State {
     return .{ .position = position, .axes = axes, .velocity = @splat(0), .angular_velocity = @splat(0) };
@@ -46,31 +46,31 @@ fn expectAll(pairs: []const contact.Pair, normal: V3, depth: f32) !void {
 
 test "two cars apart by more than the margins: no contacts" {
     var out: [64]contact.Pair = undefined;
-    try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, 3.8 + range + 0.1 }, ahead), &out).len == 0);
+    try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, -(3.8 + range + 0.1), 0 }, ahead), &out).len == 0);
     try expect(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range + 0.01, 0, 0 }, ahead), &out).len == 0);
 }
 
 test "nose to nose: the normal pushes a back, the depth is the overlap" {
     var out: [64]contact.Pair = undefined;
     const noses = 1.95 + 1.95;
-    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, noses + range - 0.04 }, back), &out), .{ 0, 0, -1 }, 0.04);
+    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, -(noses + range - 0.04), 0 }, back), &out), .{ 0, 1, 0 }, 0.04);
     // the cores 3 cm into each other
-    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, noses - 0.03 }, back), &out), .{ 0, 0, -1 }, range + 0.03);
+    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, -(noses - 0.03), 0 }, back), &out), .{ 0, 1, 0 }, range + 0.03);
 }
 
 test "side by side and T-bone: the normal points from b to a" {
     var out: [64]contact.Pair = undefined;
     try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 1.4 + range - 0.02, 0, 0 }, ahead), &out), .{ -1, 0, 0 }, 0.02);
     // a's nose into b's left side
-    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, 0, 1.95 + 0.7 + range - 0.03 }, across), &out), .{ 0, 0, -1 }, 0.03);
+    try expectAll(collide(at(.{ 0, 0, 0 }, ahead), at(.{ 0, -(1.95 + 0.7 + range - 0.03), 0 }, across), &out), .{ 0, 1, 0 }, 0.03);
 }
 
 test "a car on the roof of another: the top car's way out is up" {
     var out: [64]contact.Pair = undefined;
-    const top = at(.{ 0, 0.85 + 0.07 + range - 0.03, 0 }, ahead);
+    const top = at(.{ 0, 0, 0.85 + 0.07 + range - 0.03 }, ahead);
     const bottom = at(.{ 0, 0, 0 }, ahead);
-    try expectAll(collide(top, bottom, &out), .{ 0, 1, 0 }, 0.03);
-    try expectAll(collide(bottom, top, &out), .{ 0, -1, 0 }, 0.03);
+    try expectAll(collide(top, bottom, &out), .{ 0, 0, 1 }, 0.03);
+    try expectAll(collide(bottom, top, &out), .{ 0, 0, -1 }, 0.03);
 }
 
 test "contacts stop at the length of out" {
@@ -99,7 +99,7 @@ fn run(state_a: body.State, state_b: body.State, steps: usize) Run {
 
 fn moving(position: V3, axes: [3]V3, speed: f32) body.State {
     var state = at(position, axes);
-    state.velocity = axes[2] * @as(V3, @splat(speed));
+    state.velocity = -axes[1] * @as(V3, @splat(speed));
     return state;
 }
 
@@ -117,7 +117,7 @@ fn together(sim_a: *sim.Sim, sim_b: *sim.Sim, input: sim.Input, steps: usize) !f
 }
 
 test "head on at equal speed: the momentum stays, the cars separate" {
-    const result = run(moving(.{ 0, 0, 0 }, ahead, 10), moving(.{ 0, 0, 6 }, back, 10), 50);
+    const result = run(moving(.{ 0, 0, 0 }, ahead, 10), moving(.{ 0, -6, 0 }, back, 10), 50);
     const momentum = (result.first.velocity + result.second.velocity) * @as(V3, @splat(hatch.mass));
     inline for (0..3) |axis_index| try expectApproxEqAbs(0, momentum[axis_index], 0.01 * hatch.mass * 10);
     try expect(result.contact_step != null and result.apart_step != null);
@@ -125,8 +125,8 @@ test "head on at equal speed: the momentum stays, the cars separate" {
 
 test "a car pushes a car at rest from the side: no more than 5 cm in" {
     var pusher: sim.Sim = .{};
-    pusher.game.d3.body.position = .{ -3, 0.39, 0 };
-    pusher.game.d3.body.axes = .{ .{ 0, 0, -1 }, .{ 0, 1, 0 }, .{ 1, 0, 0 } }; // forward along +x
+    pusher.game.d3.body.position = .{ -3, 0, 0.39 };
+    pusher.game.d3.body.axes = .{ .{ 0, 1, 0 }, .{ -1, 0, 0 }, .{ 0, 0, 1 } }; // forward along +x
     var rest: sim.Sim = .{};
     const worst = try together(&pusher, &rest, .{ .throttle = 1, .gear = 1 }, 75);
     try expect(worst < 0.05);
@@ -136,19 +136,19 @@ test "a car pushes a car at rest from the side: no more than 5 cm in" {
 test "a car on the roof of another does not sink through" {
     var bottom: sim.Sim = .{};
     var top: sim.Sim = .{};
-    top.game.d3.body.position[1] += 0.85 + 0.07 + range + 0.05;
+    top.game.d3.body.position[2] += 0.85 + 0.07 + range + 0.05;
     const worst = try together(&bottom, &top, .{}, 50);
     try expect(worst < 0.05);
-    try expect(top.game.d3.body.position[1] - bottom.game.d3.body.position[1] > 0.85 + 0.07); // the cores stay apart
+    try expect(top.game.d3.body.position[2] - bottom.game.d3.body.position[2] > 0.85 + 0.07); // the cores stay apart
 }
 
 // a hatch on flat ground, settled, then rolling forward at km/h
-fn launch(start_x: f32, start_z: f32, axes: [3]V3, kilometres_per_hour: f32) !sim.Sim {
+fn launch(start_x: f32, start_y: f32, axes: [3]V3, kilometres_per_hour: f32) !sim.Sim {
     var launched: sim.Sim = .{};
-    launched.game.d3.body.position = .{ start_x, 0.39, start_z };
+    launched.game.d3.body.position = .{ start_x, start_y, 0.39 };
     launched.game.d3.body.axes = axes;
     for (0..25) |_| try expect(sim.sim_step(&launched, &.{}, dt));
-    launched.game.d3.body.velocity = axes[2] * @as(V3, @splat(kilometres_per_hour / 3.6));
+    launched.game.d3.body.velocity = -axes[1] * @as(V3, @splat(kilometres_per_hour / 3.6));
     for (&launched.game.d3.wheels, hatch.wheels) |*wheel_state, fitted| wheel_state.spin = kilometres_per_hour / 3.6 / fitted.radius;
     return launched;
 }
@@ -174,7 +174,7 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) !Crash {
         result.overlap = @max(result.overlap, overlap(body_a, body_b));
         var out: [contact.max_contacts]contact.Pair = undefined;
         result.touching = contact.collide(&.{ car(body_a), car(body_b) }, &out, 0).len > 0;
-        result.low = @min(result.low, body_a.position[1], body_b.position[1]);
+        result.low = @min(result.low, body_a.position[2], body_b.position[2]);
         result.passed = result.passed or fork.vec.dot(body_b.position - body_a.position, line) < 0;
     }
     return result;
@@ -193,7 +193,7 @@ const speeds = [_]f32{ 36, 72, 100, 150, 200 };
 test "head on at speed: no deep overlap, no fall, no pass" {
     for (speeds) |kilometres_per_hour| {
         var sim_a = try launch(0, 0, ahead, kilometres_per_hour);
-        var sim_b = try launch(0, 40, back, kilometres_per_hour);
+        var sim_b = try launch(0, -40, back, kilometres_per_hour);
         try expectSafe(try crash(&sim_a, &sim_b), true);
     }
 }
@@ -201,7 +201,7 @@ test "head on at speed: no deep overlap, no fall, no pass" {
 test "glancing at speed: no deep overlap, no fall, they spin away" {
     for (speeds) |kilometres_per_hour| {
         var sim_a = try launch(0, 0, ahead, kilometres_per_hour);
-        var sim_b = try launch(0.7, 40, back, kilometres_per_hour); // half a car width
+        var sim_b = try launch(0.7, -40, back, kilometres_per_hour); // half a car width
         const result = try crash(&sim_a, &sim_b);
         try expectSafe(result, false); // they may slide past each other
         try expect(!result.touching);
@@ -211,7 +211,7 @@ test "glancing at speed: no deep overlap, no fall, they spin away" {
 
 test "T-bone at 100 km/h into a parked car" {
     var sim_a = try launch(0, 0, ahead, 100);
-    var sim_b = try launch(0, 30, across, 0);
+    var sim_b = try launch(0, -30, across, 0);
     try expectSafe(try crash(&sim_a, &sim_b), true);
 }
 
@@ -223,9 +223,9 @@ fn expectSafe(result: Crash, no_pass: bool) !void {
 
 // degrees the car turned from its start heading
 fn yaw(car_sim: sim.Sim, start: [3]V3) f32 {
-    const heading = car_sim.game.d3.body.axes[2];
-    const start_heading = start[2];
-    return std.math.radiansToDegrees(std.math.atan2(heading[0] * start_heading[2] - heading[2] * start_heading[0], heading[0] * start_heading[0] + heading[2] * start_heading[2]));
+    const heading = -car_sim.game.d3.body.axes[1];
+    const start_heading = -start[1];
+    return std.math.radiansToDegrees(std.math.atan2(heading[1] * start_heading[0] - heading[0] * start_heading[1], heading[0] * start_heading[0] + heading[1] * start_heading[1]));
 }
 
 fn stateBits(state: body.State) [18]u32 {
@@ -253,7 +253,7 @@ fn hitsOver(sims: []const ?*sim.Sim) !Hits {
 
 test "head on at 36 km/h each: one hit per step, a large impulse in the contact step" {
     var sim_a = try launch(0, 0, ahead, 36);
-    var sim_b = try launch(0, 12, back, 36);
+    var sim_b = try launch(0, -12, back, 36);
     const hits = try hitsOver(&.{ &sim_a, &sim_b });
     var peak: solver.Hit = .{ .first = 0, .second = 0, .impulse = 0, .speed = 0 };
     for (hits.each, hits.counts) |step_hits, hit_count| {
@@ -269,7 +269,7 @@ test "head on at 36 km/h each: one hit per step, a large impulse in the contact 
 
 test "cars apart: no hits" {
     var sim_a = try launch(0, 0, ahead, 0);
-    var sim_b = try launch(0, 10, back, 0);
+    var sim_b = try launch(0, -10, back, 0);
     for ((try hitsOver(&.{ &sim_a, &sim_b })).counts) |hit_count| try expect(hit_count == 0);
 }
 
@@ -299,8 +299,8 @@ test "contacts whose normals cancel leave both cars finite" {
     state_a.velocity = .{ 1, 0, 0 };
     const list = [_]contact.Body{ car(&state_a), car(&state_b) };
     const pairs = [_]contact.Pair{
-        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, 0, 0.5 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
-        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, 0, -0.5 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
+        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, -0.5, 0 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
+        .{ .first = 0, .second = .{ .body = 1 }, .contact = .{ .point = .{ 0.75, 0.5, 0 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
     };
     var hits: [solver.max_hits]solver.Hit = undefined;
     _ = solver.solve(&list, &pairs, dt, &hits);
@@ -310,7 +310,8 @@ test "contacts whose normals cancel leave both cars finite" {
 // The pair phase as it was at 3e533b8, the bits that any rework of the collision code must keep. Each record, little
 // endian: u32 car count, each car's body state going in (stateBits), u64 outHash of what came out. Recorded over
 // these tests' crashes (head on and glancing at each of speeds, the T-bone, the parked touch), a car into two parked
-// ones, and two free-flight runs, at each step where the cars had contacts
+// ones, and two free-flight runs, at each step where the cars had contacts. Turned to z up (x, -z, y) on 2026-12-04:
+// the turn rounds nothing, so the records kept their bits
 const pair_records = @embedFile("data/car_pairs.bin");
 
 test "the pair phase keeps its bits" {

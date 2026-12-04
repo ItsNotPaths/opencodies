@@ -231,7 +231,7 @@ pub fn updateAll(state: *State, dt: f32, ground: ground_model.Ground) void {
     if (state.setup.drift_friction_control) driftFriction(state);
     if (state.setup.donut_damping) donutDamping(state, dt);
     jumpAssist(state, dt);
-    state.body.force = V4{ 0, -9.81 * state.body.mass, 0, 0 } + @as(V4, state.body.force);
+    state.body.force = V4{ 0, 0, -9.81 * state.body.mass, 0 } + @as(V4, state.body.force);
     aero_model.update(aeroOf(state.*), &state.body);
     wiper.update(&state.wiper, &state.engine.random, dt, state.speed);
     reactionTorque(state);
@@ -309,7 +309,7 @@ pub fn postUpdate(state: *State) void {
 pub fn endFrame(state: *State) void {
     state.body.rows = body.orthonormal(state.body.rows);
     state.end = .{ .rows = state.body.rows, .velocity = state.body.velocity, .angular_velocity = state.body.angular_velocity };
-    state.altitude = state.end.rows[3][1];
+    state.altitude = state.end.rows[3][2];
     state.aerodynamics.altitude = state.altitude;
     for (state.wheels[0..state.wheel_count]) |*wheel| renderAngle(wheel);
     state.world_body.centre_of_mass = state.body.rows[3];
@@ -361,14 +361,15 @@ fn material(ground: ground_model.Ground, material_index: u16, slowdown_index: us
 // the body slip angle: velocity against the forward axis, over 1 m/s
 fn driftAngle(state: *State) void {
     const velocity: V4 = .{ state.body.velocity[0], state.body.velocity[1], state.body.velocity[2], 0 };
-    const squared_speed = (velocity[0] * velocity[0] + velocity[1] * velocity[1]) + velocity[2] * velocity[2];
+    const squared_speed = (velocity[0] * velocity[0] + velocity[2] * velocity[2]) + velocity[1] * velocity[1]; // the game's x, y, z
     if (!(squared_speed > 1)) {
         state.drift_angle = 0;
         return;
     }
     var direction = body.normalize4(velocity, squared_speed);
     direction[3] = 0;
-    state.drift_angle = math.atan2(dot4(state.body.rows[0], direction), dot4(state.body.rows[2], direction));
+    const forward = -@as(V4, state.body.rows[1]);
+    state.drift_angle = math.atan2(dot4(state.body.rows[0], direction), dot4(forward, direction));
 }
 
 // with the drift friction control: the engine braking follows the brake while the free wheels outrun the driven
@@ -398,7 +399,7 @@ fn donutDamping(state: *State, dt: f32) void {
     const speed_ramp = (12 - state.speed) * 0.25;
     if (!(speed_ramp > 0)) return;
     const speed_limited = if (speed_ramp > 1) 1 else speed_ramp;
-    const yaw_ramp = (@abs(state.body.angular_velocity[1]) - 3) / 3;
+    const yaw_ramp = (@abs(state.body.angular_velocity[2]) - 3) / 3;
     const yaw_limited = if (yaw_ramp > 1) 1 else math.maxss(yaw_ramp, 0);
     const damping = speed_limited * (yaw_limited * dt);
     state.body.angular_velocity = @as(V4, state.body.angular_velocity) * splat(1 - (damping + damping));
@@ -425,12 +426,13 @@ fn reactionTorque(state: *State) void {
     const previous = state.momentum_rate;
     state.momentum_rate = state.engine.rate;
     const change = (state.engine.rate - previous) * state.engine.inertia;
-    const axis: usize = if (state.setup.engine_layout == 2 or state.setup.engine_layout == 4) 2 else 0;
+    const about_forward = state.setup.engine_layout == 2 or state.setup.engine_layout == 4;
+    const axis: V4 = if (about_forward) -@as(V4, state.body.rows[1]) else state.body.rows[0];
     const speed_fraction = state.speed / 25;
     const falloff: f32 = if (speed_fraction > 1) 0 else if (speed_fraction > 0) 1 - speed_fraction else 1;
     const boost = state.setup.momentum_boost * falloff + 1;
-    const wheel = change / state.body.inertia[axis];
-    state.body.angular_velocity = splat(wheel) * (@as(V4, state.body.rows[axis]) * splat(boost)) + @as(V4, state.body.angular_velocity);
+    const wheel = change / state.body.inertia[if (about_forward) 1 else 0];
+    state.body.angular_velocity = splat(wheel) * (axis * splat(boost)) + @as(V4, state.body.angular_velocity);
 }
 
 fn aeroOf(state: State) aero_model.Aero {
@@ -519,7 +521,7 @@ fn vehicle(state: *State) suspension.Vehicle {
         .car = .{
             .mass = state.body.mass,
             .speed = state.speed,
-            .up = state.body.rows[1],
+            .up = state.body.rows[2],
             .body = state.world_body,
             .assists = .{ .brake = state.brake, .handbrake = controls.get(state, .handbrake), .anti_lock_control = state.aids.anti_lock_control, .anti_lock_level = state.aids.anti_lock_level, .anti_lock_strength = state.aids.anti_lock_strength },
             .camber = state.setup.camber,
@@ -565,7 +567,7 @@ fn vehicle(state: *State) suspension.Vehicle {
         .drivetrain = &state.drivetrain,
         .side = &state.side,
         .engine = &state.engine,
-        .motion = .{ .up = state.body.rows[1], .forward = state.body.rows[2], .velocity = state.start.velocity, .gear = transmission.gear },
+        .motion = .{ .up = state.body.rows[2], .forward = -@as(V4, state.body.rows[1]), .velocity = state.start.velocity, .gear = transmission.gear },
     };
 }
 
@@ -632,8 +634,8 @@ fn lockedAxles(state: *State) void {
 
 // W+0x18c: the ground normal's lean toward the car's up, within the up-forward plane
 fn cosUp(normal: [4]f32, rows: [4][4]f32) f32 {
-    const up: V4 = rows[1];
-    const forward: V4 = rows[2];
+    const up: V4 = rows[2];
+    const forward = -@as(V4, rows[1]);
     const along_up = dot4(up, normal);
     const projection = splat(along_up) * up + splat(dot4(normal, forward)) * forward;
     const cosine = along_up / @sqrt(dot4(projection, projection));

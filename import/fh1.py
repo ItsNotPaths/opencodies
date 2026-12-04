@@ -60,6 +60,10 @@ def f32_redline(rev_limit, step, n):
     return f32(2 * f32(rev_limit) - f32((n - 1) * f32(step)))
 
 
+# x left, y up, z forward to the sim's x left, y back, z up: a quarter turn about x
+def turned(vector):
+    return [vector[0], -vector[2], vector[1]]
+
 def lerpc(x, x0, x1, y0, y1):
     if x1 == x0:
         return y0
@@ -323,7 +327,8 @@ def car(d, car_id):
                      driving=[comp['TorqueFreeLongFrictionScaleAccel0'], comp['TorqueFreeLongFrictionScaleAccel1']],
                      driving_speeds=[comp['TorqueFreeLongFrictionScaleAccelSpeed0'], comp['TorqueFreeLongFrictionScaleAccelSpeed1']])
 
-    # wheels in the sim order RL RR FL FR. The sim's body x points to the car's left, the game's to its right
+    # wheels in the sim order RL RR FL FR. The sim's body x points to the car's left, the game's to its right; the sim
+    # is z up, so the vectors are turned
     wheels = []
     cg_x = -cg_x
     for a, sx in ((1, 1), (1, -1), (0, 1), (0, -1)):
@@ -332,8 +337,8 @@ def car(d, car_id):
         share = (split if a == 1 else 1 - split) * 0.5 if driven else 0.0
         tyre = tyres[a]
         wheels.append({
-            'rest_position': [sx * ax['x'] + cg_x, ax['y'], ax['z']],
-            'spring_axis': [0, 1, 0],
+            'rest_position': turned([sx * ax['x'] + cg_x, ax['y'], ax['z']]),
+            'spring_axis': [0, 0, 1],
             'radius': ax['radius'], 'width': ax['width'], 'inertia': ax['inertia'],
             'minimum_height': ax['stretch'], 'maximum_height': ax['compress'], 'bump_stop_height': ax['compress'],
             'spring': {'linear': dict(rate=ax['k'], preload=ax['free'])},
@@ -353,8 +358,8 @@ def car(d, car_id):
     y0, y1 = -cm_height + inset, dims[1] - cm_height - inset
     box = [[x + cg_x, y, z - cg_z] for x in (-hx, hx) for y in (y0, y1) for z in (-hz, hz)]
     return row, {
-        'mass': mass, 'inertia': inertia, 'front_weight': front_weight, 'wheels': wheels,
-        'hull': dict(pieces=[box], margin=HULL_MARGIN, friction=0.4, softness=48300.0),
+        'mass': mass, 'inertia': [inertia[0], inertia[2], inertia[1]], 'front_weight': front_weight, 'wheels': wheels,
+        'hull': dict(pieces=[[turned(corner) for corner in box]], margin=HULL_MARGIN, friction=0.4, softness=48300.0),
         'aerodynamics': {'axles': aero},
         'engine': dict(inertia=eng['MomentInertia'] + P['Flywheel']['MomentInertia'], idle=idle, revolution_limit=rev_limit,
                        curve={'sampled': dict(step=step, table=table, braking=braking, low_speed_braking=total,

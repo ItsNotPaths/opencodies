@@ -17,12 +17,12 @@ pub const Geometry = struct { mount: V3, axis: V3, lateral: V3, longitudinal: V3
 pub fn geometry(state: body.State, fitted: Wheel, steer: f32) Geometry {
     const cosine = @sqrt(1 - steer * steer);
     const axes = state.axes;
-    const local = fitted.rest_position - V3{ 0, fitted.radius, 0 };
+    const local = fitted.rest_position - V3{ 0, 0, fitted.radius };
     return .{
-        .mount = (state.position + axes[1] * splat(local[1])) + (axes[2] * splat(local[2]) + axes[0] * splat(local[0])),
+        .mount = (state.position + axes[2] * splat(local[2])) + (axes[1] * splat(local[1]) + axes[0] * splat(local[0])),
         .axis = vec.toWorld(axes, fitted.spring_axis),
-        .lateral = vec.toWorld(axes, .{ cosine, 0, -steer }),
-        .longitudinal = vec.toWorld(axes, .{ steer, 0, cosine }),
+        .lateral = vec.toWorld(axes, .{ cosine, steer, 0 }),
+        .longitudinal = vec.toWorld(axes, .{ steer, -cosine, 0 }),
     };
 }
 
@@ -44,7 +44,7 @@ pub fn substep(car: Car, wheel_steps: *[4]WheelStep, substep_length: f32, fracti
     var result: Impulses = undefined;
     for (wheel_steps, car.wheels, 0..) |*wheel_step, fitted, wheel_index| {
         wheel_step.axis_speed += wheel_step.axis_acceleration * substep_length;
-        wheel_step.travel_rate = wheel_step.travel_rate - wheel_step.axis_acceleration * substep_length - 9.81 * wheel_step.axis[1] * substep_length;
+        wheel_step.travel_rate = wheel_step.travel_rate - wheel_step.axis_acceleration * substep_length - 9.81 * wheel_step.axis[2] * substep_length;
         result.suspension[wheel_index] = strutForce(fitted, wheel_step.*, axle_mean[wheel_index / 2]) * substep_length;
     }
     for (wheel_steps) |*wheel_step| wheel_step.travel += substep_length * wheel_step.travel_rate;

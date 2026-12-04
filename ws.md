@@ -112,12 +112,87 @@ Order: pair-phase golden (done), then the shared module with car pairs on it (do
 `contact.collideTrack`; the thin post tests in `tests/d3.zig`), then the world and its ABI (done: `world/world.zig`, `world/exports.zig`), then free bodies
 (done: `World.stepLoose`, `contact.collideMoving`; tests in `tests/world.zig`).
 
+Planned (user, 2026-12-04, from rb-rowser, the RBR port in Odin that moves here once done; not built): RBR runs in
+this world shape too, so one architecture serves both. RBR's stage props are real free bodies in rollback (but
+cones and signs, loose: below), and cars may collide for D3-style modes later. No web build is aimed for now: native games from the sims.
+
+- The slot count is each sim's own: 16 here, 64 for RBR. Slots hold cars and awake free bodies.
+- The sim may fill a slot itself: a level prop wakes into one when a contact impulse in the deterministic solve
+  reaches it, on every peer at the same step, and leaves when it sleeps. The snapshot records each slot's occupant
+  (the level's prop index), so a rollback may cross such a join. Player joins and leaves stay on confirmed steps.
+- A prop that sleeps again keeps its pose for everyone: the snapshot holds a list of moved props (index, pose).
+- All slots taken: the wake fails and the prop stays static for that hit (deterministic; a test).
+- Sleeping props and statics are level data with inverse mass 0 and cost nothing a step.
+- Props meet each other (a hit prop wakes the next). rb-rowser does this for now with its own pass: a separating
+  axis overlap of two convex hulls (face normals and edge crossings, the least overlap as the way out), one impulse
+  and a push apart per pair. When rb-rowser moves in, its pairs move onto this world's contacts and solver.
+- Shared code stays Zig (user, 2026-12-04): whatever rb-rowser takes from this world (loose bodies, contacts,
+  solver) it links as this Zig through the C ABI, never a copy redone in Odin, so the move is a copy. rb-rowser's own
+  Odin prop pass is to be folded into this world in a cleanliness pass over both prop and physics codes.
+- Bodies the wheels go through (RBR's cones and signs, VerySoft) are loose, not in rollback: the car pushes them,
+  they never push it. Every other RBR prop stays solid and in rollback.
+- Planned, not soon: Box3D (C, MIT, deterministic across platforms and thread counts) as the loose world, the cars
+  in it as kinematic bodies. Not for rollback bodies: it has no public save and restore (v0.1.0, 2026-12), its
+  snapshot is the whole world, and the cars' contacts stay this world's.
+
+Decided in the cleanliness pass (user, 2026-12-04): one world physics for every sim, so prop physics is never
+redone per game.
+
+- Z up for every sim: Blender's frame, rb-rowser's, glTF's turned to Z up: x left, y back (the front at -y), z up,
+  right handed. Done 2026-12-04 for D3, DR1, FH, the world and the import: the games' frame (x left, y up, z forward)
+  was right handed too, so the move is a quarter turn about x, (x, y, z) -> (x, -z, y), not a mirror. Every sum over
+  components keeps the games' order (`vec.dot` sums x, z, y), so nothing rounds differently: all behave runs and the
+  322 records of `car_pairs.bin` kept their bits, turned.
+- One contact model; a static is a body with inverse mass 0 and no velocity, and no code takes a static branch
+  (`static-as-body`): a track triangle is a flat piece through the same contact routine and patch rule as a body,
+  and a static side is zeros through the same solver row, its friction from its own material. Then hitting a flat
+  wall and hitting an infinitely heavy car with that face are the same hit. A test guards it: wall against an
+  inverse-mass-0 box bit-equal, a 1e9 kg box within a tight tolerance.
+- The world owns every hull contact, for every game: ground, statics, cars, props. Each game keeps what makes its
+  feel: tyres, suspension, engine, damage. D3 already meets its track through the world's contacts and solver.
+  RBR's ported hull pass (swept points, contact springs, an impulse every 4th step) retires at the move.
+- Car against car is a setting, not code: a table of which kinds of body meet (`collision-kinds`); an RBR rally
+  turns car-car off, D3 modes on.
+- A hit carries the bodies, point, normal and impulse (`hit-point`), static pairs too; each game's damage model
+  reads it. RBR's damage is further along than D3's (D3's was never ported); the world does not care.
+- The wheels ask the world for the nearest face of any body and that face's velocity (`wheel-cast`), so a wheel on
+  the ground and on a heavy car's roof take one path.
+- RBR's own crash code is kept, for players who want the original's exact crashes: at the move it is ported to Zig
+  as a frozen path, as FH keeps `shared/chassis.zig`, chosen per match as "original crashes" (single player: it
+  does not mix with the world's pairs). Until then it lives in rb-rowser (`sim/hull_contact.odin`, `sim/props.odin`
+  at commit dab28d3).
+- Open: the wall-against-box identity needs a car's static contacts in the same solve as its pairs, as a free
+  body's already are. That changes "two phases per step stay" above; to check against D3's step order first.
+
+Order: `static-as-body` with its test, and `hit-point`, `collision-kinds`; then `slot-count`,
+`level-props`, `prop-restore`; then the entries rb-rowser needs (`level-from-triangles`, `wheel-cast`); then
+rb-rowser links the world and deletes its Odin prop pass; `loose-props` and Box3D last.
+
 <!-- (skeleton :tags (world)) -->
 
-_1 holes, 1 marks, 1 ready. Generated by `swiss sync`; edits inside this block are lost._
+_10 holes, 11 marks, 6 ready. Generated by `swiss sync`; edits inside this block are lost._
 
+- **static-as-body** · world · ready
+  - [sim/src/world/contact.zig:188](sim/src/world/contact.zig#L188) · wrong-behavior · the track has its own contact routine and patch rule; a triangle should be a flat piece of a body with inverse mass 0 through collidePair, so a wall and an infinitely heavy box give the same contacts
+  - [sim/src/world/solver.zig:55](sim/src/world/solver.zig#L55) · a static side's own rules: this cap and track_friction; a static side should be zeros through the one row (its friction from its material), so a wall and an inverse-mass-0 box give bit-equal results (a test)
+- **collision-kinds** · world · ready
+  - [sim/src/world/contact.zig:18](sim/src/world/contact.zig#L18) · missing-system · every pair of kinds collides; no table of which kinds meet (car-car off for an RBR rally, on for D3 modes)
+- **hit-point** · world · ready
+  - [sim/src/world/solver.zig:23](sim/src/world/solver.zig#L23) · missing-system · a hit has no point or normal, and none for a static pair; each game's damage needs where its car was struck
+- **level-from-triangles** · world · ready
+  - [sim/src/world/exports.zig:118](sim/src/world/exports.zig#L118) · missing-system · a level only from a D3 track.jpk; rb-rowser needs to hand over its ground and fixed props as triangles with materials
+- **slot-count** · world · ready
+  - [sim/src/world/world.zig:25](sim/src/world/world.zig#L25) · missing-system · one slot count for every sim; RBR wants 64. With it: max_bodies, max_contacts and max_hits
 - **stack-creep** · world · ready
-  - [sim/src/world/contact.zig:137](sim/src/world/contact.zig#L137) · tune · a stack of two moving bodies holds but walks, about 5 mm/s: the lower one
+  - [sim/src/world/contact.zig:138](sim/src/world/contact.zig#L138) · tune · a stack of two moving bodies holds but walks, about 5 mm/s: the lower one
+- **level-props** · world · needs **slot-count**
+  - [sim/src/world/world.zig:123](sim/src/world/world.zig#L123) · missing-system · no props in the level: a table of rest poses, sleeping ones as statics found through a grid, a contact waking one into a slot, the sleep rule handing the slot back; collide pairs every body with every other
+- **loose-props** · world · needs **level-props**
+  - [sim/src/world/world.zig:27](sim/src/world/world.zig#L27) · missing-system · 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
+- **prop-restore** · world · needs **level-props**
+  - [sim/src/world/world.zig:308](sim/src/world/world.zig#L308) · missing-system · restore needs the same slots taken; with the sim filling slots on wake, the snapshot must carry each slot's occupant (the level's prop index) and the moved-prop list
+- **wheel-cast** · world · needs **level-props**
+  - [sim/src/world/level.zig:26](sim/src/world/level.zig#L26) · missing-system · the wheels find only the track or planes; they should find the nearest face of any body, static or moving, and that face's velocity (rb-rowser's prop_cast)
 
 <!-- /skeleton -->
 

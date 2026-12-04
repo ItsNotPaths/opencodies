@@ -34,7 +34,7 @@ pub const Wheel = struct {
     anchor: V3 = splat(0), // world point the carcass hangs on, see rest()
     ground: f32 = ground.none, // contact height predicted for the end of the last step
     ground_reached: f32 = ground.none, // where the substeps took it
-    normal: V3 = .{ 0, 1, 0 }, // of the last contact query
+    normal: V3 = .{ 0, 0, 1 }, // of the last contact query
     softness: f32 = 1, // 1/hardness of the last surface hit
     air: f32 = 0, // timer, +2/s in the air, -1/s on the ground, 0..1
     steer: f32 = 0, // sin of the wheel angle
@@ -186,7 +186,7 @@ pub fn setup(car: Car, state: *State, moved: body.State, input: Input, surface: 
         .acceleration = (moved.velocity - now.velocity) * splat(1 / dt),
         .angular_acceleration = (moved.angular_velocity - now.angular_velocity) * splat(1 / dt),
         .tyre_inertia = tyre.inertia(car, speed, state.air_yaw),
-        .engine_torque = engine.torque(car, state.engine.mean, input.throttle, input.gear == 1 and dot(now.axes[2], now.velocity) < 0),
+        .engine_torque = engine.torque(car, state.engine.mean, input.throttle, input.gear == 1 and dot(-now.axes[1], now.velocity) < 0), // backing up: -axes[1] is forward
         .ratio = drivetrain.shift(car, &state.shift, input.gear, dt),
         .clutch_cap = drivetrain.clutchCap(car, input.gear, input.clutch),
         .clutch = input.clutch,

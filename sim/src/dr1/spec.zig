@@ -80,7 +80,7 @@ pub fn damageOf(state: State) Damage {
     };
 }
 
-// the car at rest at pose (body rows: right, up, forward, position); sea_level_raw: the stage's Engine::s_seaLevel
+// the car at rest at pose (body rows: left, back, up, position); sea_level_raw: the stage's Engine::s_seaLevel
 pub fn init(car: Car, pose: [4][4]f32, sea_level_raw: u64, damage: Damage) State {
     var state = std.mem.zeroes(State);
     setDamage(&state, damage);
@@ -331,7 +331,7 @@ fn applyAero(car: Car, state: *State) void {
     aero.drag_scale = directional.drag_scale;
     aero.legacy_downforce_central = directional.downforce_central[0];
     aero.legacy_centre = .{ directional.pressure_centre, directional.pressure_centre_air };
-    aero.axle_z = .{ car.wheels[2].rest_position[2], car.wheels[0].rest_position[2] };
+    aero.axle_forward = .{ -car.wheels[2].rest_position[1], -car.wheels[0].rest_position[1] };
 }
 
 // the state at rest, as the resets leave it (Engine::reset 0xf1a1d0, SuspensionSystem::reset 0xf32da0, the Car
@@ -342,8 +342,8 @@ fn rest(state: *State, car: Car, pose: [4][4]f32, sea_level_raw: u64) void {
     state.start = frame;
     state.end = frame;
     state.world_body.centre_of_mass = pose[3];
-    state.altitude = pose[3][1];
-    state.aerodynamics.altitude = pose[3][1];
+    state.altitude = pose[3][2];
+    state.aerodynamics.altitude = pose[3][2];
     state.sea_level_raw = sea_level_raw;
     state.aerodynamics.sea_level_raw = sea_level_raw;
     state.normal_inertia = state.body.inertia;

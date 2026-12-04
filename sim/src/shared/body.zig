@@ -13,7 +13,7 @@ pub const Body = struct {
 
 pub const State = struct {
     position: V3,
-    axes: [3]V3, // body axes in world (D3 matrix rows): right, up, forward
+    axes: [3]V3, // body axes in world: left, back, up
     velocity: V3,
     angular_velocity: V3, // world frame
 };

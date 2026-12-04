@@ -92,13 +92,13 @@ fn testCar() car.Params {
     const positions = [4][2]f32{ .{ -0.8, -1.3 }, .{ 0.8, -1.3 }, .{ -0.8, 1.3 }, .{ 0.8, 1.3 } };
     for (&wheels, positions, 0..) |*wheel, position, wheel_index| {
         var fitted = suspension_wheel;
-        fitted.hub = .{ position[0], 0, position[1] };
+        fitted.hub = .{ position[0], -position[1], 0 };
         wheel.* = .{ .suspension = fitted, .lateral = lateral_table, .longitudinal = longitudinal_table, .inertia = 1.2, .brake = 1, .handbrake = if (wheel_index < 2) 1 else 0, .steered = wheel_index >= 2 };
     }
     const diff: fh.drivetrain.Diff = .{ .ratio = 3.5, .acceleration_lock = 0, .deceleration_lock = 0, .full_lock_torque = 1, .full_lock_slip = 1 };
     return .{
         .mass = 1300,
-        .inertia = .{ 2000, 2300, 600 },
+        .inertia = .{ 2000, 600, 2300 },
         .wheels = wheels,
         .bars = .{ .{ .stiffness = 10000, .damping = 0 }, .{ .stiffness = 15000, .damping = 0 } },
         .engine = .{ .inertia = 0.2, .idle = 85, .torque = &.{ 150, 250, 300, 300, 280, 240 }, .step = 150, .redline = 700, .maximum_speed = 750, .maximum_power_speed = 650, .braking = 50, .braking_low = 1 },
@@ -125,7 +125,7 @@ fn run(params: car.Params, state: *car.State, input: car.Input, seconds: f32) vo
 
 fn dropped() struct { parameters: car.Params, state: car.State } {
     const params = testCar();
-    const pose: fh.body.State = .{ .position = .{ 0, 0.4, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
+    const pose: fh.body.State = .{ .position = .{ 0, 0, 0.4 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
     return .{ .parameters = params, .state = car.rest(params, pose) };
 }
 
@@ -135,7 +135,7 @@ test "the car settles on its springs and the wheels carry its weight" {
     var load: f32 = 0;
     for (drop.state.wheels) |wheel| load += wheel.load;
     try expectApproxEqAbs(drop.parameters.mass * fh.suspension.g, load, drop.parameters.mass * 0.05);
-    try expectApproxEqAbs(0, drop.state.body.velocity[1], 0.01);
+    try expectApproxEqAbs(0, drop.state.body.velocity[2], 0.01);
     for (drop.state.wheels) |wheel| try expect(wheel.travel.contact);
 }
 
@@ -143,23 +143,23 @@ test "full throttle in first gear drives the car forward" {
     var drop = dropped();
     run(drop.parameters, &drop.state, .{ .gear = 1 }, 1);
     run(drop.parameters, &drop.state, .{ .throttle = 1 }, 2);
-    try expect(drop.state.body.velocity[2] > 5);
+    try expect(-drop.state.body.velocity[1] > 5);
     try expectApproxEqAbs(0, drop.state.body.velocity[0], 0.2);
 }
 
 test "the brakes stop a moving car" {
     var drop = dropped();
     run(drop.parameters, &drop.state, .{}, 1);
-    drop.state.body.velocity = .{ 0, 0, 20 };
+    drop.state.body.velocity = .{ 0, -20, 0 };
     for (&drop.state.wheels) |*wheel| wheel.spin = 20.0 / 0.33;
     run(drop.parameters, &drop.state, .{ .brake = 1 }, 4);
-    try expectApproxEqAbs(0, drop.state.body.velocity[2], 0.3);
+    try expectApproxEqAbs(0, drop.state.body.velocity[1], 0.3);
 }
 
 test "steering left turns the car left" {
     var drop = dropped();
     run(drop.parameters, &drop.state, .{}, 1);
-    drop.state.body.velocity = .{ 0, 0, 15 };
+    drop.state.body.velocity = .{ 0, -15, 0 };
     for (&drop.state.wheels) |*wheel| wheel.spin = 15.0 / 0.33;
     run(drop.parameters, &drop.state, .{ .steer = -0.3 }, 1);
     try expect(drop.state.body.velocity[0] < -0.5);
@@ -171,7 +171,7 @@ test "front and all-wheel drive also drive the car forward" {
         drop.parameters.layout = layout;
         run(drop.parameters, &drop.state, .{ .gear = 1 }, 1);
         run(drop.parameters, &drop.state, .{ .throttle = 1 }, 2);
-        try expect(drop.state.body.velocity[2] > 5);
+        try expect(-drop.state.body.velocity[1] > 5);
     }
 }
 
@@ -179,7 +179,7 @@ test "in neutral the engine does not drive the wheels" {
     var drop = dropped();
     run(drop.parameters, &drop.state, .{}, 1);
     run(drop.parameters, &drop.state, .{ .throttle = 1 }, 1);
-    try expectApproxEqAbs(0, drop.state.body.velocity[2], 0.05);
+    try expectApproxEqAbs(0, drop.state.body.velocity[1], 0.05);
     try expect(drop.state.engine > drop.parameters.engine.idle);
 }
 
@@ -189,7 +189,7 @@ const Loaded = struct { parameters: car.Params, state: car.State, record: fh.Car
 fn fromFile(text: [:0]const u8) !Loaded {
     const record = try fh.zon.parse(fh.Car, std.testing.allocator, files.allocator(), text);
     const params = try fh.spec.parameters(record);
-    const pose: fh.body.State = .{ .position = .{ 0, 0.35, 0 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
+    const pose: fh.body.State = .{ .position = .{ 0, 0, 0.35 }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = @splat(0), .angular_velocity = @splat(0) };
     return .{ .parameters = params, .state = car.rest(params, pose), .record = record };
 }
 
@@ -208,7 +208,7 @@ fn sitsAtRideHeight(text: [:0]const u8) !void {
     for (loaded.state.wheels) |wheel| load += wheel.load;
     try expectApproxEqAbs(loaded.parameters.mass * fh.suspension.g, load, loaded.parameters.mass * 0.03);
     // the springs were set so that the hubs sit at ride height under the static load
-    for (loaded.state.wheels, loaded.parameters.wheels) |wheel, fitted| try expectApproxEqAbs(fitted.suspension.hub[1], wheel.travel.y, 0.02);
+    for (loaded.state.wheels, loaded.parameters.wheels) |wheel, fitted| try expectApproxEqAbs(fitted.suspension.hub[2], wheel.travel.z, 0.02);
     const on_front = loaded.state.wheels[2].load + loaded.state.wheels[3].load;
     try expectApproxEqAbs(loaded.record.front_weight.?, on_front / load, 0.03);
 }
@@ -223,19 +223,19 @@ fn accelerates(text: [:0]const u8) !void {
     fh.gearbox.shiftPoints(&loaded.parameters.gearbox);
     run(loaded.parameters, &loaded.state, .{ .gear = 1 }, 1);
     run(loaded.parameters, &loaded.state, .{ .throttle = 1 }, 10);
-    const top = loaded.state.body.velocity[2];
+    const top = -loaded.state.body.velocity[1];
     try expect(top > 25); // about 100 km/h in 10 s
     try expect(loaded.state.box.gear >= 3);
     run(loaded.parameters, &loaded.state, .{ .brake = 1 }, 6);
-    try expectApproxEqAbs(0, loaded.state.body.velocity[2], 0.5);
+    try expectApproxEqAbs(0, loaded.state.body.velocity[1], 0.5);
 }
 
 // a flat 100 m square of one material
 fn square(material: fh.material.Material) !fh.mesh.Mesh {
     const Triangle = fh.mesh.Triangle;
     const quad = [2]Triangle{
-        .fromCorners(.{ .{ -50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, -50 } }, 0),
-        .fromCorners(.{ .{ 50, 0, -50 }, .{ -50, 0, 50 }, .{ 50, 0, 50 } }, 0),
+        .fromCorners(.{ .{ -50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, 50, 0 } }, 0),
+        .fromCorners(.{ .{ 50, 50, 0 }, .{ -50, -50, 0 }, .{ 50, -50, 0 } }, 0),
     };
     return fh.mesh.Mesh.init(std.testing.allocator, &quad, &.{material});
 }
@@ -243,12 +243,12 @@ fn square(material: fh.material.Material) !fh.mesh.Mesh {
 // m/s lost in 1 s of full braking from 20 m/s
 fn braking(track: *const fh.mesh.Mesh) !f32 {
     var loaded = try roadster();
-    loaded.state.body.position[2] = -40;
+    loaded.state.body.position[1] = 40;
     for (0..180) |_| car.step(loaded.parameters, &loaded.state, .{ .gear = 1 }, .{ .track = track }, 1.0 / 60.0);
-    loaded.state.body.velocity = .{ 0, 0, 20 };
+    loaded.state.body.velocity = .{ 0, -20, 0 };
     for (&loaded.state.wheels, loaded.parameters.wheels) |*wheel, fitted| wheel.spin = 20 / fitted.suspension.radius;
     for (0..60) |_| car.step(loaded.parameters, &loaded.state, .{ .brake = 1 }, .{ .track = track }, 1.0 / 60.0);
-    return 20 - loaded.state.body.velocity[2];
+    return 20 + loaded.state.body.velocity[1];
 }
 
 test "the surface's curve grip sets the tyre friction; another model's grip does not" {
@@ -291,7 +291,7 @@ test "with the clutch pedal: a launch, a shift, then the clutch dumped at idle i
     var elapsed: f32 = 0;
     while (elapsed < 1) : (elapsed += 1.0 / 60.0) drive(&loaded, .{ .gear = 1, .throttle = 0.7, .clutch = 1 - elapsed }, 1.0 / 60.0);
     drive(&loaded, .{ .gear = 1, .throttle = 1 }, 2);
-    try expect(loaded.state.body.velocity[2] > 5);
+    try expect(-loaded.state.body.velocity[1] > 5);
     try expect(loaded.state.box.phase != .stalled);
     // a shift with the pedal
     drive(&loaded, .{ .gear = 2, .clutch = 1 }, 0.5);
@@ -303,13 +303,13 @@ test "with the clutch pedal: a launch, a shift, then the clutch dumped at idle i
     try std.testing.expectEqual(3, loaded.state.box.gear);
     drive(&loaded, .{ .gear = 3 }, 0.5);
     try std.testing.expectEqual(.stalled, loaded.state.box.phase);
-    try expectApproxEqAbs(0, loaded.state.body.velocity[2], 0.5);
+    try expectApproxEqAbs(0, loaded.state.body.velocity[1], 0.5);
     // the throttle does nothing while stalled; after 2 s, pedal down, in first, it pulls away again
     drive(&loaded, .{ .gear = 3, .throttle = 1 }, 1);
-    try expectApproxEqAbs(0, loaded.state.body.velocity[2], 0.5);
+    try expectApproxEqAbs(0, loaded.state.body.velocity[1], 0.5);
     drive(&loaded, .{ .gear = 1, .clutch = 1 }, 2);
     elapsed = 0;
     while (elapsed < 1) : (elapsed += 1.0 / 60.0) drive(&loaded, .{ .gear = 1, .throttle = 0.7, .clutch = 1 - elapsed }, 1.0 / 60.0);
     drive(&loaded, .{ .gear = 1, .throttle = 1 }, 1);
-    try expect(loaded.state.body.velocity[2] > 3);
+    try expect(-loaded.state.body.velocity[1] > 3);
 }

@@ -20,6 +20,7 @@ pub const max_hits = contact.max_bodies * (contact.max_bodies - 1) / 2; // one p
 
 // a body pair that the solve pushed apart: impulse N s, the sum of its normal rows; speed m/s, closing along the mean
 // normal before the solve
+// (hole hit-point :tags world :sev missing-system) a hit has no point or normal, and none for a static pair; each game's damage needs where its car was struck
 pub const Hit = extern struct { first: u32, second: u32, impulse: f32, speed: f32 };
 
 const constraint_mixing = 0.01;
@@ -51,6 +52,7 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits
                     row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass * second.rigid.mass / (first.rigid.mass + second.rigid.mass)); // the reduced mass
                 },
                 .moving => row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass), // takes no push: the first's mass
+                // (hole static-as-body) a static side's own rules: this cap and track_friction; a static side should be zeros through the one row (its friction from its material), so a wall and an inverse-mass-0 box give bit-equal results (a test)
                 .static => {
                     row.constraint_mixing = constraint_mixing / (dt * first.rigid.mass);
                     // capped by the depth the contact reaches in this step if nothing stops it, so an impact can stop
@@ -181,7 +183,7 @@ const Patch = struct {
         point /= count;
         // normals that cancel: the first contact's, a real way out between the two (chassis.zig falls back to up)
         normal = if (vec.length(normal) > 1e-4) vec.normalize(normal / count) else own[0].contact.normal;
-        const axis: V3 = if (@abs(normal[1]) <= 0.707) .{ 0, 1, 0 } else .{ 1, 0, 0 };
+        const axis: V3 = if (@abs(normal[2]) <= 0.707) .{ 0, 0, 1 } else .{ 1, 0, 0 };
         const slide = vec.normalize(cross(axis, normal));
         const pair = own[0];
         const first = bodies[pair.first];

@@ -41,14 +41,14 @@ pub fn absorbed(mass: f32, points: []const Point, cube: f32, position: [4]f32, d
         const strength = point.maximum[3];
         if (strength == 0) continue;
         const offset = [3]f32{ point.position[0] - position[0], point.position[1] - position[1], point.position[2] - position[2] };
-        const distance_squared = offset[1] * offset[1] + (offset[0] * offset[0] + offset[2] * offset[2]);
+        const distance_squared = offset[2] * offset[2] + (offset[0] * offset[0] + offset[1] * offset[1]); // the game's y, x, z
         if (nearest > distance_squared) {
             nearest = distance_squared;
             nearest_point = point_index;
         }
         if (!(range > distance_squared)) continue;
         var out: f32 = 0; // how much of the push leaves the point's box
-        for (0..3) |axis| {
+        for ([3]usize{ 0, 2, 1 }) |axis| { // the game's x, y, z
             const reach_point = point.position[axis] + reach * direction[axis];
             const leaves = if (direction[axis] > 0) reach_point - point.maximum[axis] >= 0 else 0 > reach_point - point.minimum[axis];
             if (leaves) out += @abs(direction[axis]);

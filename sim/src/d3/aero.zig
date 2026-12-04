@@ -10,15 +10,15 @@ const dot = vec.dot;
 
 // 0x7ec260: gravity, drag, rolling resistance, downforce; each line sees the one before
 pub fn apply(car: Car, state: *body.State, wheels: [4]Wheel, dt: f32) void {
-    const axes = state.axes;
+    const left, const forward, const up = .{ state.axes[0], -state.axes[1], state.axes[2] };
     var velocity = state.velocity;
-    velocity[1] += -9.81 * dt;
-    velocity = drag(velocity, axes[0], car.drag.?[0], car.mass, dt);
-    velocity = drag(velocity, axes[1], car.drag.?[1], car.mass, dt);
-    const forward_speed = dot(velocity, axes[2]);
+    velocity[2] += -9.81 * dt;
+    velocity = drag(velocity, left, car.drag.?[0], car.mass, dt);
+    velocity = drag(velocity, up, car.drag.?[1], car.mass, dt);
+    const forward_speed = dot(velocity, forward);
     const air = @abs(forward_speed) * car.drag.?[2] * forward_speed;
     const roll = rolling(car, wheels) * (car.mass * 3);
-    velocity += axes[2] * splat(-((if (forward_speed > 0) air + roll else air - roll) * dt / car.mass));
+    velocity += forward * splat(-((if (forward_speed > 0) air + roll else air - roll) * dt / car.mass));
     state.velocity = velocity;
     downforce(car, state, wheels, dt);
 }
@@ -36,19 +36,20 @@ fn rolling(car: Car, wheels: [4]Wheel) f32 {
     return sum;
 }
 
-// at the pressure point on the body z axis; directionality 0
+// at the pressure point on the body's forward axis; directionality 0
 fn downforce(car: Car, state: *body.State, wheels: [4]Wheel, dt: f32) void {
+    const forward_axis, const up = .{ -state.axes[1], state.axes[2] };
     const velocity = state.velocity;
     const speed = vec.length(velocity);
-    const forward = dot(if (speed > 1e-4) velocity * splat(1 / speed) else velocity, state.axes[2]) * speed;
+    const forward = dot(if (speed > 1e-4) velocity * splat(1 / speed) else velocity, forward_axis) * speed;
     if (forward <= 0) return;
-    const impulse = state.axes[1] * splat(-(car.aerodynamics.point.downforce * forward * forward) * dt);
-    body.applyImpulse(state, car.rigid(), impulse, state.axes[2] * splat(car_model.pressureZ(car, pressurePoint(car, wheels, velocity))));
+    const impulse = up * splat(-(car.aerodynamics.point.downforce * forward * forward) * dt);
+    body.applyImpulse(state, car.rigid(), impulse, forward_axis * splat(car_model.pressureForward(car, pressurePoint(car, wheels, velocity))));
 }
 
 fn pressurePoint(car: Car, wheels: [4]Wheel, velocity: V3) f32 {
     const point = car.aerodynamics.point;
     const falling, const rising = point.pressure_point_air;
-    for (wheels) |wheel| if (!wheel.contact) return if (velocity[1] > 0) rising else falling;
+    for (wheels) |wheel| if (!wheel.contact) return if (velocity[2] > 0) rising else falling;
     return point.pressure_point;
 }
