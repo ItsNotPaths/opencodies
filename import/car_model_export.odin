@@ -75,7 +75,7 @@ export_car_model :: proc(stem_path, car, output_directory: string) -> Export_Err
 	sources.shaders = read_ini_capped(fmt.tprintf("%s_shaders.ini", stem_path)) or_return
 
 	builder := glb_builder("../../", nil)
-	// (hole car-model-pose :tags asset :sev missing-system :needs (car-model-export)) `car` is the vehicle frame; a host places it at the sim's pose times a move by minus the surface's centre-of-gravity, as the game did. The local demo drives the wheels (hub, carrier, spin) and the hub carriers (a half turn more on the right); the link parts that aim at their Point_ dummies, the steering wheel, wipers, and the hinged and mounted parts still sit in their bind pose, and no node carries docs/scene.md's driven names.
+	// (hole car-model-pose :tags asset :sev missing-system :needs (car-model-export)) `car` is the vehicle frame; a host places it at the sim's pose times a move by minus the surface's centre-of-gravity, as the game did. The local demo drives the wheels (hub, carrier, spin), the hub carriers (a half turn more on the right), the link parts (turned from their bind pose to point at their Point_ dummies, the roll held by a body axis; the game's own cross product order is unread) and the hinged and mounted parts; the steering wheel and wipers still sit in their bind pose, and no node carries docs/scene.md's driven names.
 	root := add_node(&builder, "car")
 	if !os.exists(path_join(sources.textures, CRACK_TEXTURE)) do return car_model_problem(car, CRACK_TEXTURE, .Missing)
 	car_extras := make(json.Object, context.temp_allocator)
