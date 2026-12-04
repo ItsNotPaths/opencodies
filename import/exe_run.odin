@@ -5,6 +5,7 @@ import "core:encoding/endian"
 import "core:strings"
 import unicorn "unicorn"
 
+// (hole harness :tags (physics base) :sev missing-system) run one exe function on a set-up struct and compare it with our port; every unchecked unit waits on it
 // The player's exe mapped at its own base in Unicorn, so one of its constructors can run as it did in the game.
 // Its imports go to stubs: the few C runtime calls the constructors make are answered here; any other stops the
 // run and names itself.
