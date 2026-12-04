@@ -165,8 +165,8 @@ glass_table :: proc() -> ^sim.Damage_Table {
 	table := new(sim.Damage_Table)
 	table[20] = {
 		entries = {
-			0 = {effect = .Hard_Crack, threshold = 100, target = sim.Window_Crack{.Windscreen, {.Left}}},
-			1 = {effect = .Crack, threshold = 10, target = sim.Window_Crack{.Rear, {.Left, .Right}}},
+			0 = {effect = .Hard_Crack, threshold = 100, target = sim.Window_Crack{.Windscreen, {.Left = true, .Right = false}}},
+			1 = {effect = .Crack, threshold = 10, target = sim.Window_Crack{.Rear, {.Left = true, .Right = true}}},
 		},
 		entry_count = 2,
 	}

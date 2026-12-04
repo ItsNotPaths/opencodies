@@ -93,7 +93,7 @@ Crack_Half :: enum {
 
 Window_Crack :: struct {
 	window: Window,
-	halves: bit_set[Crack_Half],
+	halves: [Crack_Half]bool,
 }
 
 // A lamp, by the switch box of the model that holds its lit mesh (light_lf .. reverse_m).
@@ -256,7 +256,7 @@ apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, state: ^Damag
 	case .Crack, .Hard_Crack:
 		crack, named := entry.target.(Window_Crack)
 		if !named || (entry.effect == .Hard_Crack && !setting.mechanical) do return
-		state.cracks[crack.window] += crack.halves
+		for cracked, half in crack.halves do if cracked do state.cracks[crack.window] += {half}
 	case .Lamp_Break:
 		lamp, named := entry.target.(Lamp)
 		if !named do return

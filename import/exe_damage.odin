@@ -101,11 +101,11 @@ damage_entry :: proc(reader: ^Field_Reader, code: int, threshold, gain: f32, ind
 		entry.effect, entry.target = .Mount, sim.Mounted_Part(index)
 	case 5:
 		if index >= 4 do return entry, bad_index(reader, code, index)
-		entry.effect, entry.target = .Hard_Crack, sim.Window_Crack{.Windscreen, index % 2 == 0 ? {.Left} : {.Right}}
+		entry.effect, entry.target = .Hard_Crack, sim.Window_Crack{.Windscreen, {.Left = index % 2 == 0, .Right = index % 2 == 1}}
 	case 6:
 		if index >= len(sim.Window) - 1 do return entry, bad_index(reader, code, index)
 		window := sim.Window(index + 1)
-		entry.effect, entry.target = .Crack, sim.Window_Crack{window, window == .Rear ? {.Left, .Right} : {.Left}}
+		entry.effect, entry.target = .Crack, sim.Window_Crack{window, {.Left = true, .Right = window == .Rear}}
 	case 20, 21, 28, 22:
 		if index >= 3 do return entry, bad_index(reader, code, index)
 		lamps: [3]sim.Lamp
