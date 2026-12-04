@@ -35,7 +35,7 @@ pose_of :: proc(state: Body_State) -> Body_Pose {
 	return {state.position, state.orientation}
 }
 
-// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull against the ground every 4th step: swept points, sunk points, ridge edges, the centre fallback; springs and push out; each impulse damages the car at the hull's zones there. Not yet: brake walls, other bodies and props, and the part hulls (doors, bonnet, exhaust, bumpers, wing) which do not import
+// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull against the ground every 4th step: swept points, sunk points, ridge edges, the centre fallback; springs and push out; each impulse damages the car at the hull's zones there. Retires into opencodies' world at the move, kept there as a frozen original-crashes path (its ws.md, workstream W). Not yet: the part hulls (doors, bonnet, exhaust, bumpers, wing) which do not import
 collide_with_ground :: proc(car: Car, level: Level, state: ^Car_State) {
 	pass := Ground_Pass{car.body, car.hull, &state.body, &state.latch, &state.springs, &state.spring_count}
 	impacts := hull_against_ground(level, pass)
