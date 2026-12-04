@@ -53,6 +53,8 @@ Sim :: struct {
 	car_state: Car_State,
 	level:     Level,
 	props:     Prop_World, // start_props of the level
+	contacts:  Contacts, // who meets the hull and moves the props: set_contacts
+	world:     Maybe(World_Link), // start_world of the car and level, for the world's contacts
 	clock: Stage_Clock,
 	tick:  Tick,
 	time:  f64, // s on the world clock
@@ -122,10 +124,16 @@ step :: proc(sim: ^Sim, controls: Controls, delta_time: f32) -> (events: Events)
 	return
 }
 
-// One fixed step of the car, then the props: the car meets them after its own pass against the ground.
+// One fixed step. The original's: the car, then the props, which it meets after its own pass against the ground. The
+// world's: the car, with the world's solve of the ground and the props inside its step.
 step_once :: proc(sim: ^Sim, controls: Controls, events: ^Events) {
-	step_car(sim.car, sim.tyre, sim.level, sim.props, sim.assists, &sim.car_state, controls, STEP_TIME, events)
-	if sim.car_state.steps % COLLISION_EVERY == 0 do collide_car_with_props(sim.car, sim.level, &sim.props, &sim.car_state)
-	step_props(sim.level, &sim.props, STEP_TIME)
+	switch sim.contacts {
+	case .Original:
+		step_car(sim.car, sim.tyre, sim.level, sim.props, sim.assists, &sim.car_state, controls, STEP_TIME, events)
+		if sim.car_state.steps % COLLISION_EVERY == 0 do collide_car_with_props(sim.car, sim.level, &sim.props, &sim.car_state)
+		step_props(sim.level, &sim.props, STEP_TIME)
+	case .World:
+		step_car(sim.car, sim.tyre, sim.level, &sim.world.?, sim.assists, &sim.car_state, controls, STEP_TIME, events)
+	}
 	sim.time += STEP_TIME
 }

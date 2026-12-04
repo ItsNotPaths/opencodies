@@ -209,6 +209,25 @@ ground_material :: proc(level: Level, hit: Ground_Cast) -> Material {
 	return level.materials[hit.surfaces[hit.blend >= 0.5 ? 1 : 0]]
 }
 
+// A triangle's surfaces and blend at a point on it; a point a hair off it is held to its edges.
+ground_surfaces_at :: proc(level: Level, triangle: Ground_Triangle, point: [3]f32) -> (surfaces: [2]u8, blend: f32) {
+	weights := triangle_weights(triangle.corners, point)
+	return {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)
+}
+
+// Each corner's share of a point in the triangle's plane, held in the triangle.
+@(private = "file")
+triangle_weights :: proc(corners: [3][3]f32, point: [3]f32) -> [3]f32 {
+	edge_one, edge_two, offset := corners[1] - corners[0], corners[2] - corners[0], point - corners[0]
+	one_one, one_two, two_two := linalg.dot(edge_one, edge_one), linalg.dot(edge_one, edge_two), linalg.dot(edge_two, edge_two)
+	offset_one, offset_two := linalg.dot(offset, edge_one), linalg.dot(offset, edge_two)
+	determinant := one_one * two_two - one_two * one_two
+	first := (two_two * offset_one - one_two * offset_two) / determinant
+	second := (one_one * offset_two - one_two * offset_one) / determinant
+	weights := linalg.clamp([3]f32{1 - first - second, first, second}, 0, 1)
+	return weights / (weights.x + weights.y + weights.z)
+}
+
 // The cell of the map under the corners' uvs blended by the weights, clamped to the map.
 @(private = "file")
 surface_at :: proc(level: Level, triangle: Ground_Triangle, map_index: int, weights: [3]f32) -> u8 {

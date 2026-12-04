@@ -116,9 +116,17 @@ hull_overlap_finds_the_way_out :: proc(test: ^testing.T) {
 	testing.expect(test, linalg.distance(corner.normal, [3]f32{1, 0, 0}) < 1e-4)
 }
 
+// The world's contacts for the sim's car and level as they are now; end_world after.
+use_world :: proc(test: ^testing.T, world: ^sim.Sim) {
+	link, started := sim.start_world(world.car, world.level, world.car_state.body, context.temp_allocator)
+	testing.expect(test, started)
+	world.world = link
+	testing.expect(test, sim.set_contacts(world, .World))
+}
+
 // The car at 10 m/s into a cube: a light one is knocked away and barely slows it, a heavy one takes most of its speed.
 @(private = "file")
-speed_after_hitting :: proc(test: ^testing.T, car: ^sim.Car, tyre: sim.Tyre, inverse_mass: f32) -> (car_speed, prop_moved: f32) {
+speed_after_hitting :: proc(test: ^testing.T, car: ^sim.Car, tyre: sim.Tyre, inverse_mass: f32, contacts: sim.Contacts) -> (car_speed, prop_moved: f32) {
 	// a 2 m cube for its hull, its bottom clear of the ground with the car on its wheels
 	hull, problem := importer.import_hull({cube_hull()}, {0.5, 0, 1.3}, context.temp_allocator)
 	testing.expect_value(test, problem, "")
@@ -130,11 +138,13 @@ speed_after_hitting :: proc(test: ^testing.T, car: ^sim.Car, tyre: sim.Tyre, inv
 	world.props = sim.start_props(world.level, context.temp_allocator)
 	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.6}, 1)
 	world.car_state.recovery.phase = sim.Driving{}
+	if contacts == .World do use_world(test, world)
+	defer if link, started := world.world.?; started do sim.end_world(link, context.temp_allocator)
 	events: sim.Events
 	for _ in 0 ..< 150 do sim.step_once(world, {}, &events) // settle on the wheels
 	world.car_state.body.velocity = {0, -10, 0}
 	for _ in 0 ..< 150 do sim.step_once(world, {}, &events)
-	moved := linalg.distance(sim.prop_pose(world.level, world.props, 0).position, [3]f32{0, -6, 0.5})
+	moved := linalg.distance(sim.current_prop_pose(world, 0).position, [3]f32{0, -6, 0.5})
 	return linalg.length(world.car_state.body.velocity), moved
 }
 
@@ -143,10 +153,12 @@ the_car_knocks_light_props_away_and_is_stopped_by_heavy_ones :: proc(test: ^test
 	defer free_all(context.temp_allocator)
 	car, tyre, built := built_xsara(test)
 	if !built do return
-	light_speed, light_moved := speed_after_hitting(test, car, tyre, 0.3) // a cone's mass
-	heavy_speed, heavy_moved := speed_after_hitting(test, car, tyre, 0.00025) // a concrete pig's
-	testing.expectf(test, light_speed > 8 && light_moved > 2, "light: car %.2f m/s, prop moved %.2f m", light_speed, light_moved)
-	testing.expectf(test, heavy_speed < 4, "heavy: car %.2f m/s, prop moved %.2f m", heavy_speed, heavy_moved)
+	for contacts in sim.Contacts {
+		light_speed, light_moved := speed_after_hitting(test, car, tyre, 0.3, contacts) // a cone's mass
+		heavy_speed, heavy_moved := speed_after_hitting(test, car, tyre, 0.00025, contacts) // a concrete pig's
+		testing.expectf(test, light_speed > 8 && light_moved > 2, "%v light: car %.2f m/s, prop moved %.2f m", contacts, light_speed, light_moved)
+		testing.expectf(test, heavy_speed < 4, "%v heavy: car %.2f m/s, prop moved %.2f m", contacts, heavy_speed, heavy_moved)
+	}
 }
 
 @(test)
@@ -181,13 +193,20 @@ slab_level :: proc(test: ^testing.T, wheels_pass: bool) -> sim.Level {
 }
 
 @(private = "file")
-standing_height :: proc(car: ^sim.Car, tyre: sim.Tyre, level: sim.Level) -> f32 {
+standing_height :: proc(test: ^testing.T, car: ^sim.Car, tyre: sim.Tyre, level: sim.Level, contacts: sim.Contacts) -> f32 {
 	world := new(sim.Sim, context.temp_allocator)
 	world.car, world.tyre, world.assists = car^, tyre, {.Clutch_Help}
 	world.level = level
 	world.props = sim.start_props(level, context.temp_allocator)
+	// a 2 m cube for its hull, all above the centre of gravity: clear of the slab on either side of it
+	hull, problem := importer.import_hull({cube_hull()}, {}, context.temp_allocator)
+	testing.expect_value(test, problem, "")
+	for &point in hull.points do point.z += 1
+	world.car.hull = hull
 	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.9}, 1)
 	world.car_state.recovery.phase = sim.Driving{}
+	if contacts == .World do use_world(test, world)
+	defer if link, started := world.world.?; started do sim.end_world(link, context.temp_allocator)
 	events: sim.Events
 	for _ in 0 ..< 300 do sim.step_once(world, {}, &events)
 	return world.car_state.body.position.z
@@ -198,9 +217,11 @@ wheels_ride_on_props_but_not_on_ones_they_pass :: proc(test: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	car, tyre, built := built_xsara(test)
 	if !built do return
-	riding := standing_height(car, tyre, slab_level(test, false))
-	passing := standing_height(car, tyre, slab_level(test, true))
-	testing.expectf(test, abs(riding - passing - 0.3) < 0.05, "on the slab at %.3f m, through it at %.3f m", riding, passing)
+	for contacts in sim.Contacts {
+		riding := standing_height(test, car, tyre, slab_level(test, false), contacts)
+		passing := standing_height(test, car, tyre, slab_level(test, true), contacts)
+		testing.expectf(test, abs(riding - passing - 0.3) < 0.05, "%v: on the slab at %.3f m, through it at %.3f m", contacts, riding, passing)
+	}
 }
 
 @(test)

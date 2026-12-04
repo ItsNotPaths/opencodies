@@ -114,7 +114,6 @@ add_impact :: proc(impacts: ^Ground_Impacts, impact: Ground_Impact) {
 }
 
 // An impulse on the body at a world point; contacts that only touched do nothing.
-@(private = "file")
 hit :: proc(car: Car, state: ^Car_State, point: [3]f32, impulse: f32) {
 	if impulse <= 0 do return
 	damage_car(car, state, unplace(pose_of(state.body), point), impulse)
