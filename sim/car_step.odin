@@ -18,6 +18,7 @@ Car_State :: struct {
 	damage:            Damage_State,
 	hinges:            [Hinged_Part]Hinge_State,
 	mounts:            [Mounted_Part]Mount_State,
+	dirt:              f32, // 0 to DIRT_MOST, how muddy the paint looks; it only grows
 	recovery:          Recovery_State,
 	progress:          f32, // along the route spline, as nearest_progress counts it
 	steps:             u32, // since the start; the hull meets the ground on every COLLISION_EVERY-th
@@ -37,6 +38,11 @@ GROUND_SEARCH_REACH :: 1.0
 // m the hub never sits nearer the soil than: the rim stops the tyre. The original's undamaged value; an out of round
 // wheel lowers it
 RIM_FLOOR :: 0.2
+
+// The soil the tyres throw up dirties the car, by step as the original added it, to a most. The original kept one
+// amount for every car in the world, replays and ghosts adding to it; ours is each car's own.
+DIRT_PER_SOIL :: 0.01 // per m2/s of thrown soil from one tyre, each step
+DIRT_MOST :: 0.9
 
 // A sound car standing at a place, engine idling, in the start hold, under the game's damage setting.
 rest_car :: proc(car: Car, damage_mode: Damage_Mode, position: [3]f32, orientation: quaternion128) -> (state: Car_State) {
@@ -119,6 +125,7 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 		force += linalg.quaternion_mul_vector3(to_world, output.force)
 		torque += linalg.quaternion_mul_vector3(to_world, output.moment)
 		state.drags[corner] = {sense * output.spin_torque, output.hold_torque}
+		state.dirt = min(state.dirt + DIRT_PER_SOIL * output.thrown_soil, DIRT_MOST)
 		if output.touching do touching += 1
 	}
 

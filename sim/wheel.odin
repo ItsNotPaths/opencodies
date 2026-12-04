@@ -170,6 +170,7 @@ Wheel_Output :: struct {
 	moment:      [3]f32, // N m
 	spin_torque: f32, // N m, the tyre's on the wheel's spin, for the drivetrain
 	hold_torque: f32, // N m the standing tyre resists the spin with, for the drivetrain's brakes
+	thrown_soil: f32, // m2/s, the tyre's
 	touching:    bool,
 }
 
@@ -210,6 +211,7 @@ update_wheel :: proc(wheel: Wheel, tyre: Tyre, state: ^Wheel_State, pose: Wheel_
 			tyre_torque = from_contact_frame(frame, result.torque)
 			output.spin_torque = result.spin_torque
 			output.hold_torque = result.hold_torque
+			output.thrown_soil = result.thrown_soil
 			output.touching = true
 		}
 	} else {

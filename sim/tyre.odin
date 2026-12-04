@@ -311,6 +311,7 @@ Tyre_Output :: struct {
 	rolling_torque: f32, // N m, the rolling resistance part of it
 	hold_torque:    f32, // N m the standing patch resists the wheel turning with, for the drivetrain's brakes
 	slip_used:      f32, // largest of the slip shares, 0 to 2, for wear
+	thrown_soil:    f32, // m2/s the spinning tread throws up out of soft ground, which dirties the car
 }
 
 // N m of hold per N of load on a standing patch
@@ -594,6 +595,13 @@ update_tyre :: proc(tyre: Tyre, state: ^Tyre_State, ground: Ground, touch: Tyre_
 	}
 	output = tyre_forces(tyre, state, frame, motion, contact, step)
 	heat_and_wear(tyre, state, motion, contact, output, step)
+	// only while the tread runs against the ground's way: wheelspin, not braking; the width the tread has sunk, the
+	// groove floor's sink where the tread does not cover
+	slip_speed := motion.forward + contact.radius * motion.spin
+	if slip_speed * motion.forward < 0 {
+		width := ((patch.sink - patch.floor_sink) * tyre.tread_coverage + patch.floor_sink) * tyre.carcass_width
+		output.thrown_soil = abs(slip_speed) * width
+	}
 	return output, true
 }
 

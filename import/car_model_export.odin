@@ -174,7 +174,7 @@ add_car_mesh :: proc(builder: ^Glb_Builder, sources: ^Car_Sources, node: Car_Nod
 		attributes["_CRACK_UV_RIGHT"] = gltf.add_accessor(&builder.scene, right, "VEC2", gltf.ARRAY_BUFFER)
 	}
 	targets: [dynamic]map[string]int
-	// (hole car-model-damage :tags asset :sev missing-system :needs (car-model-export)) dents, scrape and dirt masks, cracks and the part nodes export as docs/scene.md says; not yet: the dirt amount and colour (the game kept one for all cars, never set its start or colour, and grew it only from a tyre signal whose live value is unread), and the ACCENT i_door_b, i_bumper_b and XSARA i_window_lb, i_window_rb vectors that throw vertices kilometres at full damage (kept as data until a game run shows what the game drew)
+	// (hole car-model-damage :tags asset :sev missing-system :needs (car-model-export)) dents, scrape and dirt masks, cracks and the part nodes export as docs/scene.md says; not yet: the dirt colour (the game never set the one it drew with), and the ACCENT i_door_b, i_bumper_b and XSARA i_window_lb, i_window_rb vectors that throw vertices kilometres at full damage (kept as data until a game run shows what the game drew)
 	if dent, has := mesh.dent.?; has {
 		moves := make([][3]f32, len(dent.moves), context.temp_allocator)
 		for move, slot in dent.moves do moves[slot] = render_to_gltf(turn * move)

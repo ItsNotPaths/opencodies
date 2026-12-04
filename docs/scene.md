@@ -79,7 +79,7 @@ Lamps: the sim's `broken_lamps` name switch boxes (`Light_Left_Front` is `light_
 `brake_m`, ...). A broken lamp's switch box shows its `off` mesh for good, and its `lightglass` twin (`lightglass_lf`)
 hides. With `lamps_dead` (an engine fire) no lamp lights.
 
-`dirt_amount` (0 to 0.9) is the host's, one for every car; how the game grew it is open. `dirt_colour` is on the root
+`dirt_amount` (0 to 0.9) is the sim's `Car_State.dirt`: it grows while the tyres spin in soft ground, never shrinks. `dirt_colour` is on the root
 `car` node, `extras.rbr.dirt_colour` (rgb 0 to 1): the game's default brown, as the colour it drew with was never set.
 
 ### Stage

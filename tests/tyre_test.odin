@@ -381,3 +381,19 @@ plough_pushes_back_in_soil :: proc(test: ^testing.T) {
 	without := sideways_force(tyre, no_soil)
 	testing.expect(test, with_plough < without && without < 0, "plough did not push back")
 }
+
+// a tyre spinning faster than it rolls throws soil out of soft ground, which dirties the car; a locked tyre, or one
+// on hard ground, throws none
+@(test)
+spinning_tyre_throws_soil :: proc(test: ^testing.T) {
+	tyre := full_tyre()
+	thrown :: proc(tyre: sim.Tyre, ground: sim.Ground, spin: f32) -> f32 {
+		state := running(320)
+		output, _ := sim.update_tyre(tyre, &state, ground, touching(0.297, {0, 0, -5}, spin), 1.0 / 400)
+		return output.thrown_soil
+	}
+	rolling := -5 / tyre.rolling_radius
+	testing.expect(test, thrown(tyre, GRAVEL_GROUND, 2 * rolling) > 0)
+	testing.expect_value(test, thrown(tyre, GRAVEL_GROUND, 0), 0)
+	testing.expect_value(test, thrown(tyre, TARMAC_GROUND, 2 * rolling), 0)
+}
