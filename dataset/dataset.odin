@@ -59,11 +59,11 @@ Stage_Route :: struct {
 	brake_walls: []sim.Brake_Wall_Quad,
 }
 
-// The stage's frame (Z up, Y forward) and glTF's (Y up, Z forward): turned, not mirrored.
-stage_to_gltf :: proc(position: [3]f32) -> [3]f32 {
-	return {-position.x, position.z, position.y}
+// The sim's frame (Z up, a car's front at -Y) and glTF's (Y up, a car's front at +Z): turned, not mirrored.
+sim_to_gltf :: proc(position: [3]f32) -> [3]f32 {
+	return {position.x, position.z, -position.y}
 }
 
-gltf_to_stage :: proc(position: [3]f32) -> [3]f32 {
-	return {-position.x, position.z, position.y}
+gltf_to_sim :: proc(position: [3]f32) -> [3]f32 {
+	return {position.x, -position.z, position.y}
 }

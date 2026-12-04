@@ -44,15 +44,15 @@ add_triangles :: proc(builder: ^Glb_Builder, triangles: [][3]u16) -> int {
 	return gltf.add_accessor(&builder.scene, indices, "SCALAR", gltf.ELEMENT_ARRAY_BUFFER)
 }
 
-// Render space (x, height, z) to glTF's: a mirror in x, as the stage frame's turn is.
+// The game's render space (Y up, left handed, a car's front at -z) to glTF's: z turns round.
 render_to_gltf :: proc(vector: [3]f32) -> [3]f32 {
-	return {-vector.x, vector.y, vector.z}
+	return {vector.x, vector.y, -vector.z}
 }
 
-// A row vector transform (translation in the last row) as glTF's column major matrix, mirrored in x on both
+// A row vector transform (translation in the last row) as glTF's column major matrix, mirrored in z on both
 // sides so the mirrored mesh lands where the game drew it.
 gltf_transform :: proc(rows: [4][4]f32) -> (columns: [16]f32) {
-	signs := [4]f32{-1, 1, 1, 1}
+	signs := [4]f32{1, 1, -1, 1}
 	for row in 0 ..< 4 do for column in 0 ..< 4 do columns[4 * row + column] = rows[row][column] * signs[row] * signs[column] + 0 // + 0: no -0 from the mirror
 	return
 }

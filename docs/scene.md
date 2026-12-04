@@ -13,6 +13,8 @@ frame scene drives the native host (openwavu, the raylib demo) and the web host 
 ## 1. Asset files
 
 - `.glb`, glTF 2.0. Metres, Y up, right handed. A car faces +Z.
+- Game frames become glTF's at import. RBR: its render space (Y up, left handed) by negating z; the sim's
+  frame (Z up, a car's front at -Y) by (x, z, -y).
 - Code finds a glb node by its **name**, never by its index. Names are unique in a file. Re-exports
   keep names, so code keeps working.
 - Textures are `textures/<owner>/<name>.dds`, paths lowercased: a DDS as the game stores it; a TGA converted

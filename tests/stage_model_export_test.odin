@@ -36,7 +36,7 @@ stage_model_faces_up_sways_and_places_as_the_game_did :: proc(test: ^testing.T) 
 		corners := [3][3]f32{positions[indices[0]], positions[indices[1]], positions[indices[2]]}
 		first, second := corners[1] - corners[0], corners[2] - corners[0]
 		testing.expectf(test, first.z * second.x - first.x * second.z > 0, "facing down: %v", corners)
-		testing.expect_value(test, positions[1], [3]f32{-1, 0, 1}) // mirrored in x
+		testing.expect_value(test, positions[1], [3]f32{1, 0, -1}) // mirrored in z
 	}
 
 	// a swaying vertex keeps its sway; a still one's junk beside it is zeroed
@@ -53,10 +53,10 @@ stage_model_faces_up_sways_and_places_as_the_game_did :: proc(test: ^testing.T) 
 		if object["name"].(json.String) != "car_start" do continue
 		columns: [16]f32
 		for value, index in object["matrix"].(json.Array) do columns[index] = f32(value.(json.Float))
-		local := [4]f32{-1, 0, 0, 1}
+		local := [4]f32{1, 0, 0, 1}
 		placed: [3]f32
 		for row in 0 ..< 3 do for column in 0 ..< 4 do placed[row] += columns[4 * column + row] * local[column]
-		testing.expect_value(test, placed, [3]f32{-7, 8, 8})
+		testing.expect_value(test, placed, [3]f32{7, 8, -8})
 	}
 	testing.expect(test, os.exists(fmt.tprintf("%s/stages/track-1_o/props/rs_stop.glb", out)))
 	testing.expect(test, os.exists(fmt.tprintf("%s/stages/track-1_o/index.json", out)))

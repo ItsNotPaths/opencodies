@@ -157,7 +157,7 @@ ground_gltf :: proc(triangles: []Stage_Triangle) -> ^gltf.Gltf {
 		// the game's triangles turn clockwise seen from above; glTF's front face turns the other way
 		for corner, slot in ([3]int{0, 2, 1}) {
 			vertex := 3 * index + slot
-			positions[vertex] = dataset.stage_to_gltf(triangle.corners[corner])
+			positions[vertex] = dataset.sim_to_gltf(triangle.corners[corner])
 			weights := triangle.weights[corner]
 			surfaces[vertex] = {triangle.maps[0], triangle.maps[1], weights[0] | u8(triangle.flags[0]) << 7, weights[1] | u8(triangle.flags[1]) << 7}
 			uvs[vertex] = triangle.uvs[corner]

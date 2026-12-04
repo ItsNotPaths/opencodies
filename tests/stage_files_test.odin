@@ -166,7 +166,7 @@ collision_faces_up_with_each_corner_s_data :: proc(test: ^testing.T) {
 	normal_up := (positions[1] - positions[0]).z * (positions[2] - positions[0]).x - (positions[1] - positions[0]).x * (positions[2] - positions[0]).z
 	testing.expect(test, normal_up > 0)
 	for corner, slot in ([3]int{0, 2, 1}) {
-		testing.expect_value(test, positions[slot], dataset.stage_to_gltf(triangle.corners[corner]))
+		testing.expect_value(test, positions[slot], dataset.sim_to_gltf(triangle.corners[corner]))
 		surface := scene.binary[36 + 4 * slot:][:4]
 		testing.expect_value(test, surface[2], u8(corner + 1))
 		testing.expect_value(test, surface[3], u8(0x80))

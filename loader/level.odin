@@ -96,7 +96,7 @@ read_ground :: proc(data: []u8, map_count: int, allocator := context.allocator) 
 		triangle, corner := &triangles[vertex / 3], vertex % 3
 		position: [3]f32
 		for &axis, slot in position do axis = transmute(f32)endian.unchecked_get_u32le(positions[12 * vertex + 4 * slot:])
-		triangle.corners[corner] = dataset.gltf_to_stage(position)
+		triangle.corners[corner] = dataset.gltf_to_sim(position)
 		surface, uv := surfaces[4 * vertex:][:4], uvs[4 * vertex:][:4]
 		if int(surface[0]) >= map_count || int(surface[1]) >= map_count do return nil, fmt.tprintf("corner %d names a surface map past the %d", vertex, map_count)
 		triangle.maps = {u16(surface[0]), u16(surface[1])}
