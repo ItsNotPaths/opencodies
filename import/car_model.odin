@@ -2,6 +2,7 @@ package main
 
 import "core:math"
 import "core:math/linalg"
+import "core:slice"
 
 // A car's model file (.sgc): a 23 byte sign, then records of a header length (12), type, kind, version and data
 // length, then the data. All little endian, plain copies. Render space as the stages': Y up, left handed, the car's
@@ -17,6 +18,28 @@ Car_Node :: struct {
 	object_offset: [4][4]f32, // row vectors; moves the node's own vertices into its frame, not its children
 	transform:     [4][4]f32, // row vectors, in the parent's frame
 	mesh:          Maybe(Car_Mesh),
+	hull:          Maybe(Car_Hull),
+}
+
+// A collision hull (c_e_*), in the node's frame; only the body's carries the damage zone maps.
+Car_Hull :: struct {
+	points:    [][3]f32,
+	triangles: [][3]u32, // point indexes
+	surface:   Maybe(Hull_Surface),
+	zone_maps: Maybe([2]Zone_Map), // coll.tga, then coll2.tga
+}
+
+// Where each triangle corner samples the zone maps.
+Hull_Surface :: struct {
+	uvs:     [][2]f32,
+	corners: [][3]u32, // uv index of each triangle's corners
+}
+
+// A square of zone numbers, a byte each.
+Zone_Map :: struct {
+	name:  string,
+	width: int,
+	cells: Maybe([]u8), // width * width, row by row; none when the file leaves them out
 }
 
 Car_Mesh :: struct {
@@ -42,6 +65,7 @@ Car_Record :: enum {
 	Camera,
 	Dummy,
 	Point,
+	Collision,
 	Other,
 }
 
@@ -94,6 +118,8 @@ car_record :: proc(type, kind: u32) -> Car_Record {
 		if kind == 0x0b do return .Camera
 	case 3:
 		if kind == 0x0d do return .Dummy
+	case 0x10:
+		if kind == 0 do return .Collision
 	case 0x16:
 		if kind == 0 do return .Point
 	}
@@ -114,6 +140,7 @@ take_car_node :: proc(cursor: ^Cursor, record: Car_Record, allocator := context.
 		mesh.deformable = record == .Deformable_Mesh
 		node.mesh = mesh
 	}
+	if record == .Collision do node.hull = take_car_hull(cursor, allocator) or_return
 	if cursor.failed do return {}, .Bad_Layout
 	return node, .None
 }
@@ -204,4 +231,63 @@ take_car_mesh :: proc(cursor: ^Cursor, allocator := context.allocator) -> (mesh:
 	}
 	if cursor.failed do return {}, .Bad_Layout
 	return mesh, .None
+}
+
+// Points, uvs, then triangles of three point indexes and, when there are uvs, three uv indexes; a byte saying
+// whether the two zone maps follow, each a name, a width, a byte saying whether its cells follow, and the cells.
+@(private = "file")
+take_car_hull :: proc(cursor: ^Cursor, allocator := context.allocator) -> (hull: Car_Hull, error: Read_Error) {
+	point_count := int(take_u32(cursor))
+	if !fits(cursor, point_count, 12) do return {}, .Bad_Layout
+	hull.points = make([][3]f32, point_count, allocator)
+	for &point in hull.points do point = take_vector(cursor)
+	uv_count := int(take_u32(cursor))
+	if !fits(cursor, uv_count, 8) do return {}, .Bad_Layout
+	uvs := make([][2]f32, uv_count, allocator)
+	for &uv in uvs do uv = {take_f32(cursor), take_f32(cursor)}
+
+	triangle_count := int(take_u32(cursor))
+	if !fits(cursor, triangle_count, uv_count > 0 ? 24 : 12) do return {}, .Bad_Layout
+	hull.triangles = make([][3]u32, triangle_count, allocator)
+	corners := make([][3]u32, uv_count > 0 ? triangle_count : 0, allocator)
+	for &triangle, index in hull.triangles {
+		triangle = take_indexes(cursor, point_count) or_return
+		if uv_count > 0 do corners[index] = take_indexes(cursor, uv_count) or_return
+	}
+	if uv_count > 0 do hull.surface = Hull_Surface{uvs, corners}
+
+	has_maps := take_flag(cursor) or_return
+	if !has_maps do return hull, .None
+	maps: [2]Zone_Map
+	for &zone_map in maps {
+		zone_map.name = take_name(cursor, allocator)
+		zone_map.width = int(take_u32(cursor))
+		has_cells := take_flag(cursor) or_return
+		if !has_cells do continue
+		if zone_map.width == 0 || zone_map.width > MOST_ZONE_MAP_WIDTH || !fits(cursor, zone_map.width, zone_map.width) do return {}, .Bad_Layout
+		zone_map.cells = slice.clone(take_bytes(cursor, zone_map.width * zone_map.width), allocator)
+	}
+	if cursor.failed do return {}, .Bad_Layout
+	hull.zone_maps = maps
+	return hull, .None
+}
+
+@(private = "file")
+MOST_ZONE_MAP_WIDTH :: 1 << 12
+
+@(private = "file")
+take_indexes :: proc(cursor: ^Cursor, count: int) -> (indexes: [3]u32, error: Read_Error) {
+	for &index in indexes {
+		index = take_u32(cursor)
+		if int(index) >= count do return {}, .Bad_Layout
+	}
+	return indexes, .None
+}
+
+// A byte that is 0 or 1.
+@(private = "file")
+take_flag :: proc(cursor: ^Cursor) -> (flag: bool, error: Read_Error) {
+	value := take_u8(cursor)
+	if cursor.failed || value > 1 do return false, .Bad_Layout
+	return value == 1, .None
 }

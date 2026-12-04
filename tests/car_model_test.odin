@@ -18,7 +18,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	if !testing.expect_value(test, error, importer.Read_Error.None) do return
 	names := make([dynamic]string, context.temp_allocator)
 	for node in nodes do append(&names, node.name)
-	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "ghost_parent", "ghost_external"}), fmt.tprint(names))
+	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "c_e_body", "ghost_parent", "ghost_external"}), fmt.tprint(names))
 	_, has_parent := nodes[0].parent.?
 	testing.expect(test, !has_parent)
 	testing.expect_value(test, nodes[1].parent.?, 1)
@@ -29,6 +29,22 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	testing.expect_value(test, mesh.blocks[0], importer.Face_Block{"external::carpaint", 0, 1})
 	_, dummy_mesh := nodes[0].mesh.?
 	testing.expect(test, !dummy_mesh)
+
+	hull, has_hull := nodes[5].hull.?
+	if !testing.expect(test, has_hull) do return
+	testing.expect_value(test, len(hull.points), 3)
+	testing.expect_value(test, hull.points[1], [3]f32{1, 0, 0})
+	testing.expect_value(test, hull.triangles[0], [3]u32{0, 1, 2})
+	surface, has_surface := hull.surface.?
+	if !testing.expect(test, has_surface) do return
+	testing.expect_value(test, surface.uvs[1], [2]f32{0.5, 1})
+	testing.expect_value(test, surface.corners[0], [3]u32{1, 0, 1})
+	maps, has_maps := hull.zone_maps.?
+	if !testing.expect(test, has_maps) do return
+	testing.expect_value(test, maps[0].name, "coll.tga")
+	testing.expect(test, slice.equal(maps[0].cells.? or_else nil, []u8{7}))
+	testing.expect_value(test, maps[1].width, 2)
+	testing.expect(test, slice.equal(maps[1].cells.? or_else nil, []u8{1, 2, 3, 4}))
 }
 
 @(test)
@@ -52,6 +68,11 @@ car_model_refuses_broken_files :: proc(test: ^testing.T) {
 		{"face block past the triangles", proc(data: []u8, file: Car_Model_File) {put_word(data, file.first_index_at, 3)}, .Bad_Layout},
 		{"face block inside a triangle", proc(data: []u8, file: Car_Model_File) {put_word(data, file.first_index_at, 1)}, .Bad_Layout},
 		{"set entries past the record", proc(data: []u8, file: Car_Model_File) {put_word(data, file.set_entries_at, 0x1000_0000)}, .Bad_Layout},
+		{"hull point past the points", proc(data: []u8, file: Car_Model_File) {put_word(data, file.hull_corner_at, 3)}, .Bad_Layout},
+		{"hull uv past the uvs", proc(data: []u8, file: Car_Model_File) {put_word(data, file.hull_corner_at + 12, 2)}, .Bad_Layout},
+		{"zone map flag neither 0 nor 1", proc(data: []u8, file: Car_Model_File) {data[file.hull_flag_at] = 2}, .Bad_Layout},
+		{"zone map past the record", proc(data: []u8, file: Car_Model_File) {put_word(data, file.map_width_at, 3)}, .Bad_Layout},
+		{"zone map wider than the file", proc(data: []u8, file: Car_Model_File) {put_word(data, file.map_width_at, 0x1_0000)}, .Bad_Layout},
 	}
 	for item in cases {
 		broken := slice.clone(file.data[:], context.temp_allocator)
@@ -161,6 +182,9 @@ Car_Model_File :: struct {
 	index_at:        int,
 	first_index_at:  int,
 	set_entries_at:  int,
+	hull_corner_at:  int, // c_e_body's first point index
+	hull_flag_at:    int, // the byte saying the zone maps follow
+	map_width_at:    int, // the second zone map's width
 }
 
 @(private = "file")
@@ -247,6 +271,26 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 	at = record(data, 0, 1)
 	head(data, "i_door_b", 7, 1, {}, 0, {})
 	mesh(data, &file, false)
+	close(data, at)
+	// a hull of one triangle with uvs, a 1 by 1 zone map and a 2 by 2 one
+	at = record(data, 0x10, 0)
+	head(data, "c_e_body", 8, 1, {}, 0, {})
+	append_words(data, 3)
+	append_floats(data, 0, 0, 0, 1, 0, 0, 0, 1, 0)
+	append_words(data, 2)
+	append_floats(data, 0, 0, 0.5, 1)
+	append_words(data, 1)
+	file.hull_corner_at = len(data)
+	append_words(data, 0, 1, 2, 1, 0, 1)
+	file.hull_flag_at = len(data)
+	append(data, 1)
+	append(data, ..transmute([]u8)string("coll.tga\x00"))
+	append_words(data, 1)
+	append(data, 1, 7)
+	append(data, ..transmute([]u8)string("coll2.tga\x00"))
+	file.map_width_at = len(data)
+	append_words(data, 2)
+	append(data, 1, 1, 2, 3, 4)
 	close(data, at)
 	at = record(data, 6, 21)
 	append(data, ..transmute([]u8)string("e_body::PRS\x00"))
