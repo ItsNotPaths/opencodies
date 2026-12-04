@@ -2,7 +2,8 @@
 // server with client rollback: every peer steps the same inputs by slot, restores the server's snapshots and
 // compares hashes. Joins and leaves happen on steps the server has confirmed, so a rollback never crosses one: a
 // restore needs the same slots taken. The world's level is a D3 level; a DR1 car borrows what its materials lack.
-// Free bodies: solid ones take a slot and are in rollback; loose ones are not, and never push a solid one.
+// Free bodies: solid ones take a slot and are in rollback; loose ones are not, and never push a solid one. Level props
+// sleep where they lie, as statics, until a contact wakes one into a slot; the sleep rule hands the slot back.
 const std = @import("std");
 const sim_model = @import("../sim.zig");
 const body_model = @import("../shared/body.zig");
@@ -15,7 +16,8 @@ const Car = @import("../car.zig").Car;
 const Material = @import("../material.zig").Material;
 const Level = @import("level.zig").Level;
 const chassis = @import("../shared/chassis.zig");
-const V3 = @import("../shared/vec.zig").V3;
+const vec = @import("../shared/vec.zig");
+const V3 = vec.V3;
 const contact = @import("contact.zig");
 const solver = @import("solver.zig");
 
@@ -23,7 +25,7 @@ const allocator = sim_model.allocator;
 const Input = sim_model.Input;
 
 pub const max_slot_count = 256; // cars and solid bodies; each world takes its own count, as 16 for D3, 64 for RBR
-// (hole loose-props :tags world :sev missing-system :needs (level-props)) 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
+// (hole loose-props :tags world :sev missing-system) 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
 pub const max_loose = 16;
 const gravity = 9.81; // m/s^2
 const contacts_per_body = 16; // a world's solve holds this many per body it can hold, as the 256 of 16 slots
@@ -33,6 +35,7 @@ pub const Slot = union(enum) {
     d3: D3,
     dr1: Dr1,
     free: Free, // a solid body
+    prop: PropSlot, // an awake level prop
 };
 
 // a slot's body that the last step's solve pushed off the level: as solver.Hit, the normal the way out for the body
@@ -69,6 +72,42 @@ pub const Free = struct {
     }
 };
 
+// a kind of level prop, its placements share it: its body, and when a woken one sleeps again
+pub const PropModel = struct { body: FreeBody, settle: Settle };
+
+// RBR's rule: still for delay s, speed under speed m/s and spin under spin rad/s, resting on a body nothing moves.
+// Or never: once woken it keeps its slot
+pub const Settle = union(enum) {
+    never,
+    after: struct { delay: f32, speed: f32, spin: f32 },
+};
+
+// where a level prop is: asleep at a pose with no motion, a static to every body, or awake in a slot
+pub const PropPlace = union(enum) { asleep: body_model.State, awake: u32 };
+
+// a level's props: their kinds and where each one is
+pub const Props = struct {
+    memory: std.heap.ArenaAllocator = .init(allocator), // the models' hulls
+    models: []PropModel = &.{},
+    model_of: []u32 = &.{}, // per prop, into models
+    places: []PropPlace = &.{},
+};
+
+// an awake level prop: which prop, its state, how long it has been still
+pub const PropSlot = struct {
+    index: u32,
+    state: body_model.State,
+    still: f32, // s
+
+    fn fall(prop: *PropSlot, dt: f32) void {
+        prop.state.velocity[2] -= gravity * dt;
+    }
+
+    fn move(prop: *PropSlot, dt: f32) void {
+        prop.state = body_model.advance(prop.state, dt);
+    }
+};
+
 pub const D3 = struct {
     car: Car,
     state: force.State,
@@ -87,7 +126,8 @@ const Kind = std.meta.Tag(Slot);
 const d3_size = pack.packedSize(force.State);
 const dr1_size = pack.packedSize(dr1_car.State);
 const free_size = pack.packedSize(body_model.State);
-pub const max_slot_size: u32 = 1 + @max(d3_size, dr1_size, free_size); // its kind, then its state
+const prop_size = pack.packedSize(PropSlot);
+pub const max_slot_size: u32 = 1 + @max(d3_size, dr1_size, free_size, prop_size); // its kind, then its state
 
 fn stateSize(slot: Slot) u32 {
     return switch (slot) {
@@ -95,6 +135,7 @@ fn stateSize(slot: Slot) u32 {
         .d3 => d3_size,
         .dr1 => dr1_size,
         .free => free_size,
+        .prop => prop_size,
     };
 }
 
@@ -107,14 +148,6 @@ fn collideAll(world_level: *Level, meets: contact.Meets, bodies: []const contact
     return found[0..count];
 }
 
-// a slot's body in the pairs: a D3 car with a hull, or a solid body
-fn pairBody(slot: *Slot) ?contact.Body {
-    return switch (slot.*) {
-        .open, .dr1 => null,
-        .d3 => |*d3| if (d3.car.hull) |hull| .of(d3.car.rigid(), hull, &d3.state.body, .car) else null,
-        .free => |*free| free.contactBody(),
-    };
-}
 
 // a DR1 car's ground materials on level, by the track's material index; none without a track
 fn dr1Ground(own: []const Material, level: *const Level) ![]dr1_ground.Material {
@@ -125,7 +158,6 @@ fn dr1Ground(own: []const Material, level: *const Level) ![]dr1_ground.Material 
     return sim_model.dr1Ground(views);
 }
 
-// (hole level-props :tags world :sev missing-system) no props in the level: a table of rest poses, sleeping ones as statics found through a grid, a contact waking one into a slot, the sleep rule handing the slot back; collide pairs every body with every other
 pub const World = struct {
     memory: std.heap.ArenaAllocator, // the slots and the room, sized once
     level: Level = .{},
@@ -136,16 +168,38 @@ pub const World = struct {
     level_hits: []LevelHit, // of the last step, one per slot at most
     level_hit_count: usize = 0,
     meets: contact.Meets = .{}, // which kinds collide: the match's setting, not in the snapshot
+    props: Props = .{},
     room: Room,
 
-    // a solve's working room for every body the world can hold: its slots, its loose places and the level
+    // a solve's working room for every body the world can hold: its slots, its loose places, its sleeping props and
+    // the level. The contacts are the moving bodies': sleeping props meet nothing but them
     const Room = struct {
         bodies: []contact.Body,
         slot_of: []u32,
+        sleeper_of: []u32, // a sleeping prop's body: its prop
+        rested: []bool, // per slot, pushed off the level or a sleeping prop in the last solve
         copies: []body_model.State,
+        before: []body_model.State, // the moving bodies' states before a solve that woke a prop
         found: []contact.Pair,
         hits: []solver.Hit,
         scratch: solver.Scratch,
+
+        fn init(arena: std.mem.Allocator, slot_count: usize, prop_count: usize) !Room {
+            const moving = slot_count + max_loose + 1;
+            const bodies = moving + prop_count;
+            const contacts = moving * contacts_per_body;
+            return .{
+                .bodies = try arena.alloc(contact.Body, bodies),
+                .slot_of = try arena.alloc(u32, slot_count),
+                .sleeper_of = try arena.alloc(u32, prop_count),
+                .rested = try arena.alloc(bool, slot_count),
+                .copies = try arena.alloc(body_model.State, slot_count),
+                .before = try arena.alloc(body_model.State, slot_count),
+                .found = try arena.alloc(contact.Pair, contacts),
+                .hits = try arena.alloc(solver.Hit, contacts),
+                .scratch = try .init(arena, contacts, bodies),
+            };
+        }
     };
 
     // slot_count open slots, 1 up to max_slot_count
@@ -154,26 +208,108 @@ pub const World = struct {
         var memory: std.heap.ArenaAllocator = .init(allocator);
         errdefer memory.deinit();
         const arena = memory.allocator();
-        const bodies = slot_count + max_loose + 1;
-        const contacts = bodies * contacts_per_body;
         const slots = try arena.alloc(Slot, slot_count);
         @memset(slots, .open);
-        const room: Room = .{
-            .bodies = try arena.alloc(contact.Body, bodies),
-            .slot_of = try arena.alloc(u32, slot_count),
-            .copies = try arena.alloc(body_model.State, slot_count),
-            .found = try arena.alloc(contact.Pair, contacts),
-            .hits = try arena.alloc(solver.Hit, contacts),
-            .scratch = try .init(arena, contacts, bodies),
-        };
-        return .{ .memory = memory, .slots = slots, .hits = try arena.alloc(solver.Hit, contacts), .level_hits = try arena.alloc(LevelHit, slot_count), .room = room };
+        const room: Room = try .init(arena, slot_count, 0);
+        return .{ .memory = memory, .slots = slots, .hits = try arena.alloc(solver.Hit, room.found.len), .level_hits = try arena.alloc(LevelHit, slot_count), .room = room };
     }
 
     pub fn deinit(world: *World) void {
         for (0..world.slots.len) |slot| if (world.slots[slot] != .open) world.remove(slot);
         for (0..max_loose) |index| if (world.loose[index] != null) world.removeLoose(index);
+        world.props.memory.deinit();
         world.level.deinit();
         world.memory.deinit();
+    }
+
+    // the level's props, all asleep where props places them; the world takes props. The old props go, awake ones
+    // too. On an error nothing changed and props stays the caller's
+    pub fn setProps(world: *World, props: Props) !void {
+        const room: Room = try .init(world.memory.allocator(), world.slots.len, props.places.len);
+        for (world.slots) |*slot| if (slot.* == .prop) {
+            slot.* = .open;
+        };
+        world.props.memory.deinit();
+        world.props = props;
+        world.room = room;
+    }
+
+    // a slot's body in the pairs: a D3 car with a hull, a solid body, an awake prop
+    fn pairBody(world: *World, slot: *Slot) ?contact.Body {
+        return switch (slot.*) {
+            .open, .dr1 => null,
+            .d3 => |*d3| if (d3.car.hull) |hull| .of(d3.car.rigid(), hull, &d3.state.body, .car) else null,
+            .free => |*free| free.contactBody(),
+            .prop => |*prop| .of(world.propModel(prop.index).body.rigid(), world.propModel(prop.index).body.hull, &prop.state, .prop),
+        };
+    }
+
+    fn propModel(world: *const World, index: u32) PropModel {
+        return world.props.models[world.props.model_of[index]];
+    }
+
+    // after bodies[0..count]: the sleeping props that a moving one of bodies[0..moving] can reach in the next step,
+    // as bodies nothing moves; the new count
+    fn gatherSleepers(world: *World, bodies: []contact.Body, moving: usize, count: usize, dt: f32) usize {
+        var next = count;
+        for (world.props.places, 0..) |*place, index| {
+            const pose = switch (place.*) {
+                .asleep => |*pose| pose,
+                .awake => continue,
+            };
+            const model = world.propModel(@intCast(index));
+            const sleeper = contact.Body.of(model.body.rigid(), model.body.hull, pose, .prop).fixed();
+            const box = contact.reachBox(sleeper, dt);
+            for (bodies[0..moving]) |body| {
+                if (!contact.overlaps(contact.reachBox(body, dt), box)) continue;
+                bodies[next] = sleeper;
+                world.room.sleeper_of[next - count] = @intCast(index);
+                next += 1;
+                break;
+            }
+        }
+        return next;
+    }
+
+    // a push that would move the prop faster than it may move asleep wakes it: a hit, or a body's weight on it, not
+    // the jitter of one resting against it. One that never sleeps again wakes on any push
+    fn wakes(world: *const World, index: u32, impulse: f32) bool {
+        const model = world.propModel(index);
+        return switch (model.settle) {
+            .never => impulse > 0,
+            .after => |rule| impulse / model.body.mass > rule.speed,
+        };
+    }
+
+    // a sleeping prop into the lowest open slot, falling as the others did this step; false: no slot open, it
+    // stays asleep and a static for this contact
+    fn wake(world: *World, index: u32, dt: f32) bool {
+        const slot = for (world.slots, 0..) |slot, slot_index| {
+            if (slot == .open) break slot_index;
+        } else return false;
+        var prop: PropSlot = .{ .index = index, .state = world.props.places[index].asleep, .still = 0 };
+        prop.fall(dt);
+        world.slots[slot] = .{ .prop = prop };
+        world.props.places[index] = .{ .awake = @intCast(slot) };
+        return true;
+    }
+
+    // a woken prop that has kept still long enough on something nothing moves sleeps again where it is
+    fn settle(world: *World, slot: usize, dt: f32) void {
+        const prop = &world.slots[slot].prop;
+        const rule = switch (world.propModel(prop.index).settle) {
+            .never => return,
+            .after => |rule| rule,
+        };
+        const state = prop.state;
+        const slow = vec.dot(state.velocity, state.velocity) < rule.speed * rule.speed and vec.dot(state.angular_velocity, state.angular_velocity) < rule.spin * rule.spin;
+        prop.still = if (slow and world.room.rested[slot]) prop.still + dt else 0;
+        if (prop.still <= rule.delay) return;
+        var pose = state;
+        pose.velocity = @splat(0);
+        pose.angular_velocity = @splat(0);
+        world.props.places[prop.index] = .{ .asleep = pose };
+        world.slots[slot] = .open;
     }
 
     // a D3 car at rest at the pose in an open slot; the slot owns files
@@ -220,13 +356,13 @@ pub const World = struct {
         @memset(fits, &.{});
         errdefer for (fits) |fit| allocator.free(fit);
         for (world.slots, fits) |slot, *fit| switch (slot) {
-            .open, .d3, .free => {},
+            .open, .d3, .free, .prop => {},
             .dr1 => |dr1| fit.* = try dr1Ground(dr1.materials, &level),
         };
         world.level.deinit();
         world.level = level;
         for (world.slots, fits) |*slot, fit| switch (slot.*) {
-            .open, .d3, .free => {},
+            .open, .d3, .free, .prop => {},
             .dr1 => |*dr1| {
                 allocator.free(dr1.game.track_materials);
                 dr1.game.track_materials = fit;
@@ -245,13 +381,20 @@ pub const World = struct {
                 dr1.files.deinit();
             },
             .free => |*free| free.files.deinit(),
+            .prop => |prop| { // asleep where it is
+                var pose = prop.state;
+                pose.velocity = @splat(0);
+                pose.angular_velocity = @splat(0);
+                world.props.places[prop.index] = .{ .asleep = pose };
+            },
         }
         world.slots[slot] = .open;
     }
 
     // each body's own step in slot order (a car's vehicle step, a solid body's fall); then one solve over every
     // contact, the level's and the pairs', so a body held between a wall and another is solved against both; then the
-    // solid bodies move. The loose bodies are not stepped: a rollback steps again, they are not in it (stepLoose)
+    // solid bodies move and the still props sleep. The loose bodies are not stepped: a rollback steps again, they are
+    // not in it (stepLoose)
     pub fn step(world: *World, inputs: []const Input, dt: f32) void {
         std.debug.assert(inputs.len == world.slots.len);
         for (world.slots, inputs) |*slot, input| switch (slot.*) {
@@ -259,11 +402,16 @@ pub const World = struct {
             .d3 => |*d3| sim_model.stepD3Vehicle(d3.car, &d3.state, &world.level, input, dt),
             .dr1 => |*dr1| if (world.level.track) |*track| dr1.game.step(dr1.car, track, input, dt), // DR1 needs a mesh
             .free => |*free| free.fall(dt),
+            .prop => |*prop| prop.fall(dt),
         };
         world.collideSolid(dt);
-        for (world.slots) |*slot| switch (slot.*) {
+        for (world.slots, 0..) |*slot, slot_index| switch (slot.*) {
             .open, .d3, .dr1 => {},
             .free => |*free| free.move(dt),
+            .prop => |*prop| {
+                prop.move(dt);
+                world.settle(slot_index, dt);
+            },
         };
     }
 
@@ -274,26 +422,49 @@ pub const World = struct {
         for (&world.loose) |*place| if (place.*) |*free| free.move(dt);
     }
 
-    // the slots' bodies against the level and each other; their hits kept by slot
+    // the slots' bodies against the level, each other and the sleeping props they reach, in one solve. A sleeping
+    // prop the solve pushed hard enough wakes; then the moving bodies go back to where they were before it, and the contacts are
+    // found and solved again with it awake, so it meets the level and its neighbours, which may wake in turn. A body
+    // only near a sleeping prop, or resting against it, leaves it asleep. The hits kept by slot
     fn collideSolid(world: *World, dt: f32) void {
         const bodies = world.room.bodies;
         const slot_of = world.room.slot_of;
         var count: usize = 0;
-        for (world.slots, 0..) |*slot, slot_index| {
-            bodies[count] = pairBody(slot) orelse continue;
-            slot_of[count] = @intCast(slot_index);
-            count += 1;
+        var moving: usize = undefined;
+        var hits: []solver.Hit = undefined;
+        while (true) {
+            count = 0;
+            for (world.slots, 0..) |*slot, slot_index| {
+                bodies[count] = world.pairBody(slot) orelse continue;
+                slot_of[count] = @intCast(slot_index);
+                world.room.before[count] = bodies[count].state.*;
+                count += 1;
+            }
+            moving = count;
+            count = world.gatherSleepers(bodies, moving, count, dt);
+            bodies[count] = world.level.body();
+            const pairs = collideAll(&world.level, world.meets, bodies[0 .. count + 1], @intCast(count), world.room.found, dt);
+            hits = solver.solve(bodies[0 .. count + 1], pairs, dt, world.room.scratch, world.room.hits);
+            var woke = false;
+            for (hits) |hit| {
+                if (hit.second < moving or hit.second >= count) continue;
+                const index = world.room.sleeper_of[hit.second - moving];
+                if (world.props.places[index] == .asleep and world.wakes(index, hit.impulse) and world.wake(index, dt)) woke = true;
+            }
+            if (!woke) break;
+            for (bodies[0..moving], world.room.before[0..moving]) |body, state| body.state.* = state;
         }
-        bodies[count] = world.level.body();
-        const pairs = collideAll(&world.level, world.meets, bodies[0 .. count + 1], @intCast(count), world.room.found, dt);
         world.hit_count = 0;
         world.level_hit_count = 0;
-        for (solver.solve(bodies[0 .. count + 1], pairs, dt, world.room.scratch, world.room.hits)) |hit| {
+        @memset(world.room.rested, false);
+        for (hits) |hit| {
+            if (hit.second >= moving) world.room.rested[slot_of[hit.first]] = true; // the level or a sleeping prop
             if (hit.second == count) {
                 world.level_hits[world.level_hit_count] = .{ .slot = slot_of[hit.first], .impulse = hit.impulse, .speed = hit.speed, .point = hit.point, .normal = hit.normal };
                 world.level_hit_count += 1;
                 continue;
             }
+            if (hit.second >= moving) continue; // (hole prop-hits :tags world :sev missing-system) a hit on a sleeping prop that found no slot open is not kept; damage reads none
             var slot_hit = hit;
             slot_hit.first = slot_of[hit.first];
             slot_hit.second = slot_of[hit.second];
@@ -315,13 +486,14 @@ pub const World = struct {
         const loose_count = count;
         if (loose_count == 0) return;
         for (world.slots) |*slot| {
-            var solid = pairBody(slot) orelse continue;
+            var solid = world.pairBody(slot) orelse continue;
             const copy = &copies[count - loose_count];
             copy.* = solid.state.*;
             solid.state = copy;
             bodies[count] = solid.fixed();
             count += 1;
         }
+        count = world.gatherSleepers(bodies, loose_count, count, dt);
         bodies[count] = world.level.body();
         const pairs = collideAll(&world.level, world.meets, bodies[0 .. count + 1], @intCast(count), world.room.found, dt);
         _ = solver.solve(bodies[0 .. count + 1], pairs, dt, world.room.scratch, world.room.hits);
@@ -347,11 +519,12 @@ pub const World = struct {
             .d3 => |*d3| pack.move(&d3.state, cursor, .save),
             .dr1 => |*dr1| pack.move(&dr1.game.state, cursor, .save),
             .free => |*free| pack.move(&free.state, cursor, .save),
+            .prop => |*prop| pack.move(prop, cursor, .save),
         }
     }
 
-    // false, and nothing changed: another size, or other slots taken
-    // (hole prop-restore :tags world :sev missing-system :needs (level-props)) restore needs the same slots taken; with the sim filling slots on wake, the snapshot must carry each slot's occupant (the level's prop index) and the moved-prop list
+    // false, and nothing changed: another size, or other slots taken, or another prop in a prop's slot
+    // (hole prop-restore :tags world :sev missing-system) restore needs the same slots taken and the same prop in each; a rollback across a wake or a sleep fails. The snapshot must carry each slot's occupant and the poses of the props that moved and sleep again
     pub fn restore(world: *World, source: []const u8) bool {
         if (source.len != world.snapshotSize()) return false;
         var at: usize = 0;
@@ -363,6 +536,7 @@ pub const World = struct {
                 .d3 => pack.fits(force.State, &cursor),
                 .dr1 => pack.fits(dr1_car.State, &cursor),
                 .free => pack.fits(body_model.State, &cursor),
+                .prop => |prop| pack.fits(PropSlot, &cursor) and std.mem.readInt(u32, source[at + 1 ..][0..4], .little) == prop.index,
             };
             if (!fits) return false; // an enum's bytes name no tag
             at += 1 + stateSize(slot);
@@ -375,6 +549,7 @@ pub const World = struct {
                 .d3 => |*d3| pack.move(&d3.state, &cursor, .load),
                 .dr1 => |*dr1| pack.move(&dr1.game.state, &cursor, .load),
                 .free => |*free| pack.move(&free.state, &cursor, .load),
+                .prop => |*prop| pack.move(prop, &cursor, .load),
             }
         }
         return true;
@@ -394,5 +569,5 @@ pub const World = struct {
 };
 
 comptime {
-    std.debug.assert(@backingInt(Kind.open) == 0 and @backingInt(Kind.d3) == 1 and @backingInt(Kind.dr1) == 2 and @backingInt(Kind.free) == 3); // the snapshot's kind bytes
+    std.debug.assert(@backingInt(Kind.open) == 0 and @backingInt(Kind.d3) == 1 and @backingInt(Kind.dr1) == 2 and @backingInt(Kind.free) == 3 and @backingInt(Kind.prop) == 4); // the snapshot's kind bytes
 }

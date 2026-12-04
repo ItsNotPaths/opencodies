@@ -24,7 +24,7 @@ pub const Level = struct {
     sea_level: f64 = 0, // m; D3 levels have none: 0
     pose: body_model.State = contact.still, // of the level as a body: the world frame; nothing moves it
 
-    // (hole wheel-cast :tags world :sev missing-system :needs (level-props)) the wheels find only the track or planes; they should find the nearest face of any body, static or moving, and that face's velocity (rb-rowser's prop_cast)
+    // (hole wheel-cast :tags world :sev missing-system) the wheels find only the track or planes; they should find the nearest face of any body, static or moving, and that face's velocity (rb-rowser's prop_cast)
     pub fn surface(level: *Level) ground.Ground {
         return if (level.track) |*track| .{ .track = track } else .{ .planes = .{ .each = level.planes, .material = &level.plane_material } };
     }

@@ -37,7 +37,7 @@ pub const Body = struct {
     }
 };
 
-pub const Kind = enum(u32) { car, free, level };
+pub const Kind = enum(u32) { car, free, level, prop };
 
 // which kinds of body collide: a match's setting, as car on car off for an RBR rally and on for D3 modes. All meet
 // until set
@@ -433,6 +433,14 @@ fn spinSpeed(body: Body, corners: []const V3) f32 {
     return @sqrt(dot(body.state.angular_velocity, body.state.angular_velocity) * far);
 }
 
+// the box the body can reach in the next step: its corners, its margin and what it can close
+pub fn reachBox(body: Body, dt: f32) [2]V3 {
+    var world: [max_corners]V3 = undefined;
+    const all = place(body, &world);
+    const speed = @sqrt(dot(body.state.velocity, body.state.velocity)) + spinSpeed(body, all);
+    return bounds(all, body.hull.margin + @min(speed * dt, max_ahead));
+}
+
 fn place(body: Body, buffer: *[max_corners]V3) []V3 {
     var count: usize = 0;
     for (body.hull.pieces) |piece| for (piece) |corner| {
@@ -452,7 +460,7 @@ fn bounds(points: []const V3, margin: f32) [2]V3 {
     return .{ low - splat(margin), high + splat(margin) };
 }
 
-fn overlaps(first: [2]V3, second: [2]V3) bool {
+pub fn overlaps(first: [2]V3, second: [2]V3) bool {
     return @reduce(.And, first[0] <= second[1]) and @reduce(.And, second[0] <= first[1]);
 }
 

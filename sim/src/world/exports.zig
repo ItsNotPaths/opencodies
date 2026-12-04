@@ -170,7 +170,11 @@ fn addDr1(world: *World, slot: u32, files: *std.heap.ArenaAllocator, car_path: [
 // false: an open slot
 pub export fn world_remove(world: ?*World, slot: u32) bool {
     const target = world orelse return false;
-    if (slot >= target.slots.len or target.slots[slot] == .open) return false;
+    if (slot >= target.slots.len) return false;
+    switch (target.slots[slot]) {
+        .open, .prop => return false, // a prop's slot is the world's: its sleep rule hands it back
+        .d3, .dr1, .free => {},
+    }
     target.remove(slot);
     return true;
 }
@@ -182,7 +186,7 @@ pub export fn world_step(world: ?*World, inputs: ?[*]const sim_model.Input, coun
     const list = inputs orelse return false;
     if (count != target.slots.len or !sim_model.validDt(dt)) return false;
     for (target.slots, list[0..count]) |slot, input| switch (slot) {
-        .open, .free => {},
+        .open, .free, .prop => {},
         .d3, .dr1 => if (!sim_model.validInput(input)) return false,
     };
     target.step(list[0..count], dt);
@@ -206,6 +210,7 @@ pub export fn world_get_state(world: ?*const World, slot: u32, out: ?*sim_model.
         .d3 => |d3| result.* = sim_model.toAbi(d3.state.body),
         .dr1 => |dr1| result.* = sim_model.toAbiDr1(dr1.game.state.body),
         .free => |free| result.* = sim_model.toAbi(free.state),
+        .prop => |prop| result.* = sim_model.toAbi(prop.state),
     }
     return true;
 }
@@ -230,7 +235,100 @@ pub export fn world_hits(world: ?*const World, out: ?[*]solver.Hit, limit: u32, 
     return true;
 }
 
-// whether bodies of two kinds collide (contact.Kind: 0 car, 1 free body, 2 the level); a match's setting, before
+pub const max_props = 1 << 16;
+
+// a kind of level prop: its body, and whether a woken one sleeps again after delay s still, under speed m/s and spin
+// rad/s, resting on something nothing moves
+pub const PropModel = extern struct {
+    body: FreeBody,
+    settle: u32, // Settle
+    delay: f32, // s
+    speed: f32, // m/s
+    spin: f32, // rad/s
+};
+
+pub const Settle = enum(u32) { never = 0, after = 1 }; // never: delay, speed and spin are not read
+
+pub const PropPlacement = extern struct {
+    model: u32, // into the models given with it
+    position: [3]f32,
+    axes: [3][3]f32, // rows: left, back, up
+};
+
+// the level's props, all asleep where placed; the old ones go, awake ones too. false and nothing changed: a null
+// pointer, no models or more than max_props props, a model past the models, a body a step cannot take, a placement
+// or settle value not finite, a negative settle value, a settle out of range
+pub export fn world_set_props(world: ?*World, models: ?[*]const PropModel, model_count: u32, placements: ?[*]const PropPlacement, count: u32) bool {
+    const target = world orelse return false;
+    const given_models = (models orelse return false)[0..model_count];
+    const given_placements = (placements orelse return false)[0..count];
+    if (model_count == 0 or count > max_props) return false;
+    var props: world_model.Props = .{};
+    const built = buildProps(&props, given_models, given_placements);
+    if (!built) {
+        props.memory.deinit();
+        return false;
+    }
+    target.setProps(props) catch {
+        props.memory.deinit();
+        return false;
+    };
+    return true;
+}
+
+fn buildProps(props: *world_model.Props, models: []const PropModel, placements: []const PropPlacement) bool {
+    const arena = props.memory.allocator();
+    props.models = arena.alloc(world_model.PropModel, models.len) catch return false;
+    for (props.models, models) |*model, given| {
+        model.* = .{ .body = copyBody(given.body, arena) catch return false, .settle = settleOf(given) catch return false };
+    }
+    props.model_of = arena.alloc(u32, placements.len) catch return false;
+    props.places = arena.alloc(world_model.PropPlace, placements.len) catch return false;
+    for (placements, props.model_of, props.places) |placement, *model, *place| {
+        if (placement.model >= models.len) return false;
+        const pose: sim_model.State = .{ .position = placement.position, .axes = placement.axes, .velocity = @splat(0), .angular_velocity = @splat(0) };
+        if (!sim_model.validState(pose)) return false;
+        model.* = placement.model;
+        place.* = .{ .asleep = sim_model.fromAbi(pose) };
+    }
+    return true;
+}
+
+fn settleOf(given: PropModel) !world_model.Settle {
+    switch (std.enums.fromInt(Settle, given.settle) orelse return error.InvalidProp) {
+        .never => return .never,
+        .after => {
+            for ([3]f32{ given.delay, given.speed, given.spin }) |value| if (!(std.math.isFinite(value) and value >= 0)) return error.InvalidProp;
+            return .{ .after = .{ .delay = given.delay, .speed = given.speed, .spin = given.spin } };
+        },
+    }
+}
+
+// where a level prop is and how it moves, asleep or awake
+pub export fn world_get_prop_state(world: ?*const World, index: u32, out: ?*sim_model.State) bool {
+    const target = world orelse return false;
+    const result = out orelse return false;
+    if (index >= target.props.places.len) return false;
+    result.* = switch (target.props.places[index]) {
+        .asleep => |pose| sim_model.toAbi(pose),
+        .awake => |slot| sim_model.toAbi(target.slots[slot].prop.state),
+    };
+    return true;
+}
+
+// the level prop an awake prop's slot holds; false: a null pointer, a slot out of range or holding no prop
+pub export fn world_slot_prop(world: ?*const World, slot: u32, index: ?*u32) bool {
+    const target = world orelse return false;
+    const result = index orelse return false;
+    if (slot >= target.slots.len) return false;
+    switch (target.slots[slot]) {
+        .prop => |prop| result.* = prop.index,
+        .open, .d3, .dr1, .free => return false,
+    }
+    return true;
+}
+
+// whether bodies of two kinds collide (contact.Kind: 0 car, 1 free body, 2 the level, 3 a level prop); a match's setting, before
 // its first step. false: a null world or a kind out of range
 pub export fn world_set_kinds_meet(world: ?*World, first: u32, second: u32, meet: bool) bool {
     const target = world orelse return false;

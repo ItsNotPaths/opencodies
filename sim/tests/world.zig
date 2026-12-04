@@ -137,8 +137,8 @@ test "the C ABI refuses a kind out of range and a null world" {
     var world = try World.init(max_slots);
     defer world.deinit();
     try expect(!exports.world_set_kinds_meet(null, 0, 0, false));
-    try expect(!exports.world_set_kinds_meet(&world, 3, 0, false));
-    try expect(!exports.world_set_kinds_meet(&world, 0, 3, false));
+    try expect(!exports.world_set_kinds_meet(&world, 4, 0, false));
+    try expect(!exports.world_set_kinds_meet(&world, 0, 4, false));
     try expect(world.meets.table[0][0]);
 }
 
@@ -784,6 +784,202 @@ test "a car on its wheels into the same slab at rising masses stops sooner, to w
             try expect(into_slab.box_moved < 0.01);
         }
     }
+}
+
+// level props: a 0.6 x 0.6 x 1.2 m post, tall enough for the hatch's hull to meet (its wheels meet no prop yet:
+// wheel-cast), of a mass, sleeping again after 0.5 s under 0.1 m/s and 0.1 rad/s
+const post_corners = [8][3]f32{
+    .{ -0.3, -0.3, -0.6 }, .{ 0.3, -0.3, -0.6 }, .{ -0.3, 0.3, -0.6 }, .{ 0.3, 0.3, -0.6 },
+    .{ -0.3, -0.3, 0.6 },  .{ 0.3, -0.3, 0.6 },  .{ -0.3, 0.3, 0.6 },  .{ 0.3, 0.3, 0.6 },
+};
+const post_pieces = [1]exports.Piece{.{ .corners = &post_corners, .corner_count = post_corners.len }};
+const post_rest = 0.65; // m, its centre on the track: half its core, its margin, the track's
+
+fn propModel(mass: f32) exports.PropModel {
+    const inertia = @Vector(3, f32){ 0.36 + 1.44, 0.36 + 1.44, 0.36 + 0.36 } * @as(@Vector(3, f32), @splat(mass / 12));
+    const body: exports.FreeBody = .{ .mass = mass, .inertia = inertia, .margin = 0.03, .friction = 0.6, .softness = 1000, .pieces = &post_pieces, .piece_count = 1 };
+    return .{ .body = body, .settle = @intFromEnum(exports.Settle.after), .delay = 0.5, .speed = 0.1, .spin = 0.1 };
+}
+
+fn placeAt(model: u32, x: f32, y: f32, z: f32) exports.PropPlacement {
+    return .{ .model = model, .position = .{ x, y, z }, .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } } };
+}
+
+// the slot the prop is awake in
+fn propSlot(world: *const World, index: u32) ?u32 {
+    return switch (world.props.places[index]) {
+        .asleep => null,
+        .awake => |slot| slot,
+    };
+}
+
+// the hatch from poses[0], settled, then coasting along -y at 12 m/s, with props on the ground ahead
+fn coastAtProps(world: *World, models: []const exports.PropModel, placements: []const exports.PropPlacement) !void {
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_d3_car(world, 0, hatch_path, &poses[0]));
+    try expect(exports.world_set_props(world, models.ptr, @intCast(models.len), placements.ptr, @intCast(placements.len)));
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..25) |_| world.step(none[0..world.slots.len], dt);
+    const car = &world.slots[0].d3;
+    car.state.body.velocity = -car.state.body.axes[1] * @as(@Vector(3, f32), @splat(12));
+    for (&car.state.wheels, car.car.wheels) |*wheel, fitted| wheel.spin = 12 / fitted.radius;
+}
+
+fn carSpeed(world: *const World) f32 {
+    return -world.slots[0].d3.state.body.velocity[1];
+}
+
+test "a car wakes a sleeping prop into a slot: a light one is shoved along, a heavy one stops it" {
+    for ([_]f32{ 25, 4000 }) |mass| {
+        var world = try World.init(max_slots);
+        defer world.deinit();
+        try coastAtProps(&world, &.{propModel(mass)}, &.{placeAt(0, 0, -8, post_rest)});
+        try expect(propSlot(&world, 0) == null);
+        const none: [max_slots]sim.Input = @splat(.{});
+        for (0..25) |_| world.step(&none, dt);
+        try expect(propSlot(&world, 0) != null);
+        var state: sim.State = undefined;
+        try expect(exports.world_get_prop_state(&world, 0, &state));
+        if (mass < 100) {
+            try expect(carSpeed(&world) > 10);
+            try expect(state.position[1] < -10); // shoved
+        } else {
+            try expect(carSpeed(&world) < 4);
+        }
+    }
+}
+
+test "with no slot open a prop stays asleep, a static the car stops at" {
+    var world = try World.init(1); // the car's
+    defer world.deinit();
+    try coastAtProps(&world, &.{propModel(25)}, &.{placeAt(0, 0, -8, post_rest)});
+    const none: [1]sim.Input = @splat(.{});
+    for (0..50) |_| world.step(&none, dt);
+    try expect(propSlot(&world, 0) == null);
+    try expect(@abs(carSpeed(&world)) < 0.5);
+    try expect(std.mem.eql(f32, &@as([3]f32, world.props.places[0].asleep.position), &[3]f32{ 0, -8, post_rest }));
+}
+
+test "a woken prop settles and sleeps again where it lies, handing its slot back" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    try expect(exports.world_set_props(&world, &[_]exports.PropModel{propModel(25)}, 1, &[_]exports.PropPlacement{placeAt(0, 0, -2.5, post_rest)}, 1));
+    var sliding = boxAt(0, 0, box_rest);
+    sliding.velocity[1] = -6;
+    try expect(exports.world_add_body(&world, 0, &box, &sliding)); // knocks it, both slide on and stop apart
+    const none: [max_slots]sim.Input = @splat(.{});
+    var woke = false;
+    for (0..150) |_| {
+        world.step(&none, dt);
+        woke = woke or propSlot(&world, 0) != null;
+    }
+    try expect(woke);
+    try expect(propSlot(&world, 0) == null); // asleep again
+    for (world.slots[1..]) |slot| try expect(slot == .open);
+    const pose = world.props.places[0].asleep;
+    try expect(pose.position[1] < -2.6); // where it was knocked to
+    try expect(@abs(pose.position[2] - post_rest) < 0.03);
+}
+
+test "a prop shoved into another wakes it" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    var placements: [5]exports.PropPlacement = undefined;
+    for (&placements, 0..) |*placement, index| placement.* = placeAt(0, 0, -8 - 1.0 * @as(f32, @floatFromInt(index)), post_rest);
+    try coastAtProps(&world, &.{propModel(25)}, &placements);
+    const none: [max_slots]sim.Input = @splat(.{});
+    var woken: usize = 0;
+    for (0..40) |_| world.step(&none, dt);
+    for (0..placements.len) |index| {
+        var state: sim.State = undefined;
+        try expect(exports.world_get_prop_state(&world, @intCast(index), &state));
+        if (state.position[1] < placements[index].position[1] - 0.1) woken += 1;
+    }
+    try expect(woken >= 3);
+}
+
+test "a loose body rests on a sleeping prop and never wakes it" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    try expect(exports.world_set_props(&world, &[_]exports.PropModel{propModel(25)}, 1, &[_]exports.PropPlacement{placeAt(0, 0, 0, post_rest)}, 1));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(0, 0, 1.6)));
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..100) |_| {
+        world.step(&none, dt);
+        world.stepLoose(dt);
+        try expect(propSlot(&world, 0) == null);
+    }
+    var state: sim.State = undefined;
+    try expect(exports.world_get_loose_state(&world, 0, &state));
+    try expect(state.position[2] > 1.3); // on top of the post
+}
+
+test "a restored world with an awake prop runs the same bits; a snapshot from before it woke is refused" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try coastAtProps(&world, &.{propModel(25)}, &.{placeAt(0, 0, -8, post_rest)});
+    var before: [max_snapshot_size]u8 = undefined;
+    const before_size = world.snapshotSize();
+    world.snapshot(before[0..before_size]);
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..15) |_| world.step(&none, dt);
+    try expect(propSlot(&world, 0) != null);
+    var saved: [max_snapshot_size]u8 = undefined;
+    const size = world.snapshotSize();
+    world.snapshot(saved[0..size]);
+    var first: [10]u64 = undefined;
+    for (&first) |*hash| {
+        world.step(&none, dt);
+        hash.* = world.hash();
+    }
+    try expect(world.restore(saved[0..size]));
+    for (first) |hash| {
+        world.step(&none, dt);
+        try expect(world.hash() == hash);
+    }
+    try expect(!world.restore(before[0..before_size])); // (prop-restore)
+}
+
+test "the C ABI refuses props it cannot step and a prop's slot to remove" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const good = [_]exports.PropModel{propModel(25)};
+    const at = [_]exports.PropPlacement{placeAt(0, 0, 0, post_rest)};
+    try expect(!exports.world_set_props(null, &good, 1, &at, 1));
+    try expect(!exports.world_set_props(&world, null, 1, &at, 1));
+    try expect(!exports.world_set_props(&world, &good, 1, null, 1));
+    try expect(!exports.world_set_props(&world, &good, 0, &at, 1));
+    try expect(!exports.world_set_props(&world, &good, 1, &at, exports.max_props + 1));
+    var past = at;
+    past[0].model = 1;
+    try expect(!exports.world_set_props(&world, &good, 1, &past, 1));
+    var not_finite = at;
+    not_finite[0].position[0] = std.math.nan(f32);
+    try expect(!exports.world_set_props(&world, &good, 1, &not_finite, 1));
+    var bad_settle = good;
+    bad_settle[0].settle = 2;
+    try expect(!exports.world_set_props(&world, &bad_settle, 1, &at, 1));
+    var negative = good;
+    negative[0].delay = -1;
+    try expect(!exports.world_set_props(&world, &negative, 1, &at, 1));
+    var no_mass = good;
+    no_mass[0].body.mass = 0;
+    try expect(!exports.world_set_props(&world, &no_mass, 1, &at, 1));
+    try expect(world.props.places.len == 0);
+    try expect(exports.world_set_props(&world, &good, 1, &at, 1));
+    var state: sim.State = undefined;
+    try expect(!exports.world_get_prop_state(&world, 1, &state));
+    var index: u32 = undefined;
+    try expect(!exports.world_slot_prop(&world, 0, &index)); // open
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, 0, 1.6))); // dropped on it: its weight keeps it awake
+    const none: [max_slots]sim.Input = @splat(.{});
+    for (0..30) |_| world.step(&none, dt);
+    const slot = propSlot(&world, 0) orelse return error.TestUnexpectedResult;
+    try expect(exports.world_slot_prop(&world, slot, &index) and index == 0);
+    try expect(!exports.world_remove(&world, slot));
 }
 
 // positions m, velocities m/s and spins rad/s within tolerance
