@@ -18,7 +18,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	if !testing.expect_value(test, error, importer.Read_Error.None) do return
 	names := make([dynamic]string, context.temp_allocator)
 	for node in nodes do append(&names, node.name)
-	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "e_door_l", "c_e_body", "ghost_parent", "ghost_external"}), fmt.tprint(names))
+	testing.expect(test, slice.equal(names[:], []string{"parent", "e_body", "e_wheel_gravel_lf", "e_light_lf_lit", "i_door_b", "e_window_f", "e_door_l", "c_e_body", "ghost_parent", "ghost_external"}), fmt.tprint(names))
 	_, has_parent := nodes[0].parent.?
 	testing.expect(test, !has_parent)
 	testing.expect_value(test, nodes[1].parent.?, 1)
@@ -32,7 +32,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	_, plain_dent := mesh.dent.? // a plain mesh's sets were never read
 	testing.expect(test, !plain_dent)
 
-	door, door_has_mesh := nodes[5].mesh.?
+	door, door_has_mesh := nodes[6].mesh.?
 	if !testing.expect(test, door_has_mesh) do return
 	dent, has_dent := door.dent.?
 	if !testing.expect(test, has_dent) do return
@@ -43,7 +43,7 @@ car_model_reads_the_tree_and_meshes :: proc(test: ^testing.T) {
 	testing.expect_value(test, dent.weights[1], [4]f32{0.5, 0.25, 0.25, 0.25})
 	testing.expect_value(test, dent.zones[2], [4]u8{5, 0, 0, 0})
 
-	hull, has_hull := nodes[6].hull.?
+	hull, has_hull := nodes[7].hull.?
 	if !testing.expect(test, has_hull) do return
 	testing.expect_value(test, len(hull.points), 3)
 	testing.expect_value(test, hull.points[1], [3]f32{1, 0, 0})
@@ -123,7 +123,9 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 		write_test_file(test, fmt.tprintf("%s/model_shaders.ini", files), transmute([]u8)string(CAR_SHADERS_INI))
 		textures := fmt.tprintf("%s/textures/%s", out, cars[index])
 		testing.expect(test, importer.make_folder(textures))
-		write_test_file(test, fmt.tprintf("%s/accent_external.dds", textures), transmute([]u8)string("DDS "))
+		for name in ([]string{"accent_external", "accent_external_scrape", "accent_external_mud"}) do write_test_file(test, fmt.tprintf("%s/%s.dds", textures, name), transmute([]u8)string("DDS "))
+		testing.expect(test, importer.make_folder(fmt.tprintf("%s/textures/common", out)))
+		write_test_file(test, fmt.tprintf("%s/textures/common/ws_broken.dds", out), transmute([]u8)string("DDS "))
 	}
 	testing.expect_value(test, importer.export_car_models(game, out), importer.Export_Error.None)
 
@@ -203,8 +205,28 @@ car_model_export_places_as_the_game_did :: proc(test: ^testing.T) {
 	testing.expectf(test, len(shares) == 3 && shares[1] == {0.5, 0.25, 0.25, 0.25}, "shares %v", shares)
 	_, body_targets := document["meshes"].(json.Array)[int(primitive)].(json.Object)["primitives"].(json.Array)[0].(json.Object)["targets"]
 	testing.expect(test, !body_targets)
-	image := document["images"].(json.Array)[0].(json.Object)
-	testing.expect_value(test, image["uri"].(json.String), fmt.tprintf("../../textures/%s/accent_external.dds", cars[0]))
+	// CarPaint blends in the textures <car>_shaders.ini names Scrape, where the body is damaged, and Dirt
+	material := document["materials"].(json.Array)[int(attributes["material"].(json.Float))].(json.Object)
+	paint := material["extras"].(json.Object)["rbr"].(json.Object)
+	texture_uri :: proc(document: json.Object, texture: json.Value) -> string {
+		source := document["textures"].(json.Array)[int(texture.(json.Float))].(json.Object)["extensions"].(json.Object)["MSFT_texture_dds"].(json.Object)["source"]
+		return string(document["images"].(json.Array)[int(source.(json.Float))].(json.Object)["uri"].(json.String))
+	}
+	testing.expect_value(test, texture_uri(document, paint["scrape_texture"]), fmt.tprintf("../../textures/%s/accent_external_scrape.dds", cars[0]))
+	testing.expect_value(test, texture_uri(document, paint["dirt_texture"]), fmt.tprintf("../../textures/%s/accent_external_mud.dds", cars[0]))
+	// the windscreen's crack uvs about its vertices' mean (1/3, 0, 1/3): each half of the texture held to its side
+	windscreen := by_name["e_window_f"]
+	testing.expect_value(test, windscreen["extras"].(json.Object)["rbr"].(json.Object)["window"].(json.String), "windscreen")
+	glass := document["meshes"].(json.Array)[int(windscreen["mesh"].(json.Float))].(json.Object)["primitives"].(json.Array)[0].(json.Object)["attributes"].(json.Object)
+	left := accessor_values([2]f32, test, parsed, binary, glass["_CRACK_UV_LEFT"], gltf.FLOAT, "VEC2")
+	right := accessor_values([2]f32, test, parsed, binary, glass["_CRACK_UV_RIGHT"], gltf.FLOAT, "VEC2")
+	if len(left) == 3 && len(right) == 3 {
+		testing.expectf(test, abs(left[0].x - 0.175) < 1e-5 && left[2].x == 0.5 && left[0].y == 0.5, "left %v", left)
+		testing.expectf(test, right[0].x == 0.5 && abs(right[2].x - 1.025) < 1e-5, "right %v", right)
+	} else do testing.expectf(test, false, "crack uvs %v %v", left, right)
+	testing.expect_value(test, texture_uri(document, by_name["car"]["extras"].(json.Object)["rbr"].(json.Object)["crack_texture"]), "../../textures/common/ws_broken.dds")
+	base := material["pbrMetallicRoughness"].(json.Object)["baseColorTexture"].(json.Object)["index"]
+	testing.expect_value(test, texture_uri(document, base), fmt.tprintf("../../textures/%s/accent_external.dds", cars[0]))
 }
 
 Car_Model_File :: struct {
@@ -237,6 +259,15 @@ SwitchBox = light_lf
 @(private = "file")
 CAR_SHADERS_INI :: `[external::carpaint_diffuse_bitmap]
 Filename = Accent_External.dds
+
+[Accent_External_Scrape.dds]
+FriendlyName = Scrape
+
+[accent_external_mud.dds]
+FriendlyName = Dirt
+
+[accent_external.dds]
+FriendlyName =
 `
 
 // parent (moved 0.1 up, 1.2 back), e_body under it (offset a quarter turn about y and 1 up, moved 1 forward), a
@@ -326,6 +357,10 @@ car_model_file :: proc() -> (file: Car_Model_File) {
 	close(data, at)
 	at = record(data, 0, 1)
 	head(data, "i_door_b", 7, 1, {}, 0, {})
+	mesh(data, &file, false)
+	close(data, at)
+	at = record(data, 0, 1)
+	head(data, "e_window_f", 10, 1, {}, 0, {})
 	mesh(data, &file, false)
 	close(data, at)
 	at = record(data, 0, 3)

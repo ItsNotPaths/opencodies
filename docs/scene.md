@@ -42,7 +42,9 @@ car frame starts at the centre of gravity, so a host places `car` at the sim's p
 | `body` | the car's pose (the root) |
 | `wheel_front_left`, `wheel_front_right`, `wheel_rear_left`, `wheel_rear_right` | wheel travel, steer, spin |
 | `steering_wheel` | steering |
-| hinged and loose parts (doors, bonnet, bumpers) | damage; names from the game |
+| `e_door_l`, `e_door_r`, `e_bonnet`, `e_exhaust` | the sim's hinges (`Door_Left`, `Door_Right`, `Bonnet`, `Exhaust`): bind pose while latched, then turned about the hinge; the node's pivot is the hinge point |
+| `e_bumper_f`, `e_bumper_b`, `e_wing` | the sim's mounts (`Front_Bumper`, `Rear_Bumper`, `Wing`): bind pose while fixed, then moved by the mount's offset |
+| a torn off or gone part's node and everything under it (a door takes its glass and mirrors) | hidden; the game never drew a detached part (guess, not seen in a run) |
 
 Every mesh node carries `extras.rbr.view`: `exterior` for the chase view, `interior` for the cockpit views. The
 interior ones are hidden; a host in a cockpit view shows them and hides the exterior ones.
@@ -50,9 +52,35 @@ interior ones are hidden; a host in a cockpit view shows them and hides the exte
 Dents: a mesh the game bends with damage has one morph target, each vertex's move at full damage, and two custom
 vertex attributes: `_DENT_ZONES` (4 x u8, damage zones) and `_DENT_WEIGHTS` (4 x f32, each zone's share). With
 `dents[zone]` from the sim's damage state (0 to 1), a vertex moves by `min(1, sum of share x dents[zone])` of its
-target; normals stay. The game also handed that amount to the car's shaders (guess: scraped paint). That is per vertex, which glTF's per mesh morph weights cannot say, so a host applies it
+target; normals stay. That is per vertex, which glTF's per mesh morph weights cannot say, so a host applies it
 itself (a vertex shader, or the vertex buffer rewritten when the dents change, as the game did). A plain viewer
 shows the car undented.
+
+Scrapes and dirt: a material whose shader blends them carries `extras.rbr.scrape_texture` and
+`extras.rbr.dirt_texture` (texture indexes; both on the same uv as the base colour). With `amount` the vertex's dent
+amount above (0 on meshes with no dent) and `lit` the vertex lighting:
+
+```
+dirt     = saturate(dirt_texture.a * dirt_amount)          every dirt mask; the game scaled only CarPaint's, the rest drew whole
+diffuse  = lerp(base_colour, dirt_colour, dirt)
+shine    = reflection and specular * (1 - dirt) * base_colour.a
+painted  = diffuse * lit + shine
+scraped  = scrape_texture.rgb * lit                         no shine on bare metal
+colour   = lerp(painted, scraped, saturate(amount * scrape_texture.a))
+```
+
+Cracks: every window mesh carries `extras.rbr.window` (`windscreen`, `right_front`, `right_back`, `left_front`,
+`left_back`, `rear`) and two uv sets, `_CRACK_UV_LEFT` and `_CRACK_UV_RIGHT`, one per half of the crack texture
+(`extras.rbr.crack_texture` on `car`). For each half in the sim's `cracks[window]` the host draws the window mesh again
+over its glass with the crack texture on that half's uvs. The game mirrored the windscreen's and rear window's u at
+random per car (u to 1 - u), and drew a side window's one crack from either half at random.
+
+Lamps: the sim's `broken_lamps` name switch boxes (`Light_Left_Front` is `light_lf`, `Brake_Middle_Back` is
+`brake_m`, ...). A broken lamp's switch box shows its `off` mesh for good, and its `lightglass` twin (`lightglass_lf`)
+hides. With `lamps_dead` (an engine fire) no lamp lights.
+
+`dirt_amount` (0 to 0.9) is the host's, one for every car; how the game grew it is open. `dirt_colour` is on the root
+`car` node, `extras.rbr.dirt_colour` (rgb 0 to 1): the game's default brown, as the colour it drew with was never set.
 
 ### Stage
 
