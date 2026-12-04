@@ -63,6 +63,7 @@ Read_Primitive :: struct {
 	attributes: map[string]int,
 	indices:    Maybe(int),
 	material:   Maybe(int),
+	targets:    []map[string]int, // morph targets: attribute name -> accessor of deltas
 }
 
 Read_Material :: struct {
