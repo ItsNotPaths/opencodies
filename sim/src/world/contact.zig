@@ -51,7 +51,7 @@ pub const Meets = struct {
         meets.table[@intFromEnum(second)][@intFromEnum(first)] = meet;
     }
 
-    fn between(meets: Meets, first: Kind, second: Kind) bool {
+    pub fn between(meets: Meets, first: Kind, second: Kind) bool {
         return meets.table[@intFromEnum(first)][@intFromEnum(second)];
     }
 };
@@ -450,7 +450,8 @@ pub fn reachBox(body: Body, dt: f32) [2]V3 {
     return bounds(all, body.hull.margin + @min(speed * dt, max_ahead));
 }
 
-fn place(body: Body, buffer: *[max_corners]V3) []V3 {
+// its pieces' corners in world, piece after piece
+pub fn place(body: Body, buffer: *[max_corners]V3) []V3 {
     var count: usize = 0;
     for (body.hull.pieces) |piece| for (piece) |corner| {
         buffer[count] = vec.toWorld(body.state.axes, corner) + body.state.position;
@@ -459,7 +460,7 @@ fn place(body: Body, buffer: *[max_corners]V3) []V3 {
     return buffer[0..count];
 }
 
-fn bounds(points: []const V3, margin: f32) [2]V3 {
+pub fn bounds(points: []const V3, margin: f32) [2]V3 {
     var low = points[0];
     var high = points[0];
     for (points[1..]) |point| {

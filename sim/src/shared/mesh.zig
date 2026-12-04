@@ -8,6 +8,7 @@ const dot = vec.dot;
 const cross = vec.cross;
 
 pub const Hit = struct { fraction: f32, normal: V3, material: *const Material }; // t along from -> to
+pub const FaceHit = struct { fraction: f32, triangle: u32 }; // t along from -> to
 
 // an edge of a triangle, corners i to i + 1: a seam where a neighbour face meets it flat or hollow, so nothing is
 // pushed off it, only off the faces; an outer edge stands out or has no neighbour
@@ -138,16 +139,21 @@ pub const Mesh = struct {
 
     // 0x7e9340 without the quadtree: the nearest hit over the whole ray; the lower triangle index wins a tie
     pub fn raycast(mesh: Mesh, from: V3, to: V3) ?Hit {
+        const chosen = mesh.nearestFace(from, to) orelse return null;
+        const triangle = mesh.triangles[chosen.triangle];
+        return .{ .fraction = chosen.fraction, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
+    }
+
+    // raycast's search, by triangle: for a level whose materials are not the wheels' (Level.tyres own)
+    pub fn nearestFace(mesh: Mesh, from: V3, to: V3) ?FaceHit {
         const ray = to - from;
-        var best: ?struct { fraction: f32, triangle: u32 } = null;
+        var best: ?FaceHit = null;
         var cells = Cells.init(.{ cellOf(@min(from, to)), cellOf(@max(from, to)) });
         while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
             const fraction = hitFraction(from, ray, mesh.triangles[triangle_index].corners) orelse continue;
             if (best == null or fraction < best.?.fraction or (fraction == best.?.fraction and triangle_index < best.?.triangle)) best = .{ .fraction = fraction, .triangle = triangle_index };
         };
-        const chosen = best orelse return null;
-        const triangle = mesh.triangles[chosen.triangle];
-        return .{ .fraction = chosen.fraction, .normal = triangle.normal, .material = &mesh.materials[triangle.material] };
+        return best;
     }
 
     // the indices of the triangles whose box meets low..high, each once, in mesh order, so the grid never shows in

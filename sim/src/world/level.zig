@@ -31,7 +31,7 @@ pub const Level = struct {
     sea_level: f64 = 0, // m; D3 levels have none: 0
     pose: body_model.State = contact.still, // of the level as a body: the world frame; nothing moves it
 
-    // (hole wheel-cast :tags world :sev missing-system) the wheels find only the track or planes; they should find the nearest face of any body, static or moving, and that face's velocity (rb-rowser's prop_cast)
+    // (hole game-wheels-on-bodies :tags world :sev missing-system) the D3 and DR1 wheels in the world find only the track or planes; on a body's face (World.cast) they would need a tyre material for it
     pub fn surface(level: *Level) ground.Ground {
         return if (level.track) |*track| .{ .track = track } else .{ .planes = .{ .each = level.planes, .material = &level.plane_material } };
     }

@@ -1132,3 +1132,81 @@ test "the C ABI refuses triangles it cannot file and changes nothing; a D3 car a
     try expect(!exports.world_add_d3_car(&world, 0, hatch_path, &poses[0]));
     try expect(!exports.world_add_dr1_car(&world, 0, coupe_path, materials_path, &mixed_poses[1]));
 }
+
+fn castDown(world: *World, x: f32, y: f32) !exports.WorldCast {
+    var hit: exports.WorldCast = undefined;
+    var found: bool = undefined;
+    try expect(exports.world_cast(world, &.{ x, y, 3 }, &.{ x, y, -1 }, &hit, &found));
+    try expect(found);
+    return hit;
+}
+
+const box_top = box_rest + 0.17 + 0.03; // its core's top and its margin
+
+test "a cast finds the nearest face: the level's triangle, a body's top with its motion, a sleeping prop" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const surfaces = [_]exports.LevelSurface{.{ .friction = 0.5, .softness = std.math.inf(f32) }};
+    const triangles = strips(0);
+    try expect(exports.world_set_triangles(&world, &triangles, triangles.len, &surfaces, 1));
+    try expect(exports.world_set_props(&world, &[_]exports.PropModel{propModel(25)}, 1, &[_]exports.PropPlacement{placeAt(0, 5, 5, post_rest)}, 1));
+    var moving = boxAt(0, 0, box_rest);
+    moving.velocity = .{ 2, 0, 0 };
+    try expect(exports.world_add_body(&world, 0, &box, &moving));
+    try expect(exports.world_add_loose_body(&world, 0, &box, &boxAt(-5, 0, box_rest)));
+
+    const ground = try castDown(&world, 5, 0);
+    try expect(ground.on == @intFromEnum(exports.CastOn.level) and ground.index == 2); // the right strip's first
+    try expect(@abs(ground.fraction - 0.75) < 1e-5 and ground.normal[2] == 1);
+
+    const top = try castDown(&world, 0.1, 0.1);
+    try expect(top.on == @intFromEnum(exports.CastOn.slot) and top.index == 0);
+    try expect(@abs(top.point[2] - box_top) < 1e-3 and top.normal[2] > 0.999);
+    try expect(@abs(top.velocity[0] - 2) < 1e-5);
+
+    const post = try castDown(&world, 5, 5);
+    try expect(post.on == @intFromEnum(exports.CastOn.prop) and post.index == 0);
+    try expect(@abs(post.point[2] - (post_rest + 0.6 + 0.03)) < 1e-3 and post.velocity[0] == 0);
+
+    const loose = try castDown(&world, -5, 0);
+    try expect(loose.on == @intFromEnum(exports.CastOn.level)); // a loose body is never ground
+
+    const past = try castDown(&world, 0.22 + 0.03 + 0.05, 0); // beside the box, past its margin
+    try expect(past.on == @intFromEnum(exports.CastOn.level));
+
+    var hit: exports.WorldCast = undefined;
+    var found: bool = undefined;
+    try expect(exports.world_cast(&world, &.{ 0, 0, box_rest }, &.{ 0, 0, -1 }, &hit, &found) and found); // from inside the box
+    try expect(hit.on == @intFromEnum(exports.CastOn.level));
+    try expect(exports.world_cast(&world, &.{ 80, 0, 3 }, &.{ 80, 0, -1 }, &hit, &found) and !found); // off the level
+}
+
+test "a slot's own body is never its ground, and it stands only on kinds it meets" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const surfaces = [_]exports.LevelSurface{.{ .friction = 0.5, .softness = std.math.inf(f32) }};
+    const triangles = strips(0);
+    try expect(exports.world_set_triangles(&world, &triangles, triangles.len, &surfaces, 1));
+    try expect(exports.world_add_body(&world, 0, &box, &boxAt(0, 0, box_rest)));
+    try expect(exports.world_add_body(&world, 1, &box, &boxAt(0, 0, 2)));
+    var hit: exports.WorldCast = undefined;
+    var found: bool = undefined;
+    try expect(exports.world_cast_for_slot(&world, 0, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found) and found);
+    try expect(hit.on == @intFromEnum(exports.CastOn.level)); // through its own body
+    try expect(exports.world_cast_for_slot(&world, 1, &.{ 0, 0, 1.5 }, &.{ 0, 0, -1 }, &hit, &found) and found);
+    try expect(hit.on == @intFromEnum(exports.CastOn.slot) and hit.index == 0);
+    try expect(exports.world_set_kinds_meet(&world, @intFromEnum(root.contact.Kind.free), @intFromEnum(root.contact.Kind.free), false));
+    try expect(exports.world_cast_for_slot(&world, 1, &.{ 0, 0, 1.5 }, &.{ 0, 0, -1 }, &hit, &found) and found);
+    try expect(hit.on == @intFromEnum(exports.CastOn.level));
+    try expect(exports.world_cast(&world, &.{ 0, 0, 1.5 }, &.{ 0, 0, -1 }, &hit, &found) and found);
+    try expect(hit.on == @intFromEnum(exports.CastOn.slot)); // anyone's cast stands on every body
+
+    try expect(!exports.world_cast(null, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found));
+    try expect(!exports.world_cast(&world, null, &.{ 0, 0, -1 }, &hit, &found));
+    try expect(!exports.world_cast(&world, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, null, &found));
+    try expect(!exports.world_cast(&world, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, null));
+    try expect(!exports.world_cast(&world, &.{ std.math.nan(f32), 0, 1 }, &.{ 0, 0, -1 }, &hit, &found));
+    try expect(!exports.world_cast(&world, &.{ 0, 0, 1 }, &.{ 0, 0, -1 - exports.max_cast_length }, &hit, &found));
+    try expect(!exports.world_cast_for_slot(&world, 2, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found)); // open
+    try expect(!exports.world_cast_for_slot(&world, max_slots, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found));
+}

@@ -20,6 +20,7 @@ const chassis = @import("../shared/chassis.zig");
 const vec = @import("../shared/vec.zig");
 const V3 = vec.V3;
 const contact = @import("contact.zig");
+const cast_model = @import("cast.zig");
 const solver = @import("solver.zig");
 
 const allocator = sim_model.allocator;
@@ -38,6 +39,22 @@ pub const Slot = union(enum) {
     free: Free, // a solid body
     prop: PropSlot, // an awake level prop
 };
+
+// whose ground a cast finds: anyone's, or a slot's car's, whose own body is never its ground and which stands only on
+// the kinds its kind meets
+pub const Caster = union(enum) { any, slot: u32 };
+
+// a cast's face: the level's triangle, a slot's body or a sleeping prop. velocity: the face's, at point
+pub const Cast = struct { fraction: f32, point: V3, normal: V3, velocity: V3, on: union(enum) { level: u32, slot: u32, prop: u32 } };
+
+fn slotKind(slot: Slot) contact.Kind {
+    return switch (slot) {
+        .open => unreachable, // a caster's slot holds a body
+        .d3, .dr1 => .car,
+        .free => .free,
+        .prop => .prop,
+    };
+}
 
 // a slot's body that the last step's solve pushed off the level: as solver.Hit, the normal the way out for the body
 pub const LevelHit = extern struct { slot: u32, impulse: f32, speed: f32, point: [3]f32, normal: [3]f32 };
@@ -281,6 +298,43 @@ pub const World = struct {
             }
         }
         return next;
+    }
+
+    // the nearest face along from -> to: the level's triangles, the slots' bodies and the sleeping props. A level of
+    // planes has no faces here; loose bodies are never ground, as they never push a solid body. A tie goes to the
+    // level, then the slots, then the props, each by index
+    pub fn cast(world: *World, from: V3, to: V3, caster: Caster) ?Cast {
+        const ray = to - from;
+        var best: ?Cast = null;
+        if (world.level.track) |track| if (world.standsOn(caster, .level)) if (track.nearestFace(from, to)) |hit| {
+            best = .{ .fraction = hit.fraction, .point = from + ray * vec.splat(hit.fraction), .normal = track.triangles[hit.triangle].normal, .velocity = vec.splat(0), .on = .{ .level = hit.triangle } };
+        };
+        for (world.slots, 0..) |*slot, slot_index| {
+            if (caster == .slot and caster.slot == slot_index) continue; // its own body
+            const body = world.pairBody(slot) orelse continue;
+            if (!world.standsOn(caster, body.kind)) continue;
+            const face = cast_model.throughBody(body, from, ray) orelse continue;
+            if (best != null and face.fraction >= best.?.fraction) continue;
+            const point = from + ray * vec.splat(face.fraction);
+            best = .{ .fraction = face.fraction, .point = point, .normal = face.normal, .velocity = body_model.pointVelocity(body.state.*, point), .on = .{ .slot = @intCast(slot_index) } };
+        }
+        if (!world.standsOn(caster, .prop)) return best;
+        for (0..world.props.places.len) |index| {
+            const pose = world.sleepingPose(@intCast(index)) orelse continue;
+            const model = world.propModel(@intCast(index));
+            const face = cast_model.throughBody(.of(model.body.rigid(), model.body.hull, pose, .prop), from, ray) orelse continue;
+            if (best != null and face.fraction >= best.?.fraction) continue;
+            best = .{ .fraction = face.fraction, .point = from + ray * vec.splat(face.fraction), .normal = face.normal, .velocity = vec.splat(0), .on = .{ .prop = @intCast(index) } };
+        }
+        return best;
+    }
+
+    // a slot's car stands only on the kinds its kind meets
+    fn standsOn(world: *const World, caster: Caster, kind: contact.Kind) bool {
+        return switch (caster) {
+            .any => true,
+            .slot => |slot| world.meets.between(slotKind(world.slots[slot]), kind),
+        };
     }
 
     // a push that would move the prop faster than it may move asleep wakes it: a hit, or a body's weight on it, not

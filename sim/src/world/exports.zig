@@ -176,6 +176,48 @@ pub export fn world_set_triangles(world: ?*World, triangles: ?[*]const LevelTria
     return true;
 }
 
+pub const max_cast_length = 1000; // m: a cast walks the grid cells under it
+
+pub const CastOn = enum(u32) { level = 0, slot = 1, prop = 2 };
+
+// a face a cast found; on: CastOn; index: the level's triangle, the slot or the prop; velocity: the face's at point
+pub const WorldCast = extern struct { fraction: f32, point: [3]f32, normal: [3]f32, velocity: [3]f32, on: u32, index: u32 };
+
+// the nearest face along from -> to: the level's triangles, the slots' bodies and the sleeping props; loose bodies
+// are never ground. found false: no face. false: a null pointer, a point not finite, a cast longer than
+// max_cast_length
+pub export fn world_cast(world: ?*World, from: ?*const [3]f32, to: ?*const [3]f32, out: ?*WorldCast, found: ?*bool) bool {
+    const target = world orelse return false;
+    return castFor(target, .any, from orelse return false, to orelse return false, out orelse return false, found orelse return false);
+}
+
+// world_cast for the wheels of the car or body in slot: its own body is not its ground, and it stands only on the
+// kinds it meets. false also: a slot out of range or open
+pub export fn world_cast_for_slot(world: ?*World, slot: u32, from: ?*const [3]f32, to: ?*const [3]f32, out: ?*WorldCast, found: ?*bool) bool {
+    const target = world orelse return false;
+    if (slot >= target.slots.len or target.slots[slot] == .open) return false;
+    return castFor(target, .{ .slot = slot }, from orelse return false, to orelse return false, out orelse return false, found orelse return false);
+}
+
+fn castFor(world: *World, caster: world_model.Caster, from: *const [3]f32, to: *const [3]f32, out: *WorldCast, found: *bool) bool {
+    const start: V3 = from.*;
+    const end: V3 = to.*;
+    for ([2][3]f32{ from.*, to.* }) |point| for (point) |value| if (!std.math.isFinite(value)) return false;
+    if (!(vec.length(end - start) <= max_cast_length)) return false;
+    const cast = world.cast(start, end, caster) orelse {
+        found.* = false;
+        return true;
+    };
+    const on: CastOn, const index = switch (cast.on) {
+        .level => |triangle| .{ .level, triangle },
+        .slot => |slot| .{ .slot, slot },
+        .prop => |prop| .{ .prop, prop },
+    };
+    out.* = .{ .fraction = cast.fraction, .point = cast.point, .normal = cast.normal, .velocity = cast.velocity, .on = @intFromEnum(on), .index = index };
+    found.* = true;
+    return true;
+}
+
 // a D3 car from its file, at rest at the pose, in an open slot; not on a level handed over as triangles
 pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const u8, pose: ?*const sim_model.State) bool {
     const target = world orelse return false;
