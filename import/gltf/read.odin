@@ -51,6 +51,12 @@ Read_Node :: struct {
 				visible: bool,
 			}) `json:"KHR_node_visibility"`,
 	},
+	extras:     struct {
+		rbr: struct {
+			surface:   Maybe(string), // the one wheel set a stage's surface shows
+			predicate: Maybe(string), // a switched part's state: "on" shows it when its switch is on
+		},
+	},
 }
 
 Read_Primitive :: struct {
