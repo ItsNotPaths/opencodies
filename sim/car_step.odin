@@ -17,6 +17,10 @@ Car_State :: struct {
 	engine_health:     Engine_Health,
 	recovery:          Recovery_State,
 	progress:          f32, // along the route spline, as nearest_progress counts it
+	steps:             u32, // since the start; the hull meets the ground on every COLLISION_EVERY-th
+	latch:             Body_Pose, // at the last collision pass
+	springs:           [MOST_CONTACT_SPRINGS]Contact_Spring, // from the last collision pass, acting every step
+	spring_count:      int,
 }
 
 // the tyre's air as the original started it, before the setup's pressure
@@ -31,6 +35,7 @@ GROUND_SEARCH_REACH :: 1.0
 // A sound car standing at a place, engine idling, in the start hold.
 rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (state: Car_State) {
 	state.body = {position = position, orientation = orientation}
+	state.latch = pose_of(state.body)
 	for &wheel, corner in state.wheels {
 		tyre := &wheel.tyre
 		tyre.air = {temperature = TYRE_AIR_TEMPERATURE, volume = TYRE_AIR_VOLUME, pressure = car.wheels[corner].tyre_pressure}
@@ -49,13 +54,17 @@ rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (sta
 
 // One step of the car in the order read from the original: the controls through the start hold, the steering
 // and the control unit; the engine; the drivetrain against the tyres' hold of the last step; each wheel on the
-// ground; then the air and the body. The wheels' forces reach the body in the same step.
-// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull imports (Car.hull) but no search uses it yet, and the part hulls (doors, bonnet, exhaust, bumpers, wing) do not import: a car on its roof falls through the ground
+// ground; then the air, the contact springs and the body; on every 4th step the hull against the ground. The
+// wheels' forces reach the body in the same step.
 step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^Car_State, controls: Controls, step: f32) {
+	state.steps += 1
 	// the respawn's wait runs every step; a car waiting frozen does not move
 	if placement, placed := update_respawn(&state.recovery, step).?; placed && len(level.route_spline) >= 2 {
 		position, orientation := place_car(level.route_spline, state.progress, nil, placement.tilted)
 		state.body = {position = position, orientation = orientation}
+		// the original kept the pose from before the move, so the next pass swept the hull across the stage
+		state.latch = pose_of(state.body)
+		state.spring_count = 0
 	}
 	if _, frozen := state.recovery.phase.(Respawning); frozen do return
 	held := held_controls(state.recovery, controls)
@@ -103,6 +112,11 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 	drag_force, drag_torque := air_drag(car.drag_area, body^)
 	force += drag_force
 	torque += drag_torque + gyroscopic_torque(car.body, body^)
+	for spring in state.springs[:state.spring_count] {
+		spring_push, spring_turn := spring_force(car.body, body^, spring, step)
+		force += spring_push
+		torque += spring_turn
+	}
 	linear, angular := accelerations(car.body, body^, force, torque)
 	accelerate(body, linear, angular, step)
 	hold_still(body)
@@ -110,6 +124,7 @@ step_car :: proc(car: Car, tyre: Tyre, level: Level, assists: Assists, state: ^C
 	measure_accelerations(body, step)
 	update_recovery_timers(&state.recovery, touching, nil, step)
 	if len(level.route_spline) >= 2 do state.progress = nearest_progress(level.route_spline, body.position, state.progress)
+	if state.steps % COLLISION_EVERY == 0 do collide_with_ground(car, level, state)
 }
 
 @(private = "file")

@@ -37,9 +37,10 @@ load_car :: proc(path: string, allocator := context.allocator) -> (car: sim.Car,
 	return car, {}
 }
 
-// Every index a hull holds lands inside it, and its zone data matches it in size.
+// A hull fits the room the sim keeps for it, every index it holds lands inside it, and its zone data matches it.
 @(private = "file")
 hull_problem :: proc(hull: sim.Hull) -> string {
+	if len(hull.points) > sim.MOST_HULL_POINTS || len(hull.triangles) > sim.MOST_HULL_TRIANGLES || len(hull.edges) > sim.MOST_HULL_EDGES do return "more points, faces or edges than a hull has room for"
 	for triangle in hull.triangles do for point in triangle do if int(point) >= len(hull.points) do return "a face names a point past the points"
 	for edge in hull.edges {
 		for point in edge.points do if int(point) >= len(hull.points) do return "an edge names a point past the points"

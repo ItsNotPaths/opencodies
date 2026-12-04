@@ -1,5 +1,10 @@
 package sim
 
+// The exe's room for a hull: points, faces and edges.
+MOST_HULL_POINTS :: 30
+MOST_HULL_TRIANGLES :: 56
+MOST_HULL_EDGES :: 84
+
 // A convex collision hull in its body's frame. Each face winds so (b - a) x (c - a) points out.
 Hull :: struct {
 	points:    [][3]f32,

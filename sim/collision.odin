@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole collision :tags (physics base) :sev unchecked :needs (math rigid-body surface level-load)) the response is ported (impacts, contact springs, push out); the contact searches wait on the level and the car hull; the pass runs every 4th step over 4 steps' time, rewinding each body to its contact's time and moving it on after the impulses; the original's broad phase found a body only by its centre in the 4 cells at a box's corners, and a fast hull point's swept segment against a wall's barrier edge is the walls' only solid response (moves under 0.316 m are not swept); ledger: ledger/collision.txt
+// (hole collision :tags (physics base) :sev unchecked :needs (math rigid-body surface level-load)) the response is ported (impacts, contact springs, push out); the car's hull against the ground is in car-hull; the searches against brake walls and other bodies wait; the pass runs every 4th step over 4 steps' time, rewinding each body to its contact's time and moving it on after the impulses; the original's broad phase found a body only by its centre in the 4 cells at a box's corners, and a fast hull point's swept segment against a wall's barrier edge is the walls' only solid response (moves under 0.316 m are not swept); ledger: ledger/collision.txt
 
 // Against the world, only hits closing faster than this get an impulse; slower contact is left to the contact
 // springs. Hard coded in the original, where the collision solver settings in the car files go unread.

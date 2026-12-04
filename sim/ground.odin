@@ -8,7 +8,7 @@ GROUND_CELL_SIZE :: 8 // m, a grid cell's side seen from above
 
 // (hole ground :tags (physics level) :sev unchecked :needs (surface)) the wheel's ground search: the nearest triangle, both surfaces from its maps at the hit and the blend between them, as the original's query gave the wheel; the grid is our own, the original's tree a faster way to the same triangles. Not yet checked against the original.
 
-// A triangle of the stage's ground, corners in metres. Where a wheel touches it, each of its two surface maps
+// A triangle of the stage's ground, corners in metres, wound so (b - a) x (c - a) points out of the ground. Where a wheel touches it, each of its two surface maps
 // names a surface, and its corners' blends mix the two.
 Ground_Triangle :: struct {
 	corners: [3][3]f32,
@@ -106,6 +106,88 @@ ground_hit :: proc(level: Level, start, direction: [3]f32, length: f32) -> (near
 		}
 	}
 	return
+}
+
+// Where a segment or a point meets the ground's front side.
+Ground_Cast :: struct {
+	fraction: f32, // along the segment; 0 for a point
+	point:    [3]f32, // on the face
+	normal:   [3]f32, // unit, out of the ground
+	surfaces: [2]u8, // into Level.materials: A's and B's
+	blend:    f32, // from A to B
+}
+
+// The nearest face a segment from start to end goes in through, front side only. The original took the first face it
+// tested, not the nearest.
+ground_cast :: proc(level: Level, start, end: [3]f32) -> (nearest: Ground_Cast, found: bool) {
+	grid := level.ground_grid
+	first, last, overlaps := grid_cells(grid, {linalg.min(start.xy, end.xy), linalg.max(start.xy, end.xy)})
+	if !overlaps do return
+	direction := end - start
+	nearest.fraction = 1
+	for row in first.y ..= last.y {
+		for column in first.x ..= last.x {
+			cell := row * grid.columns + column
+			for index in grid.triangles[grid.starts[cell]:grid.starts[cell + 1]] {
+				triangle := level.ground[index]
+				a := triangle.corners[0]
+				edge_one, edge_two := triangle.corners[1] - a, triangle.corners[2] - a
+				across := linalg.cross(direction, edge_two)
+				determinant := linalg.dot(edge_one, across)
+				if determinant < 1e-6 do continue // parallel, or running out through the back
+				offset := start - a
+				u := linalg.dot(offset, across)
+				if u < 0 || u > determinant do continue
+				turned := linalg.cross(offset, edge_one)
+				v := linalg.dot(direction, turned)
+				if v < 0 || u + v > determinant do continue
+				fraction := linalg.dot(edge_two, turned) / determinant
+				if fraction < 0 || fraction > nearest.fraction || (found && fraction == nearest.fraction) do continue
+				weights := [3]f32{1 - (u + v) / determinant, u / determinant, v / determinant}
+				nearest = {fraction, start + direction * fraction, linalg.normalize(linalg.cross(edge_one, edge_two)), {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)}
+				found = true
+			}
+		}
+	}
+	return
+}
+
+POINT_LEAST_DEPTH :: 1e-5 // m under a face before a point counts as under it
+POINT_MOST_DEPTH :: 0.5 // m; deeper, the face is taken for another layer of ground
+
+// The face a point sits shallowest under, with the point moved up onto it.
+point_under_ground :: proc(level: Level, point: [3]f32) -> (nearest: Ground_Cast, found: bool) {
+	grid := level.ground_grid
+	first, last, overlaps := grid_cells(grid, {point.xy, point.xy})
+	if !overlaps do return
+	shallowest := f32(POINT_MOST_DEPTH)
+	for row in first.y ..= last.y {
+		for column in first.x ..= last.x {
+			cell := row * grid.columns + column
+			for index in grid.triangles[grid.starts[cell]:grid.starts[cell + 1]] {
+				triangle := level.ground[index]
+				a, b, c := triangle.corners[0], triangle.corners[1], triangle.corners[2]
+				normal := linalg.cross(b - a, c - a)
+				length := linalg.length(normal)
+				if length == 0 do continue
+				normal /= length
+				depth := -linalg.dot(normal, point - a)
+				if depth < POINT_LEAST_DEPTH || depth > shallowest do continue
+				on_face := point + depth * normal
+				weights := [3]f32{linalg.dot(linalg.cross(c - b, on_face - b), normal), linalg.dot(linalg.cross(a - c, on_face - c), normal), linalg.dot(linalg.cross(b - a, on_face - a), normal)} / length
+				if weights.x < 0 || weights.y < 0 || weights.z < 0 do continue
+				shallowest = depth
+				nearest = {0, on_face, normal, {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)}
+				found = true
+			}
+		}
+	}
+	return
+}
+
+// The material a contact meets: B's surface from half way along the blend.
+ground_material :: proc(level: Level, hit: Ground_Cast) -> Material {
+	return level.materials[hit.surfaces[hit.blend >= 0.5 ? 1 : 0]]
 }
 
 // The cell of the map under the corners' uvs blended by the weights, clamped to the map.

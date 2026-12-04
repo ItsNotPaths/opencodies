@@ -4,10 +4,6 @@ import "core:math"
 import "core:math/linalg"
 import "../sim"
 
-// The exe's room for a hull: points, faces and edges.
-MOST_HULL_POINTS :: 30
-MOST_HULL_TRIANGLES :: 56
-MOST_HULL_EDGES :: 84
 HULL_EDGE_ANGLE :: 0.17453293 // rad, faces meeting flatter than this share no edge
 HULL_POINT_OUTSIDE :: 0.1 // m a point of a convex hull may stand in front of one of its faces
 
@@ -31,7 +27,7 @@ Pairing :: struct {
 
 @(private = "file")
 build_hull :: proc(node: Car_Node, data: Car_Hull, centre_of_gravity: [3]f32, allocator := context.allocator) -> (hull: sim.Hull, problem: string) {
-	if len(data.points) > MOST_HULL_POINTS || len(data.triangles) > MOST_HULL_TRIANGLES do return {}, "c_e_body: more points or faces than the exe had room for"
+	if len(data.points) > sim.MOST_HULL_POINTS || len(data.triangles) > sim.MOST_HULL_TRIANGLES do return {}, "c_e_body: more points or faces than the exe had room for"
 	hull.points = make([][3]f32, len(data.points), allocator)
 	for point, index in data.points {
 		placed := through(through(point, node.object_offset), node.transform)
@@ -62,7 +58,7 @@ build_hull :: proc(node: Car_Node, data: Car_Hull, centre_of_gravity: [3]f32, al
 				pairing.paired = true
 				continue sides
 			}
-			if len(pairings) == MOST_HULL_EDGES do return {}, "c_e_body: more edges than the exe had room for"
+			if len(pairings) == sim.MOST_HULL_EDGES do return {}, "c_e_body: more edges than the exe had room for"
 			append(&pairings, Pairing{edge = {{first, second}, {u8(index), 0}}, corners = {side, (side + 1) % 3}})
 		}
 	}
