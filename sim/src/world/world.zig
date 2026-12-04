@@ -303,13 +303,13 @@ pub const World = struct {
         return next;
     }
 
-    // the nearest face along from -> to: the level's triangles, the slots' bodies and the sleeping props, not the props
-    // that are no ground. A level of planes has no faces here; loose bodies are never ground, as they never push a solid body. A tie goes to the
+    // the nearest face along from -> to: the level's triangles met from in front, the slots' bodies and the sleeping
+    // props, not the props that are no ground. A level of planes has no faces here; loose bodies are never ground, as they never push a solid body. A tie goes to the
     // level, then the slots, then the props, each by index
     pub fn cast(world: *World, from: V3, to: V3, caster: Caster) ?Cast {
         const ray = to - from;
         var best: ?Cast = null;
-        if (world.level.track) |track| if (world.standsOn(caster, .level)) if (track.nearestFace(from, to)) |hit| {
+        if (world.level.track) |track| if (world.standsOn(caster, .level)) if (track.nearestFrontFace(from, to)) |hit| {
             best = .{ .fraction = hit.fraction, .point = from + ray * vec.splat(hit.fraction), .normal = track.triangles[hit.triangle].normal, .velocity = vec.splat(0), .on = .{ .level = hit.triangle } };
         };
         for (world.slots, 0..) |*slot, slot_index| {

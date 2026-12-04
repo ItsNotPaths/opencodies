@@ -188,7 +188,8 @@ redone per game.
   corner past 1000 km, more than 16M grid cells, a bad surface.
 - The wheels ask the world for the nearest face of any body and that face's velocity (`wheel-cast`), so a wheel on
   the ground and on a heavy car's roof take one path. Done 2026-12-04: `world_cast` and `world_cast_for_slot` give
-  the nearest of the level's triangles, the slots' bodies and the sleeping props, with the face's velocity and what
+  the nearest of the level's triangles (met from in front, as nothing stands on a face from behind), the slots' bodies
+  and the sleeping props, with the face's velocity and what
   it is (triangle, slot or prop index). A body's pieces are cast by conservative advancement over GJK, grown by the
   margin; a cast from inside a piece skips it. A slot's own body is never its ground and it stands only on kinds it
   meets; loose bodies are never ground. The D3 and DR1 wheels still read the track (`game-wheels-on-bodies`).

@@ -1179,6 +1179,7 @@ test "a cast finds the nearest face: the level's triangle, a body's top with its
     try expect(exports.world_cast(&world, &.{ 0, 0, box_rest }, &.{ 0, 0, -1 }, &hit, &found) and found); // from inside the box
     try expect(hit.on == @intFromEnum(exports.CastOn.level));
     try expect(exports.world_cast(&world, &.{ 80, 0, 3 }, &.{ 80, 0, -1 }, &hit, &found) and !found); // off the level
+    try expect(exports.world_cast(&world, &.{ 5, 0, -1 }, &.{ 5, 0, 3 }, &hit, &found) and !found); // up through the level's back
 }
 
 test "casts go through a prop that is no ground, asleep and awake, and find one that is" {

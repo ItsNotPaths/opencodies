@@ -146,11 +146,21 @@ pub const Mesh = struct {
 
     // raycast's search, by triangle: for a level whose materials are not the wheels' (Level.tyres own)
     pub fn nearestFace(mesh: Mesh, from: V3, to: V3) ?FaceHit {
+        return mesh.nearest(from, to, .both);
+    }
+
+    // as nearestFace, the faces the ray meets from in front only: what stands on the ground, as a wheel, never stands
+    // on a face from behind it
+    pub fn nearestFrontFace(mesh: Mesh, from: V3, to: V3) ?FaceHit {
+        return mesh.nearest(from, to, .front);
+    }
+
+    fn nearest(mesh: Mesh, from: V3, to: V3, sides: Sides) ?FaceHit {
         const ray = to - from;
         var best: ?FaceHit = null;
         var cells = Cells.init(.{ cellOf(@min(from, to)), cellOf(@max(from, to)) });
         while (cells.next()) |cell| for (mesh.inCell(cell)) |triangle_index| {
-            const fraction = hitFraction(from, ray, mesh.triangles[triangle_index].corners) orelse continue;
+            const fraction = hitFraction(from, ray, mesh.triangles[triangle_index].corners, sides) orelse continue;
             if (best == null or fraction < best.?.fraction or (fraction == best.?.fraction and triangle_index < best.?.triangle)) best = .{ .fraction = fraction, .triangle = triangle_index };
         };
         return best;
@@ -218,13 +228,17 @@ const tolerance: f32 = 1e-6; // 0xe85e08
 const just_past_one: f32 = 0x1.000008p0; // 0xf00a60
 
 // 0x8055d0: two-sided Moller-Trumbore, the fraction of ray at the hit
-fn hitFraction(origin: V3, ray: V3, corners: [3]V3) ?f32 {
+// which faces a ray meets: either side, or the front only, the ray running against the face's normal
+const Sides = enum { both, front };
+
+fn hitFraction(origin: V3, ray: V3, corners: [3]V3, sides: Sides) ?f32 {
     const first_corner, const second_corner, const third_corner = corners;
     const first_edge = second_corner - first_corner;
     const second_edge = third_corner - first_corner;
     const perpendicular = cross(ray, second_edge);
-    const determinant = dot(perpendicular, first_edge);
+    const determinant = dot(perpendicular, first_edge); // over 0: the ray against the normal, first x second edge
     if (determinant > -tolerance and determinant < tolerance) return null;
+    if (sides == .front and determinant < 0) return null;
     const inverse = 1 / determinant;
     const to_origin = origin - first_corner;
     const first_weight = dot(perpendicular, to_origin) * inverse;
