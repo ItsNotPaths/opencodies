@@ -63,3 +63,29 @@ fast_car_does_not_pass_through_the_ground :: proc(test: ^testing.T) {
 	testing.expectf(test, state.body.position.z > 0.5, "height %v", state.body.position.z)
 }
 
+// Rolling over drove a wheel's hub under the slope; the tyre then pressed in deeper than it is wide and went NaN.
+@(test)
+wheel_with_its_hub_under_the_ground_stays_a_number :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	car, tyre, built := built_xsara(test)
+	if !built do return
+	state := sim.rest_car(car^, {0, 0, -0.43}, 1) // the hubs 0.6 m under flat gravel
+	state.recovery.phase = sim.Driving{}
+	drive(car, tyre, &state, {}, sim.STEP_TIME)
+	body := state.body
+	testing.expectf(test, !math.is_nan(body.position.z) && !math.is_nan(body.orientation.w) && !math.is_nan(body.angular_velocity.x), "%v", body)
+	for wheel, corner in state.wheels do testing.expectf(test, !math.is_nan(wheel.tyre.carcass_temperature), "%v tyre %v", corner, wheel.tyre)
+}
+
+// Rolled almost onto its side, a tyre lies on its sidewall; it must not throw the car up as if pressed through its tread.
+@(test)
+car_on_its_side_is_not_thrown_up_by_its_tyres :: proc(test: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	car, tyre, built := built_xsara(test)
+	if !built do return
+	roll := f32(82) * math.PI / 180 // left side down
+	state := sim.rest_car(car^, {0, 0, 0.86}, quaternion(w = math.cos(roll / 2), x = 0, y = math.sin(roll / 2), z = 0)) // left hubs 0.1 m up
+	state.recovery.phase = sim.Driving{}
+	drive(car, tyre, &state, {}, 0.05)
+	testing.expectf(test, state.body.velocity.z < 0.5, "thrown up at %v m/s", state.body.velocity.z)
+}

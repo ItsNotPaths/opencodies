@@ -28,9 +28,12 @@ TYRE_AIR_TEMPERATURE :: 333.15 // K
 TYRE_AIR_VOLUME :: 0.0015708 // m3
 TYRE_START_TEMPERATURE :: 293.15 // K, tread, carcass and rim
 IDLE_SPEED :: 900 * math.PI / 30 // rad/s, the engine at the start
-// m the wheel's ground search reaches above and below the hub, along the strut
-// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) the original's search, read not ported
+// m the wheel's ground search reaches out from the hub along the strut, as the original's sweeps did
+// (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) the original's search, read not ported: it swept from both tyre edges and the centre, and blended them
 GROUND_SEARCH_REACH :: 1.0
+// m the hub never sits nearer the soil than: the rim stops the tyre. The original's undamaged value; an out of round
+// wheel lowers it
+RIM_FLOOR :: 0.2
 
 // A sound car standing at a place, engine idling, in the start hold.
 rest_car :: proc(car: Car, position: [3]f32, orientation: quaternion128) -> (state: Car_State) {
@@ -132,22 +135,23 @@ bar_travel_of :: proc(car: Car, state: ^Car_State, corner: Corner) -> f32 {
 	return bar_travel(car.wheels[corner].suspension, state.wheels[corner], state.corners[corner])
 }
 
-// The ground under a wheel: a line through the hub along the strut, against the level's triangles; car frame.
+// The ground under a wheel: from the hub out along the strut, against the front of the level's faces, so a hub
+// already under the ground finds none; car frame.
 @(private = "file")
 wheel_contact :: proc(level: Level, tyre: Tyre, body: Body_State, pose: Wheel_Pose, wheel: Wheel_State) -> Maybe(Wheel_Contact) {
 	hub := body.position + linalg.quaternion_mul_vector3(body.orientation, pose.hub)
 	down := linalg.quaternion_mul_vector3(body.orientation, pose.strut_axis)
-	hit, found := ground_hit(level, hub - down * GROUND_SEARCH_REACH, down, 2 * GROUND_SEARCH_REACH)
+	hit, found := ground_cast(level, hub, hub + down * GROUND_SEARCH_REACH)
 	if !found do return nil
 	surface_a, surface_b := level.materials[hit.surfaces[0]], level.materials[hit.surfaces[1]]
-	point := hub - down * GROUND_SEARCH_REACH + down * hit.distance
+	point := hit.point
 	_, soil := soil_height(surface_a, surface_b, hit.blend, point.xy)
 	to_car := conj(body.orientation)
 	wear := wheel.tyre.wear[tread_zone(wheel.angle)]
 	return Wheel_Contact {
 		normal = linalg.quaternion_mul_vector3(to_car, hit.normal),
 		velocity = linalg.quaternion_mul_vector3(to_car, point_velocity(body, point)),
-		hub_height = linalg.dot(hub - point, hit.normal) - soil,
+		hub_height = max(hit.fraction * GROUND_SEARCH_REACH - soil, RIM_FLOOR), // along the search, as the original
 		ground = blend_ground(tyre, wear, surface_a, surface_b, hit.blend),
 	}
 }
