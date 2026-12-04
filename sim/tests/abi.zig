@@ -187,10 +187,10 @@ test "a snapshot whose enum bytes name no tag is refused, and nothing changes" {
     try expect(!sim.sim_restore(car, &saved, saved.len));
     try expect(before == try hashOf(car));
 
-    var world: abi.world.World = .{};
+    var world = try abi.world.World.init(16);
     defer world.deinit();
     try expect(exports.world_add_dr1_car(&world, 0, coupe_path, materials_path, &pose));
-    var world_saved: [abi.world.max_snapshot_size]u8 = undefined;
+    var world_saved: [16 * abi.world.max_slot_size]u8 = undefined;
     var size: u32 = undefined;
     try expect(exports.world_snapshot_size(&world, &size));
     try expect(exports.world_snapshot(&world, &world_saved, size));
@@ -201,14 +201,14 @@ test "a snapshot whose enum bytes name no tag is refused, and nothing changes" {
 }
 
 test "the world refuses a bad dt, an input that is not finite in a taken slot, a pose that is not finite" {
-    var world: abi.world.World = .{};
+    var world = try abi.world.World.init(16);
     defer world.deinit();
     try expect(exports.world_add_d3_car(&world, 0, "data/cars/hatch.zon", &pose));
     var bad_pose = pose;
     bad_pose.position[0] = nan;
     try expect(!exports.world_add_d3_car(&world, 1, "data/cars/hatch.zon", &bad_pose));
     try expect(!exports.world_add_dr1_car(&world, 1, coupe_path, materials_path, &bad_pose));
-    var inputs: [abi.world.max_slots]sim.Input = @splat(.{});
+    var inputs: [16]sim.Input = @splat(.{});
     try expect(!exports.world_step(&world, &inputs, inputs.len, infinity));
     try expect(!exports.world_step(&world, &inputs, inputs.len, sim.max_dt * 2));
     inputs[3].throttle = nan; // an open slot's input is not read

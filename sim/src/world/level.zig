@@ -39,8 +39,9 @@ pub const Level = struct {
         const track = if (level.track) |*track| track else return;
         const bodies = [2]contact.Body{ .of(rigid, hull, state, .car), level.body() };
         var found: [contact.max_contacts]contact.Pair = undefined;
-        var hits: [solver.max_hits]solver.Hit = undefined;
-        _ = solver.solve(&bodies, contact.collideLevel(&bodies, 1, track, &found, dt), dt, &hits);
+        var fixed: solver.FixedScratch(contact.max_contacts, bodies.len) = .{};
+        var hits: [1]solver.Hit = undefined;
+        _ = solver.solve(&bodies, contact.collideLevel(&bodies, 1, .{}, track, &found, dt), dt, fixed.scratch(), &hits);
     }
 
     // FH's hull path, frozen as it was before the world (ws.md, workstream W)

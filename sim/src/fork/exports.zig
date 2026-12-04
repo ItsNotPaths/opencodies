@@ -6,7 +6,8 @@ const Sim = sim_model.Sim;
 
 pub const max_cars = 8; // a lobby
 
-var hits: [solver.max_hits]solver.Hit = undefined; // of the last sim_collide_cars
+pub const max_hits = max_cars * (max_cars - 1) / 2; // one per car pair
+var hits: [max_hits]solver.Hit = undefined; // of the last sim_collide_cars
 var hit_count: usize = 0;
 
 // one car per Sim; the world (world/exports.zig) holds a match's cars itself
@@ -34,8 +35,9 @@ pub export fn sim_collide_cars(sims: ?[*]const ?*Sim, count: u32, dt: f32) bool 
         car_count += 1;
     }
     var found: [contact.max_contacts]contact.Pair = undefined;
-    const pairs = contact.collide(list[0..car_count], &found, dt);
-    const out = solver.solve(list[0..car_count], pairs, dt, &hits);
+    const pairs = contact.collide(list[0..car_count], .{}, &found, dt);
+    var fixed: solver.FixedScratch(contact.max_contacts, max_cars) = .{};
+    const out = solver.solve(list[0..car_count], pairs, dt, fixed.scratch(), &hits);
     for (out) |*hit| {
         hit.first = index[hit.first];
         hit.second = index[hit.second];

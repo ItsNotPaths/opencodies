@@ -16,12 +16,10 @@ const Pair = contact.Pair;
 // (hole car-pair-friction :tags fork :sev tune) a guess; low, so that bodies slide apart and do not lock
 pub const pair_friction = 0.2;
 
-pub const max_hits = contact.max_bodies * (contact.max_bodies - 1) / 2; // one per body pair
-
-// a body pair that the solve pushed apart: impulse N s, the sum of its normal rows; speed m/s, closing along the mean
-// normal before the solve
-// (hole hit-point :tags world :sev missing-system) a hit has no point or normal; each game's damage needs where its car was struck
-pub const Hit = extern struct { first: u32, second: u32, impulse: f32, speed: f32 };
+// a pair that the solve pushed apart, indexing the bodies given: impulse N s, the sum of its normal rows; point and
+// normal: its contacts' mean, the normal the way out for first; speed m/s, closing along it before the solve. Each
+// game's damage reads where its car was struck
+pub const Hit = extern struct { first: u32, second: u32, impulse: f32, speed: f32, point: [3]f32, normal: [3]f32 };
 
 const constraint_mixing = 0.01;
 const error_reduction = 0.2;
@@ -31,12 +29,58 @@ const iterations = 5;
 const project_slop = 0.02; // m, depth that the position pass leaves
 const project_iterations = 3;
 
+// a solve's working room: rows and patches for its contacts, ghost states for its bodies. Made once by its owner
+pub const Scratch = struct {
+    rows: []Row,
+    patches: []Patch,
+    project_rows: []Row,
+    moved: []body_model.State,
+    ghosts: []Body,
+
+    pub fn init(allocator: std.mem.Allocator, contacts: usize, bodies: usize) !Scratch {
+        const rows = try allocator.alloc(Row, contacts);
+        errdefer allocator.free(rows);
+        const patches = try allocator.alloc(Patch, contacts);
+        errdefer allocator.free(patches);
+        const project_rows = try allocator.alloc(Row, contacts);
+        errdefer allocator.free(project_rows);
+        const moved = try allocator.alloc(body_model.State, bodies);
+        errdefer allocator.free(moved);
+        return .{ .rows = rows, .patches = patches, .project_rows = project_rows, .moved = moved, .ghosts = try allocator.alloc(Body, bodies) };
+    }
+
+    pub fn deinit(scratch: Scratch, allocator: std.mem.Allocator) void {
+        allocator.free(scratch.rows);
+        allocator.free(scratch.patches);
+        allocator.free(scratch.project_rows);
+        allocator.free(scratch.moved);
+        allocator.free(scratch.ghosts);
+    }
+};
+
+// working room on the stack, for a small solve
+pub fn FixedScratch(comptime contacts: usize, comptime bodies: usize) type {
+    return struct {
+        rows: [contacts]Row = undefined,
+        patches: [contacts]Patch = undefined,
+        project_rows: [contacts]Row = undefined,
+        moved: [bodies]body_model.State = undefined,
+        ghosts: [bodies]Body = undefined,
+
+        pub fn scratch(fixed: *@This()) Scratch {
+            return .{ .rows = &fixed.rows, .patches = &fixed.patches, .project_rows = &fixed.project_rows, .moved = &fixed.moved, .ghosts = &fixed.ghosts };
+        }
+    };
+}
+
 // a soft normal row per contact, then one friction patch per run of pairs with the same two bodies, bound by the
-// friction times the patch's normal sum. Then the position pass. The hits go in out, in pair order
-pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits]Hit) []Hit {
+// friction times the patch's normal sum. Then the position pass. The hits go in out, in pair order, up to its length.
+// scratch holds at least the pairs and the bodies
+pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, scratch: Scratch, out: []Hit) []Hit {
+    std.debug.assert(pairs.len <= scratch.rows.len and bodies.len <= scratch.ghosts.len);
     if (pairs.len == 0) return out[0..0];
-    var rows: [contact.max_contacts]Row = undefined;
-    var patches: [contact.max_contacts]Patch = undefined;
+    const rows = scratch.rows;
+    const patches = scratch.patches;
     var patch_count: usize = 0;
     for (pairs, rows[0..pairs.len], 0..) |pair, *row, pair_index| {
         const first = bodies[pair.first];
@@ -66,14 +110,14 @@ pub fn solve(bodies: []const Body, pairs: []const Pair, dt: f32, out: *[max_hits
         }
         for (&patch.rows) |*row| row.relax(bodies, -patch.friction * pressed, patch.friction * pressed);
     };
-    project(bodies, pairs);
+    project(bodies, pairs, scratch);
     var count: usize = 0;
     for (patches[0..patch_count]) |patch| {
         var impulse: f32 = 0;
         for (rows[patch.from..patch.to]) |row| impulse += row.sum;
-        if (impulse <= 0) continue;
+        if (impulse <= 0 or count == out.len) continue;
         const pair = pairs[patch.from];
-        out[count] = .{ .first = pair.first, .second = pair.second, .impulse = impulse, .speed = patch.speed };
+        out[count] = .{ .first = pair.first, .second = pair.second, .impulse = impulse, .speed = patch.speed, .point = patch.point, .normal = patch.normal };
         count += 1;
     }
     return out[0..count];
@@ -136,7 +180,9 @@ const Patch = struct {
     from: usize,
     to: usize,
     rows: [3]Row = undefined,
-    speed: f32 = 0, // m/s, closing at the mean point along the mean normal
+    point: V3 = splat(0), // the contacts' mean
+    normal: V3 = splat(0), // the contacts' mean, the way out for first
+    speed: f32 = 0, // m/s, closing at point along normal
     friction: f32 = 0,
 
     fn place(patch: *Patch, pairs: []const Pair, bodies: []const Body) void {
@@ -156,6 +202,8 @@ const Patch = struct {
         const pair = own[0];
         const first = bodies[pair.first];
         const second = bodies[pair.second];
+        patch.point = point;
+        patch.normal = normal;
         patch.speed = dot(normal, body_model.pointVelocity(second.state.*, point) - body_model.pointVelocity(first.state.*, point));
         patch.friction = if (first.kind == .car and second.kind == .car) pair_friction else @sqrt(first.hull.friction * second.hull.friction);
         patch.rows = .{ .twist(pair, normal), .at(pair, bodies, point, slide), .at(pair, bodies, point, cross(slide, normal)) };
@@ -167,8 +215,8 @@ fn inverseInertia(body: Body, vector: V3) V3 {
 }
 
 // depth past the position slop goes in one step, shared by the inverse masses; the poses move, the velocities do not
-fn project(bodies: []const Body, pairs: []const Pair) void {
-    var rows: [contact.max_contacts]Row = undefined;
+fn project(bodies: []const Body, pairs: []const Pair, scratch: Scratch) void {
+    const rows = scratch.project_rows;
     var deep = false;
     for (pairs, rows[0..pairs.len]) |pair, *row| {
         row.* = .at(pair, bodies, pair.contact.point, pair.contact.normal);
@@ -176,8 +224,8 @@ fn project(bodies: []const Body, pairs: []const Pair) void {
         deep = deep or pair.contact.depth >= project_slop;
     }
     if (!deep) return;
-    var moved: [contact.max_bodies]body_model.State = undefined;
-    var ghosts: [contact.max_bodies]Body = undefined;
+    const moved = scratch.moved;
+    const ghosts = scratch.ghosts;
     for (bodies, moved[0..bodies.len], ghosts[0..bodies.len]) |body, *moved_state, *ghost| {
         moved_state.* = body.state.*;
         moved_state.velocity = splat(0);

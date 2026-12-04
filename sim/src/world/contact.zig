@@ -37,8 +37,24 @@ pub const Body = struct {
     }
 };
 
-// (hole collision-kinds :tags world :sev missing-system) every pair of kinds collides; no table of which kinds meet (car-car off for an RBR rally, on for D3 modes)
-pub const Kind = enum { car, free, level };
+pub const Kind = enum(u32) { car, free, level };
+
+// which kinds of body collide: a match's setting, as car on car off for an RBR rally and on for D3 modes. All meet
+// until set
+pub const Meets = struct {
+    table: [kind_count][kind_count]bool = @splat(@splat(true)),
+
+    const kind_count = std.enums.values(Kind).len;
+
+    pub fn set(meets: *Meets, first: Kind, second: Kind, meet: bool) void {
+        meets.table[@intFromEnum(first)][@intFromEnum(second)] = meet;
+        meets.table[@intFromEnum(second)][@intFromEnum(first)] = meet;
+    }
+
+    fn between(meets: Meets, first: Kind, second: Kind) bool {
+        return meets.table[@intFromEnum(first)][@intFromEnum(second)];
+    }
+};
 
 // the level as a body: no mass, at the world frame and still; its pieces are its track's triangles
 pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = 0.55, .softness = std.math.inf(f32) }; // friction: the track material [measured], as chassis
@@ -50,9 +66,8 @@ pub fn levelBody(state: *body_model.State) Body {
 
 pub const Pair = struct { first: u16, second: u16, contact: chassis.Contact }; // first < second; contact.normal: the way out for first; depth < 0: a gap
 
-pub const max_bodies = 40; // in one solve: a world's slots, its loose bodies and the level
 pub const per_pair = 8; // contacts a piece keeps on a body
-pub const max_contacts = 256; // a solve's; when full, a collide keeps the ones it found first
+pub const max_contacts = 256; // a small solve's (one car, a few cars); when full, a collide keeps the ones it found first
 
 pub const max_corners = 1024; // all pieces of a hull
 const merge = 0.05; // m, a contact this close to a kept one of its piece merges into it, the deeper stays
@@ -61,15 +76,15 @@ const max_faces = 4096;
 const face_normal_cos = 0.7; // a contact this close to a face normal takes it, as chassis
 
 // pairs a < b whose pieces the next step can bring within both margins (look-ahead contacts); a pair that neither
-// body can move is no pair
-pub fn collide(bodies: []const Body, out: []Pair, dt: f32) []Pair {
+// body can move, or whose kinds do not meet, is no pair
+pub fn collide(bodies: []const Body, meets: Meets, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var world_a: [max_corners]V3 = undefined;
     var world_b: [max_corners]V3 = undefined;
     for (bodies, 0..) |body_a, index_a| {
         const all_a = place(body_a, &world_a);
         for (bodies[index_a + 1 ..], index_a + 1..) |body_b, index_b| {
-            if (!body_a.movable() and !body_b.movable()) continue;
+            if (!body_a.movable() and !body_b.movable() or !meets.between(body_a.kind, body_b.kind)) continue;
             count = collidePair(body_a, all_a, @intCast(index_a), body_b, place(body_b, &world_b), @intCast(index_b), out, count, dt);
         }
     }
@@ -102,13 +117,13 @@ fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_
 
 // each movable body of bodies[0..level] against the track of bodies[level]: the same routine as a pair, the level's
 // pieces the triangles near the body
-pub fn collideLevel(bodies: []const Body, level: u16, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
+pub fn collideLevel(bodies: []const Body, level: u16, meets: Meets, track: *const mesh.Mesh, out: []Pair, dt: f32) []Pair {
     var count: usize = 0;
     var world: [max_corners]V3 = undefined;
     var buffer: [max_faces]u32 = undefined;
     const ground = bodies[level];
     for (bodies[0..level], 0..) |body, body_index| {
-        if (!body.movable()) continue;
+        if (!body.movable() or !meets.between(body.kind, ground.kind)) continue;
         const all = place(body, &world);
         const closing: Closing = .between(body, all, ground, &.{});
         const bound = body.hull.margin + ground.hull.margin + @min(closing.bound() * dt, max_ahead);

@@ -8,7 +8,8 @@ const data = @import("data");
 const sim = root.sim;
 const exports = root.exports;
 const World = root.world.World;
-const max_slots = root.world.max_slots;
+const max_slots = 16; // the tests' worlds
+const max_snapshot_size = max_slots * root.world.max_slot_size;
 const pack = root.pack;
 const mesh = root.mesh;
 const dt = sim.d3_dt;
@@ -77,7 +78,7 @@ fn stateBytes(world: *const World, slot: usize) [sim.d3_snapshot_size]u8 {
 
 // a car's step in the world is its Sim's step until it meets another body; then the world solves the pair
 test "the world runs the same bits as one Sim per car until they crash, and reports the crash" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try twoCars(&world);
     var sims: [2]sim.Sim = .{ .{}, .{} };
@@ -104,12 +105,86 @@ test "the world runs the same bits as one Sim per car until they crash, and repo
     try expect(world.hits[0].first == taken[0] and world.hits[0].second == taken[1]);
 }
 
+test "with car on car off, crashing cars pass through each other: each runs its Sim's bits throughout" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try twoCars(&world);
+    try expect(exports.world_set_kinds_meet(&world, @intFromEnum(root.contact.Kind.car), @intFromEnum(root.contact.Kind.car), false));
+    var sims: [2]sim.Sim = .{ .{}, .{} };
+    defer for (&sims) |*one| one.level.deinit();
+    for (&sims, poses) |*one, pose| {
+        try one.level.setTrack(try level());
+        one.game.d3.body = sim.fromAbi(pose);
+        root.force.rest(one.car, &one.game.d3);
+    }
+    var passed = false;
+    for (0..steps) |step| {
+        const all = inputs(step);
+        world.step(&all, dt);
+        try expect(world.hit_count == 0);
+        for (&sims, taken, 0..) |*one, slot, car| {
+            try expect(sim.sim_step(one, &input(step, car), dt));
+            var expected: [sim.d3_snapshot_size]u8 = undefined;
+            try expect(sim.sim_snapshot(one, &expected, (&expected).len));
+            try expect(std.mem.eql(u8, &expected, &stateBytes(&world, slot)));
+        }
+        passed = passed or world.slots[taken[0]].d3.state.body.position[1] < world.slots[taken[1]].d3.state.body.position[1];
+    }
+    try expect(passed);
+}
+
+test "the C ABI refuses a kind out of range and a null world" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try expect(!exports.world_set_kinds_meet(null, 0, 0, false));
+    try expect(!exports.world_set_kinds_meet(&world, 3, 0, false));
+    try expect(!exports.world_set_kinds_meet(&world, 0, 3, false));
+    try expect(world.meets.table[0][0]);
+}
+
+test "a world of 64 slots, as RBR's: 64 bodies dropped in a row all rest on the track, and a restore runs the same" {
+    const world = exports.world_create(64) orelse return error.OutOfMemory;
+    defer exports.world_destroy(world);
+    var count: u32 = undefined;
+    try expect(exports.world_slots(world, &count) and count == 64);
+    try world.level.setTrack(try level());
+    for (0..64) |slot| try expect(exports.world_add_body(world, @intCast(slot), &box, &boxAt(@as(f32, @floatFromInt(slot % 8)) * 2 - 7, @as(f32, @floatFromInt(slot / 8)) * 2 - 7, 1)));
+    const none: [64]sim.Input = @splat(.{});
+    for (0..60) |_| try expect(exports.world_step(world, &none, none.len, dt));
+    var size: u32 = undefined;
+    try expect(exports.world_snapshot_size(world, &size));
+    var saved: [64 * root.world.max_slot_size]u8 = undefined;
+    try expect(exports.world_snapshot(world, &saved, size));
+    var first: u64 = undefined;
+    for (0..20) |_| try expect(exports.world_step(world, &none, none.len, dt));
+    try expect(exports.world_hash(world, &first));
+    try expect(exports.world_restore(world, &saved, size));
+    for (0..20) |_| try expect(exports.world_step(world, &none, none.len, dt));
+    var again: u64 = undefined;
+    try expect(exports.world_hash(world, &again) and again == first);
+    for (0..64) |slot| {
+        var state: sim.State = undefined;
+        try expect(exports.world_get_state(world, @intCast(slot), &state));
+        try expectRestsAt(state, box_rest);
+    }
+}
+
+test "world_create refuses no slots and more than the most, and world_slots a null world" {
+    try expect(exports.world_create(0) == null);
+    try expect(exports.world_create(root.world.max_slot_count + 1) == null);
+    var count: u32 = undefined;
+    try expect(!exports.world_slots(null, &count));
+    const world = exports.world_create(1) orelse return error.OutOfMemory;
+    defer exports.world_destroy(world);
+    try expect(!exports.world_slots(world, null));
+}
+
 // a snapshot after 30 steps, the hashes of a run from there, then the same hashes again from the snapshot
 fn expectRestoredRunsSame(world: *World, inputs_of: *const fn (usize) [max_slots]sim.Input, step_dt: f32) !void {
     for (0..30) |step| world.step(&inputs_of(step), step_dt);
     var size: u32 = undefined;
     try expect(exports.world_snapshot_size(world, &size));
-    var saved: [root.world.max_snapshot_size]u8 = undefined;
+    var saved: [max_snapshot_size]u8 = undefined;
     try expect(exports.world_snapshot(world, &saved, size));
     var first: [steps]u64 = undefined;
     for (&first, 30..) |*hash, step| {
@@ -126,7 +201,7 @@ fn expectRestoredRunsSame(world: *World, inputs_of: *const fn (usize) [max_slots
 }
 
 test "a restored world runs the same bits, through a crash" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try twoCars(&world);
     try expectRestoredRunsSame(&world, inputs, dt);
@@ -167,7 +242,7 @@ fn distance(first: [3]f32, second: [3]f32) f32 {
 }
 
 test "a DR1 car in the world runs the same bits as in its own Sim, and stays out of the car pairs" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try mixedCars(&world);
     var hatch: sim.Sim = .{};
@@ -206,14 +281,14 @@ test "a DR1 car in the world runs the same bits as in its own Sim, and stays out
 }
 
 test "a restored world with a DR1 car runs the same bits" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try mixedCars(&world);
     try expectRestoredRunsSame(&world, mixedInputs, sim.dr1_dt);
 }
 
 test "a DR1 car added before the level fits to it, sea level and materials, when the level comes" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try expect(exports.world_add_dr1_car(&world, 0, coupe_path, materials_path, &mixed_poses[1]));
     const before = world.hash();
@@ -233,11 +308,11 @@ test "a DR1 car added before the level fits to it, sea level and materials, when
 }
 
 test "a restore needs the same slots taken and the same size, and changes nothing when refused" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try twoCars(&world);
     const size = world.snapshotSize();
-    var saved: [root.world.max_snapshot_size]u8 = undefined;
+    var saved: [max_snapshot_size]u8 = undefined;
     world.snapshot(saved[0..size]);
     world.step(&inputs(0), dt);
     const moved = world.hash();
@@ -275,7 +350,7 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
     try expect(!exports.world_hash(null, &hash));
     exports.world_destroy(null);
 
-    const world = exports.world_create() orelse return error.OutOfMemory;
+    const world = exports.world_create(max_slots) orelse return error.OutOfMemory;
     defer exports.world_destroy(world);
     try expect(!exports.world_load_track(world, null, "b"));
     try expect(!exports.world_load_track(world, "no/such/track.jpk", "no/such/materials.zon"));
@@ -309,6 +384,11 @@ test "the C ABI refuses null pointers, slots out of range, taken or open slots a
     try expect(!exports.world_hits(world, null, 4, &number));
     try expect(!exports.world_hits(world, &hits, 4, null));
     try expect(exports.world_hits(world, &hits, 4, &number) and number == 0);
+    var level_hits: [4]root.world.LevelHit = undefined;
+    try expect(!exports.world_level_hits(null, &level_hits, level_hits.len, &number));
+    try expect(!exports.world_level_hits(world, null, 4, &number));
+    try expect(!exports.world_level_hits(world, &level_hits, 4, null));
+    try expect(exports.world_level_hits(world, &level_hits, 4, &number) and number == 0);
 }
 
 // free bodies: a made-up box the size of a hay bale, 0.5 x 0.4 x 0.9 m with its margin
@@ -331,7 +411,7 @@ fn expectRestsAt(state: sim.State, height: f32) !void {
 }
 
 test "a free body dropped on the track comes to rest on it, and a loose one slid into another pushes it" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try world.level.setTrack(try level());
     try expect(exports.world_add_body(&world, 2, &box, &boxAt(0, 0, 1)));
@@ -357,8 +437,30 @@ test "a free body dropped on the track comes to rest on it, and a loose one slid
     try expect(slid.position[0] < state.position[0] - 0.4); // not through it
 }
 
+test "a body dropped on the track: a level hit names its slot, under it, pushing up" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_body(&world, 2, &box, &boxAt(1, -3, 1)));
+    const none: [max_slots]sim.Input = @splat(.{});
+    var landed = false;
+    for (0..40) |_| {
+        try expect(exports.world_step(&world, &none, max_slots, dt));
+        var hits: [max_slots]root.world.LevelHit = undefined;
+        var count: u32 = undefined;
+        try expect(exports.world_level_hits(&world, &hits, hits.len, &count));
+        for (hits[0..count]) |hit| {
+            landed = true;
+            try expect(hit.slot == 2 and hit.impulse > 0);
+            try expect(hit.normal[2] > 0.99);
+            try expect(@abs(hit.point[0] - 1) < 0.3 and @abs(hit.point[1] + 3) < 0.3 and @abs(hit.point[2]) < 0.05);
+        }
+    }
+    try expect(landed);
+}
+
 test "a free body dropped on another rests on it: solid on solid, loose on solid, loose on loose" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
     try world.level.setTrack(try level());
     const stacked = box_rest + 0.4; // two halves of a core, two margins
@@ -412,9 +514,9 @@ fn solidBox(world: *World) bool {
 }
 
 test "a loose body never changes a car's bits, and the car pushes it" {
-    var with_box: World = .{};
+    var with_box = try World.init(max_slots);
     defer with_box.deinit();
-    var without: World = .{};
+    var without = try World.init(max_slots);
     defer without.deinit();
     try intoBox(&with_box, &without, looseBox);
     for (0..100) |step| {
@@ -430,15 +532,20 @@ test "a loose body never changes a car's bits, and the car pushes it" {
 }
 
 test "a solid body pushes back on the car, and the hit names its slot" {
-    var with_box: World = .{};
+    var with_box = try World.init(max_slots);
     defer with_box.deinit();
-    var without: World = .{};
+    var without = try World.init(max_slots);
     defer without.deinit();
     try intoBox(&with_box, &without, solidBox);
     var hit = false;
     for (0..100) |step| {
         for ([2]*World{ &with_box, &without }) |world| world.step(&straight(step), dt);
-        for (with_box.hits[0..with_box.hit_count]) |each| hit = hit or (each.first == 0 and each.second == 1);
+        for (with_box.hits[0..with_box.hit_count]) |each| {
+            if (each.first != 0 or each.second != 1 or hit) continue;
+            hit = true; // the first: the car, driving along -y, pushed back at a point ahead of it
+            try expect(each.normal[1] > 0.9);
+            try expect(each.point[1] < with_box.slots[0].d3.state.body.position[1]);
+        }
     }
     try expect(hit);
     try expect(!std.mem.eql(u8, &stateBytes(&with_box, 0), &stateBytes(&without, 0)));
@@ -448,9 +555,9 @@ test "a solid body pushes back on the car, and the hit names its slot" {
 }
 
 test "a restored world runs the same bits with a solid body; a loose one stays out of the snapshot" {
-    var world: World = .{};
+    var world = try World.init(max_slots);
     defer world.deinit();
-    var unused: World = .{};
+    var unused = try World.init(max_slots);
     defer unused.deinit();
     try intoBox(&world, &unused, solidBox);
     try expectRestoredRunsSame(&world, straight, dt);
@@ -458,7 +565,7 @@ test "a restored world runs the same bits with a solid body; a loose one stays o
     const size = world.snapshotSize();
     try expect(looseBox(&world));
     try expect(world.snapshotSize() == size);
-    var saved: [root.world.max_snapshot_size]u8 = undefined;
+    var saved: [max_snapshot_size]u8 = undefined;
     world.snapshot(saved[0..size]);
     const hash = world.hash();
     for (0..10) |_| world.stepLoose(dt);
@@ -472,7 +579,7 @@ test "a restored world runs the same bits with a solid body; a loose one stays o
 }
 
 test "the C ABI refuses a free body it cannot step, and places it can't take" {
-    const world = exports.world_create() orelse return error.OutOfMemory;
+    const world = exports.world_create(max_slots) orelse return error.OutOfMemory;
     defer exports.world_destroy(world);
     var state: sim.State = undefined;
     const pose = boxAt(0, 0, 1);
@@ -562,11 +669,12 @@ fn flyInto(into: Into) !root.body.State {
         box_state = root.body.advance(box_state, dt);
         var found: [root.contact.max_contacts]root.contact.Pair = undefined;
         const pairs = switch (into) {
-            .wall => root.contact.collideLevel(&bodies, 1, &wall, &found, dt),
-            .fixed_box, .heavy_box => root.contact.collide(&bodies, &found, dt),
+            .wall => root.contact.collideLevel(&bodies, 1, .{}, &wall, &found, dt),
+            .fixed_box, .heavy_box => root.contact.collide(&bodies, .{}, &found, dt),
         };
-        var hits: [root.solver.max_hits]root.Hit = undefined;
-        _ = root.solver.solve(&bodies, pairs, dt, &hits);
+        var hits: [1]root.Hit = undefined;
+        var fixed: root.solver.FixedScratch(root.contact.max_contacts, bodies.len) = .{};
+        _ = root.solver.solve(&bodies, pairs, dt, fixed.scratch(), &hits);
     }
     return car_state;
 }

@@ -11,13 +11,18 @@ const solver = @import("solver.zig");
 const world_model = @import("world.zig");
 
 const World = world_model.World;
-const max_slots = world_model.max_slots;
 const max_loose = world_model.max_loose;
 const allocator = sim_model.allocator;
 
-pub export fn world_create() ?*World {
+// a world of slot_count open slots, its own count: 16 for D3, 64 for RBR. null: 0 or past world max_slot_count, or no
+// memory
+pub export fn world_create(slot_count: u32) ?*World {
+    if (slot_count == 0 or slot_count > world_model.max_slot_count) return null;
     const world = allocator.create(World) catch return null;
-    world.* = .{};
+    world.* = World.init(slot_count) catch {
+        allocator.destroy(world);
+        return null;
+    };
     return world;
 }
 
@@ -27,8 +32,11 @@ pub export fn world_destroy(world: ?*World) void {
     allocator.destroy(target);
 }
 
-pub export fn world_slots() u32 {
-    return max_slots;
+pub export fn world_slots(world: ?*const World, count: ?*u32) bool {
+    const target = world orelse return false;
+    const written = count orelse return false;
+    written.* = @intCast(target.slots.len);
+    return true;
 }
 
 pub export fn world_loose_places() u32 {
@@ -92,7 +100,7 @@ fn copyBody(given: FreeBody, arena: std.mem.Allocator) !world_model.FreeBody {
 // a solid body at the pose, in an open slot: it pushes the cars and is in the snapshot
 pub export fn world_add_body(world: ?*World, slot: u32, body: ?*const FreeBody, pose: ?*const sim_model.State) bool {
     const target = world orelse return false;
-    if (slot >= max_slots or target.slots[slot] != .open) return false;
+    if (slot >= target.slots.len or target.slots[slot] != .open) return false;
     target.addFree(slot, placeFree(body, pose) orelse return false);
     return true;
 }
@@ -127,7 +135,7 @@ pub export fn world_add_d3_car(world: ?*World, slot: u32, car_path: ?[*:0]const 
     const target = world orelse return false;
     const path = car_path orelse return false;
     const start = pose orelse return false;
-    if (slot >= max_slots or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
+    if (slot >= target.slots.len or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     const car = zon.load(Car, allocator, files.allocator(), std.mem.span(path)) catch {
         files.deinit();
@@ -144,7 +152,7 @@ pub export fn world_add_dr1_car(world: ?*World, slot: u32, car_path: ?[*:0]const
     const car_file = car_path orelse return false;
     const materials_file = materials_path orelse return false;
     const start = pose orelse return false;
-    if (slot >= max_slots or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
+    if (slot >= target.slots.len or target.slots[slot] != .open or !sim_model.validState(start.*)) return false;
     var files: std.heap.ArenaAllocator = .init(allocator);
     addDr1(target, slot, &files, car_file, materials_file, start.*) catch {
         files.deinit();
@@ -162,7 +170,7 @@ fn addDr1(world: *World, slot: u32, files: *std.heap.ArenaAllocator, car_path: [
 // false: an open slot
 pub export fn world_remove(world: ?*World, slot: u32) bool {
     const target = world orelse return false;
-    if (slot >= max_slots or target.slots[slot] == .open) return false;
+    if (slot >= target.slots.len or target.slots[slot] == .open) return false;
     target.remove(slot);
     return true;
 }
@@ -172,12 +180,12 @@ pub export fn world_remove(world: ?*World, slot: u32) bool {
 pub export fn world_step(world: ?*World, inputs: ?[*]const sim_model.Input, count: u32, dt: f32) bool {
     const target = world orelse return false;
     const list = inputs orelse return false;
-    if (count != max_slots or !sim_model.validDt(dt)) return false;
-    for (target.slots, list[0..max_slots]) |slot, input| switch (slot) {
+    if (count != target.slots.len or !sim_model.validDt(dt)) return false;
+    for (target.slots, list[0..count]) |slot, input| switch (slot) {
         .open, .free => {},
         .d3, .dr1 => if (!sim_model.validInput(input)) return false,
     };
-    target.step(list[0..max_slots], dt);
+    target.step(list[0..count], dt);
     return true;
 }
 
@@ -192,7 +200,7 @@ pub export fn world_step_loose(world: ?*World, dt: f32) bool {
 pub export fn world_get_state(world: ?*const World, slot: u32, out: ?*sim_model.State) bool {
     const target = world orelse return false;
     const result = out orelse return false;
-    if (slot >= max_slots) return false;
+    if (slot >= target.slots.len) return false;
     switch (target.slots[slot]) {
         .open => return false,
         .d3 => |d3| result.* = sim_model.toAbi(d3.state.body),
@@ -218,6 +226,27 @@ pub export fn world_hits(world: ?*const World, out: ?[*]solver.Hit, limit: u32, 
     const written = count orelse return false;
     const taken = @min(target.hit_count, limit);
     @memcpy(list[0..taken], target.hits[0..taken]);
+    written.* = @intCast(taken);
+    return true;
+}
+
+// whether bodies of two kinds collide (contact.Kind: 0 car, 1 free body, 2 the level); a match's setting, before
+// its first step. false: a null world or a kind out of range
+pub export fn world_set_kinds_meet(world: ?*World, first: u32, second: u32, meet: bool) bool {
+    const target = world orelse return false;
+    const first_kind = std.enums.fromInt(contact.Kind, first) orelse return false;
+    const second_kind = std.enums.fromInt(contact.Kind, second) orelse return false;
+    target.meets.set(first_kind, second_kind, meet);
+    return true;
+}
+
+// the slots the last step pushed off the level, at most limit, and how many in count
+pub export fn world_level_hits(world: ?*const World, out: ?[*]world_model.LevelHit, limit: u32, count: ?*u32) bool {
+    const target = world orelse return false;
+    const list = out orelse return false;
+    const written = count orelse return false;
+    const taken = @min(target.level_hit_count, limit);
+    @memcpy(list[0..taken], target.level_hits[0..taken]);
     written.* = @intCast(taken);
     return true;
 }

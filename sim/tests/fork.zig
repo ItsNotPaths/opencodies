@@ -31,7 +31,7 @@ fn car(state: *body.State) contact.Body {
 fn collide(state_a: body.State, state_b: body.State, out: []contact.Pair) []contact.Pair {
     var copy_a = state_a;
     var copy_b = state_b;
-    return contact.collide(&.{ car(&copy_a), car(&copy_b) }, out, dt);
+    return contact.collide(&.{ car(&copy_a), car(&copy_b) }, .{}, out, dt);
 }
 
 // every contact: pair 0-1, normal n, depth about d
@@ -88,11 +88,12 @@ fn run(state_a: body.State, state_b: body.State, steps: usize) Run {
         result.second = body.advance(result.second, dt);
         const list = [_]contact.Body{ car(&result.first), car(&result.second) };
         var out: [contact.max_contacts]contact.Pair = undefined;
-        const pairs = contact.collide(&list, &out, dt);
+        const pairs = contact.collide(&list, .{}, &out, dt);
         if (pairs.len > 0 and result.contact_step == null) result.contact_step = step;
         if (pairs.len == 0 and result.contact_step != null and result.apart_step == null) result.apart_step = step;
-        var hits: [solver.max_hits]solver.Hit = undefined;
-        _ = solver.solve(&list, pairs, dt, &hits);
+        var hits: [fork.exports.max_hits]solver.Hit = undefined;
+        var fixed: solver.FixedScratch(contact.max_contacts, 2) = .{};
+        _ = solver.solve(&list, pairs, dt, fixed.scratch(), &hits);
     }
     return result;
 }
@@ -111,7 +112,7 @@ fn together(sim_a: *sim.Sim, sim_b: *sim.Sim, input: sim.Input, steps: usize) !f
         try expect(sim.sim_step(sim_b, &.{}, dt));
         try expect(fork.exports.sim_collide_cars(&[_]?*sim.Sim{ sim_a, sim_b }, 2, dt));
         var out: [contact.max_contacts]contact.Pair = undefined;
-        for (contact.collide(&.{ car(&sim_a.game.d3.body), car(&sim_b.game.d3.body) }, &out, dt)) |pair| worst = @max(worst, pair.contact.depth);
+        for (contact.collide(&.{ car(&sim_a.game.d3.body), car(&sim_b.game.d3.body) }, .{}, &out, dt)) |pair| worst = @max(worst, pair.contact.depth);
     }
     return worst;
 }
@@ -173,7 +174,7 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) !Crash {
         try expect(fork.exports.sim_collide_cars(&[_]?*sim.Sim{ sim_a, sim_b }, 2, dt));
         result.overlap = @max(result.overlap, overlap(body_a, body_b));
         var out: [contact.max_contacts]contact.Pair = undefined;
-        const touching = contact.collide(&.{ car(body_a), car(body_b) }, &out, 0).len > 0;
+        const touching = contact.collide(&.{ car(body_a), car(body_b) }, .{}, &out, 0).len > 0;
         result.low = @min(result.low, body_a.position[2], body_b.position[2]);
         result.passed = result.passed or fork.vec.dot(body_b.position - body_a.position, line) < 0;
         if (touching and result.turns == null) result.turns = .{ body_a.angular_velocity[2], body_b.angular_velocity[2] };
@@ -185,7 +186,7 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) !Crash {
 fn overlap(state_a: *body.State, state_b: *body.State) f32 {
     var out: [contact.max_contacts]contact.Pair = undefined;
     var deepest_core: f32 = 0;
-    for (contact.collide(&.{ car(state_a), car(state_b) }, &out, 0)) |pair| deepest_core = @max(deepest_core, pair.contact.depth - range);
+    for (contact.collide(&.{ car(state_a), car(state_b) }, .{}, &out, 0)) |pair| deepest_core = @max(deepest_core, pair.contact.depth - range);
     return deepest_core;
 }
 
@@ -227,7 +228,7 @@ fn expectSafe(result: Crash, no_pass: bool) !void {
     if (no_pass) try expect(!result.passed);
 }
 
-const Hits = struct { each: [hit_steps][solver.max_hits]solver.Hit = undefined, counts: [hit_steps]u32 = undefined };
+const Hits = struct { each: [hit_steps][fork.exports.max_hits]solver.Hit = undefined, counts: [hit_steps]u32 = undefined };
 const hit_steps = 25;
 
 // the hits of each sim_collide_cars, all cars coasting in neutral
@@ -236,7 +237,7 @@ fn hitsOver(sims: []const ?*sim.Sim) !Hits {
     for (&hits.each, &hits.counts) |*out, *count| {
         for (sims) |car_sim| try expect(sim.sim_step(car_sim, &.{}, dt));
         try expect(fork.exports.sim_collide_cars(sims.ptr, @intCast(sims.len), dt));
-        try expect(fork.exports.sim_hits(out, solver.max_hits, count));
+        try expect(fork.exports.sim_hits(out, fork.exports.max_hits, count));
     }
     return hits;
 }
@@ -245,7 +246,7 @@ test "head on at 36 km/h each: one hit per step, a large impulse in the contact 
     var sim_a = try launch(0, 0, ahead, 36);
     var sim_b = try launch(0, -12, back, 36);
     const hits = try hitsOver(&.{ &sim_a, &sim_b });
-    var peak: solver.Hit = .{ .first = 0, .second = 0, .impulse = 0, .speed = 0 };
+    var peak: solver.Hit = .{ .first = 0, .second = 0, .impulse = 0, .speed = 0, .point = @splat(0), .normal = @splat(0) };
     for (hits.each, hits.counts) |step_hits, hit_count| {
         try expect(hit_count <= 1);
         if (hit_count == 1) {
@@ -292,7 +293,8 @@ test "contacts whose normals cancel leave both cars finite" {
         .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, -0.5, 0 }, .normal = .{ -1, 0, 0 }, .depth = 0.02 } },
         .{ .first = 0, .second = 1, .contact = .{ .point = .{ 0.75, 0.5, 0 }, .normal = .{ 1, 0, 0 }, .depth = 0.02 } },
     };
-    var hits: [solver.max_hits]solver.Hit = undefined;
-    _ = solver.solve(&list, &pairs, dt, &hits);
+    var hits: [fork.exports.max_hits]solver.Hit = undefined;
+    var fixed: solver.FixedScratch(contact.max_contacts, 2) = .{};
+    _ = solver.solve(&list, &pairs, dt, fixed.scratch(), &hits);
     for ([_]body.State{ state_a, state_b }) |state| for ([_]V3{ state.position, state.velocity, state.angular_velocity }) |vector| try expect(std.math.isFinite(@reduce(.Add, vector)));
 }

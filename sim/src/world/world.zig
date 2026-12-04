@@ -22,11 +22,11 @@ const solver = @import("solver.zig");
 const allocator = sim_model.allocator;
 const Input = sim_model.Input;
 
-// (hole slot-count :tags world :sev missing-system) one slot count for every sim; RBR wants 64. With it: max_bodies, max_contacts and max_hits
-pub const max_slots = 16; // cars and solid bodies
+pub const max_slot_count = 256; // cars and solid bodies; each world takes its own count, as 16 for D3, 64 for RBR
 // (hole loose-props :tags world :sev missing-system :needs (level-props)) 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
 pub const max_loose = 16;
 const gravity = 9.81; // m/s^2
+const contacts_per_body = 16; // a world's solve holds this many per body it can hold, as the 256 of 16 slots
 
 pub const Slot = union(enum) {
     open,
@@ -34,6 +34,9 @@ pub const Slot = union(enum) {
     dr1: Dr1,
     free: Free, // a solid body
 };
+
+// a slot's body that the last step's solve pushed off the level: as solver.Hit, the normal the way out for the body
+pub const LevelHit = extern struct { slot: u32, impulse: f32, speed: f32, point: [3]f32, normal: [3]f32 };
 
 // a body with no vehicle: gravity, the track, the other bodies
 pub const FreeBody = struct {
@@ -84,8 +87,7 @@ const Kind = std.meta.Tag(Slot);
 const d3_size = pack.packedSize(force.State);
 const dr1_size = pack.packedSize(dr1_car.State);
 const free_size = pack.packedSize(body_model.State);
-const max_slot_size: u32 = 1 + @max(d3_size, dr1_size, free_size); // its kind, then its state
-pub const max_snapshot_size: u32 = max_slots * max_slot_size;
+pub const max_slot_size: u32 = 1 + @max(d3_size, dr1_size, free_size); // its kind, then its state
 
 fn stateSize(slot: Slot) u32 {
     return switch (slot) {
@@ -98,10 +100,10 @@ fn stateSize(slot: Slot) u32 {
 
 // the contacts of bodies[0..level] and of the level, bodies[level]: the track's first, so a stack settles from the
 // ground up, then the bodies' with each other
-fn collideAll(world_level: *Level, bodies: []const contact.Body, level: u16, found: []contact.Pair, dt: f32) []contact.Pair {
+fn collideAll(world_level: *Level, meets: contact.Meets, bodies: []const contact.Body, level: u16, found: []contact.Pair, dt: f32) []contact.Pair {
     var count: usize = 0;
-    if (world_level.track) |*track| count = contact.collideLevel(bodies, level, track, found, dt).len;
-    count += contact.collide(bodies[0..level], found[count..], dt).len;
+    if (world_level.track) |*track| count = contact.collideLevel(bodies, level, meets, track, found, dt).len;
+    count += contact.collide(bodies[0..level], meets, found[count..], dt).len;
     return found[0..count];
 }
 
@@ -123,18 +125,55 @@ fn dr1Ground(own: []const Material, level: *const Level) ![]dr1_ground.Material 
     return sim_model.dr1Ground(views);
 }
 
-// (hole level-props :tags world :sev missing-system :needs (slot-count)) no props in the level: a table of rest poses, sleeping ones as statics found through a grid, a contact waking one into a slot, the sleep rule handing the slot back; collide pairs every body with every other
+// (hole level-props :tags world :sev missing-system) no props in the level: a table of rest poses, sleeping ones as statics found through a grid, a contact waking one into a slot, the sleep rule handing the slot back; collide pairs every body with every other
 pub const World = struct {
+    memory: std.heap.ArenaAllocator, // the slots and the room, sized once
     level: Level = .{},
-    slots: [max_slots]Slot = @splat(.open),
+    slots: []Slot,
     loose: [max_loose]?Free = @splat(null), // outside the snapshot
-    hits: [solver.max_hits]solver.Hit = undefined, // of the last step, slot to slot
+    hits: []solver.Hit, // of the last step, slot to slot
     hit_count: usize = 0,
+    level_hits: []LevelHit, // of the last step, one per slot at most
+    level_hit_count: usize = 0,
+    meets: contact.Meets = .{}, // which kinds collide: the match's setting, not in the snapshot
+    room: Room,
+
+    // a solve's working room for every body the world can hold: its slots, its loose places and the level
+    const Room = struct {
+        bodies: []contact.Body,
+        slot_of: []u32,
+        copies: []body_model.State,
+        found: []contact.Pair,
+        hits: []solver.Hit,
+        scratch: solver.Scratch,
+    };
+
+    // slot_count open slots, 1 up to max_slot_count
+    pub fn init(slot_count: usize) !World {
+        std.debug.assert(slot_count > 0 and slot_count <= max_slot_count);
+        var memory: std.heap.ArenaAllocator = .init(allocator);
+        errdefer memory.deinit();
+        const arena = memory.allocator();
+        const bodies = slot_count + max_loose + 1;
+        const contacts = bodies * contacts_per_body;
+        const slots = try arena.alloc(Slot, slot_count);
+        @memset(slots, .open);
+        const room: Room = .{
+            .bodies = try arena.alloc(contact.Body, bodies),
+            .slot_of = try arena.alloc(u32, slot_count),
+            .copies = try arena.alloc(body_model.State, slot_count),
+            .found = try arena.alloc(contact.Pair, contacts),
+            .hits = try arena.alloc(solver.Hit, contacts),
+            .scratch = try .init(arena, contacts, bodies),
+        };
+        return .{ .memory = memory, .slots = slots, .hits = try arena.alloc(solver.Hit, contacts), .level_hits = try arena.alloc(LevelHit, slot_count), .room = room };
+    }
 
     pub fn deinit(world: *World) void {
-        for (0..max_slots) |slot| if (world.slots[slot] != .open) world.remove(slot);
+        for (0..world.slots.len) |slot| if (world.slots[slot] != .open) world.remove(slot);
         for (0..max_loose) |index| if (world.loose[index] != null) world.removeLoose(index);
         world.level.deinit();
+        world.memory.deinit();
     }
 
     // a D3 car at rest at the pose in an open slot; the slot owns files
@@ -176,15 +215,17 @@ pub const World = struct {
 
     // the world takes level, and the DR1 cars fit to it; on an error nothing changed and level stays the caller's
     pub fn setLevel(world: *World, level: Level) !void {
-        var fits: [max_slots][]dr1_ground.Material = @splat(&.{});
+        const fits = try allocator.alloc([]dr1_ground.Material, world.slots.len);
+        defer allocator.free(fits);
+        @memset(fits, &.{});
         errdefer for (fits) |fit| allocator.free(fit);
-        for (world.slots, &fits) |slot, *fit| switch (slot) {
+        for (world.slots, fits) |slot, *fit| switch (slot) {
             .open, .d3, .free => {},
             .dr1 => |dr1| fit.* = try dr1Ground(dr1.materials, &level),
         };
         world.level.deinit();
         world.level = level;
-        for (&world.slots, fits) |*slot, fit| switch (slot.*) {
+        for (world.slots, fits) |*slot, fit| switch (slot.*) {
             .open, .d3, .free => {},
             .dr1 => |*dr1| {
                 allocator.free(dr1.game.track_materials);
@@ -211,15 +252,16 @@ pub const World = struct {
     // each body's own step in slot order (a car's vehicle step, a solid body's fall); then one solve over every
     // contact, the level's and the pairs', so a body held between a wall and another is solved against both; then the
     // solid bodies move. The loose bodies are not stepped: a rollback steps again, they are not in it (stepLoose)
-    pub fn step(world: *World, inputs: *const [max_slots]Input, dt: f32) void {
-        for (&world.slots, inputs) |*slot, input| switch (slot.*) {
+    pub fn step(world: *World, inputs: []const Input, dt: f32) void {
+        std.debug.assert(inputs.len == world.slots.len);
+        for (world.slots, inputs) |*slot, input| switch (slot.*) {
             .open => {},
             .d3 => |*d3| sim_model.stepD3Vehicle(d3.car, &d3.state, &world.level, input, dt),
             .dr1 => |*dr1| if (world.level.track) |*track| dr1.game.step(dr1.car, track, input, dt), // DR1 needs a mesh
             .free => |*free| free.fall(dt),
         };
         world.collideSolid(dt);
-        for (&world.slots) |*slot| switch (slot.*) {
+        for (world.slots) |*slot| switch (slot.*) {
             .open, .d3, .dr1 => {},
             .free => |*free| free.move(dt),
         };
@@ -232,24 +274,30 @@ pub const World = struct {
         for (&world.loose) |*place| if (place.*) |*free| free.move(dt);
     }
 
-    // the slots' bodies against the level and each other; the hits of slot pairs kept
+    // the slots' bodies against the level and each other; their hits kept by slot
     fn collideSolid(world: *World, dt: f32) void {
-        var bodies: [max_slots + 1]contact.Body = undefined;
-        var slot_of: [max_slots]u32 = undefined;
+        const bodies = world.room.bodies;
+        const slot_of = world.room.slot_of;
         var count: usize = 0;
-        for (&world.slots, 0..) |*slot, slot_index| {
+        for (world.slots, 0..) |*slot, slot_index| {
             bodies[count] = pairBody(slot) orelse continue;
             slot_of[count] = @intCast(slot_index);
             count += 1;
         }
         bodies[count] = world.level.body();
-        var found: [contact.max_contacts]contact.Pair = undefined;
-        const pairs = collideAll(&world.level, bodies[0 .. count + 1], @intCast(count), &found, dt);
-        var hits: [solver.max_hits]solver.Hit = undefined;
+        const pairs = collideAll(&world.level, world.meets, bodies[0 .. count + 1], @intCast(count), world.room.found, dt);
         world.hit_count = 0;
-        for (solver.solve(bodies[0 .. count + 1], pairs, dt, &hits)) |hit| {
-            if (hit.second == count) continue; // (hole hit-point) the level has no slot
-            world.hits[world.hit_count] = .{ .first = slot_of[hit.first], .second = slot_of[hit.second], .impulse = hit.impulse, .speed = hit.speed };
+        world.level_hit_count = 0;
+        for (solver.solve(bodies[0 .. count + 1], pairs, dt, world.room.scratch, world.room.hits)) |hit| {
+            if (hit.second == count) {
+                world.level_hits[world.level_hit_count] = .{ .slot = slot_of[hit.first], .impulse = hit.impulse, .speed = hit.speed, .point = hit.point, .normal = hit.normal };
+                world.level_hit_count += 1;
+                continue;
+            }
+            var slot_hit = hit;
+            slot_hit.first = slot_of[hit.first];
+            slot_hit.second = slot_of[hit.second];
+            world.hits[world.hit_count] = slot_hit;
             world.hit_count += 1;
         }
     }
@@ -257,8 +305,8 @@ pub const World = struct {
     // the loose bodies against the level, each other and the solid ones, in one solve. The solid ones are fixed
     // copies: no push reaches them, and nothing here can change their states. Their hits are not kept
     fn collideLoose(world: *World, dt: f32) void {
-        var bodies: [max_loose + max_slots + 1]contact.Body = undefined;
-        var copies: [max_slots]body_model.State = undefined;
+        const bodies = world.room.bodies;
+        const copies = world.room.copies;
         var count: usize = 0;
         for (&world.loose) |*place| if (place.*) |*free| {
             bodies[count] = free.contactBody();
@@ -266,7 +314,7 @@ pub const World = struct {
         };
         const loose_count = count;
         if (loose_count == 0) return;
-        for (&world.slots) |*slot| {
+        for (world.slots) |*slot| {
             var solid = pairBody(slot) orelse continue;
             const copy = &copies[count - loose_count];
             copy.* = solid.state.*;
@@ -275,10 +323,8 @@ pub const World = struct {
             count += 1;
         }
         bodies[count] = world.level.body();
-        var found: [contact.max_contacts]contact.Pair = undefined;
-        const pairs = collideAll(&world.level, bodies[0 .. count + 1], @intCast(count), &found, dt);
-        var hits: [solver.max_hits]solver.Hit = undefined;
-        _ = solver.solve(bodies[0 .. count + 1], pairs, dt, &hits);
+        const pairs = collideAll(&world.level, world.meets, bodies[0 .. count + 1], @intCast(count), world.room.found, dt);
+        _ = solver.solve(bodies[0 .. count + 1], pairs, dt, world.room.scratch, world.room.hits);
     }
 
     pub fn snapshotSize(world: *const World) u32 {
@@ -290,7 +336,7 @@ pub const World = struct {
     // per slot its kind, a byte, then its car's state; out.len: snapshotSize
     pub fn snapshot(world: *const World, out: []u8) void {
         var cursor = out.ptr;
-        for (&world.slots) |*slot| save(slot, &cursor);
+        for (world.slots) |*slot| save(slot, &cursor);
     }
 
     fn save(slot: *const Slot, cursor: *[*]u8) void {
@@ -322,7 +368,7 @@ pub const World = struct {
             at += 1 + stateSize(slot);
         }
         var cursor = source.ptr;
-        for (&world.slots) |*slot| {
+        for (world.slots) |*slot| {
             cursor += 1;
             switch (slot.*) {
                 .open => {},
@@ -338,7 +384,7 @@ pub const World = struct {
     pub fn hash(world: *const World) u64 {
         var hasher: std.hash.Wyhash = .init(0);
         var bytes: [max_slot_size]u8 = undefined;
-        for (&world.slots) |*slot| {
+        for (world.slots) |*slot| {
             var cursor: [*]u8 = &bytes;
             save(slot, &cursor);
             hasher.update(bytes[0 .. 1 + stateSize(slot.*)]);
@@ -349,5 +395,4 @@ pub const World = struct {
 
 comptime {
     std.debug.assert(@backingInt(Kind.open) == 0 and @backingInt(Kind.d3) == 1 and @backingInt(Kind.dr1) == 2 and @backingInt(Kind.free) == 3); // the snapshot's kind bytes
-    std.debug.assert(max_slots + max_loose + 1 <= contact.max_bodies); // and the level
 }
