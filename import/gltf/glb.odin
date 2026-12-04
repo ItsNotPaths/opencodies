@@ -22,6 +22,7 @@ DDS_EXTENSION :: "MSFT_texture_dds"
 VARIANTS_EXTENSION :: "KHR_materials_variants"
 INSTANCING_EXTENSION :: "EXT_mesh_gpu_instancing"
 VISIBILITY_EXTENSION :: "KHR_node_visibility"
+SPECULAR_EXTENSION :: "KHR_materials_specular"
 
 Gltf :: struct {
 	asset:              struct {
@@ -61,6 +62,7 @@ Node :: struct {
 	name:        string `json:",omitempty"`,
 	children:    [dynamic]int `json:",omitempty"`,
 	mesh:        Maybe(int) `json:",omitempty"`,
+	transform:   Maybe([16]f32) `json:"matrix,omitempty"`, // column major; instead of translation, rotation and scale
 	translation: Maybe([3]f32) `json:",omitempty"`,
 	rotation:    Maybe([4]f32) `json:",omitempty"`, // quaternion x y z w
 	scale:       Maybe([3]f32) `json:",omitempty"`,
@@ -89,6 +91,7 @@ Primitive :: struct {
 	indices:    Maybe(int) `json:",omitempty"`,
 	material:   Maybe(int) `json:",omitempty"`,
 	extensions: Maybe(Primitive_Extensions) `json:",omitempty"`,
+	extras:     json.Object `json:",omitempty"`,
 }
 Primitive_Extensions :: struct {
 	variants: Maybe(Variant_Mappings) `json:"KHR_materials_variants,omitempty"`,
@@ -107,13 +110,22 @@ Material :: struct {
 		baseColorTexture: Maybe(Texture_Info) `json:",omitempty"`,
 		metallicFactor:   f32,
 	},
+	occlusionTexture:     Maybe(Texture_Info) `json:",omitempty"`,
 	alphaMode:            Maybe(string) `json:",omitempty"`, // OPAQUE when none, else MASK or BLEND
 	alphaCutoff:          Maybe(f32) `json:",omitempty"`, // 0.5 when none
 	doubleSided:          bool,
+	extensions:           Maybe(Material_Extensions) `json:",omitempty"`,
 	extras:               json.Object `json:",omitempty"`,
 }
+Material_Extensions :: struct {
+	specular: Maybe(Specular) `json:"KHR_materials_specular,omitempty"`,
+}
+Specular :: struct {
+	specularColorTexture: Maybe(Texture_Info) `json:",omitempty"`,
+}
 Texture_Info :: struct {
-	index: int,
+	index:    int,
+	texCoord: int `json:",omitempty"`, // the TEXCOORD_n set; 0 is the default
 }
 // A DDS image comes through MSFT_texture_dds, never as the plain source.
 Texture :: struct {

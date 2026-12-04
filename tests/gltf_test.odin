@@ -91,7 +91,7 @@ sample_scene :: proc() -> ^gltf.Gltf {
 	for texture, index in ([]int{dry, wet}) {
 		material: gltf.Material
 		material.name = index == 0 ? "road" : "road wet"
-		material.pbrMetallicRoughness.baseColorTexture = gltf.Texture_Info{texture}
+		material.pbrMetallicRoughness.baseColorTexture = gltf.Texture_Info{index = texture}
 		append(&scene.materials, material)
 	}
 	positions := [][3]f32{{0.1, 0, -1e-7}, {1, 0, -2}, {0.5, 1, -1}}
