@@ -18,6 +18,7 @@ Tools from `mise.toml` (Odin, cmake, ninja), plus git and a C compiler.
 
 ```
 ./download-deps.sh   # vendor/: forms, and Unicorn 2.1.4 trimmed to x86
+./copy-opencodies.sh # vendor/opencodies: the world's Zig sim, from ../opencodies at its last commit
 ./build.sh           # the vendored libraries, then build/rbr-import
 odin test tests -vet -strict-style
 ```
