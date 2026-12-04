@@ -179,7 +179,7 @@ add_prop :: proc(writer: ^Level_Writer, body: string, centre: [3]f32, turn: f32)
 	mesh, made := writer.mesh_of[body]
 	if !made {
 		faces := make(Triangles, context.temp_allocator)
-		surface := "Rock_Small"
+		surface := "Undefined" // every movable prop's on the game's stages
 		switch body {
 		case "TRAFFIC_CONE":
 			add_frustum(&faces, 0.18, 0.04, 0.5)
@@ -187,22 +187,16 @@ add_prop :: proc(writer: ^Level_Writer, body: string, centre: [3]f32, turn: f32)
 			add_box(&faces, {}, {1, 0.3, 0.4})
 		case "BANNER_FENCE":
 			add_box(&faces, {}, {1.25, 0.04, 0.5})
-			surface = "Metal_Pole"
 		case "STREET_SIGN":
 			add_box(&faces, {}, {0.3, 0.04, 1.1})
-			surface = "Metal_Pole"
 		case "LOG":
 			add_log(&faces, 0.2, 4)
-			surface = "Trunk_Small"
 		case "WOODEN_FENCE_POLE":
 			add_box(&faces, {}, {0.075, 0.075, 0.6})
-			surface = "Trunk_Small"
 		case "WOODEN_FENCE_BAR":
 			add_box(&faces, {}, {1.5, 0.04, 0.06})
-			surface = "Trunk_Small"
 		case "LOG_POLE":
 			add_box(&faces, {}, {0.15, 0.15, 1.5})
-			surface = "Trunk_Medium"
 		case "GENERIC":
 			add_box(&faces, {}, {0.25, 0.25, 2.5})
 			surface = "Tree_Medium"
