@@ -130,7 +130,6 @@ read_node :: proc(reading: ^Gltf_Reading, index: int, parent: matrix[4, 4]f32, d
 }
 
 // A node's own transform: its matrix, or its translation, rotation and scale.
-@(private = "file")
 node_matrix :: proc(node: gltf.Read_Node) -> (local: matrix[4, 4]f32, problem: string) {
 	if given, has_matrix := node.transform.?; has_matrix {
 		for value in given do if !finite(value) do return 1, "a matrix not finite"

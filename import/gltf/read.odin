@@ -97,6 +97,7 @@ Read_Primitive :: struct {
 Read_Material :: struct {
 	name:                 string,
 	pbrMetallicRoughness: struct {
+		baseColorFactor:  Maybe([4]f32), // linear rgba; white when none
 		baseColorTexture: Maybe(Read_Texture_Info),
 	},
 	alphaMode:            Maybe(string), // OPAQUE when none
