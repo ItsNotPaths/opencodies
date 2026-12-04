@@ -38,6 +38,7 @@ pub const Slot = union(enum) {
     dr1: Dr1,
     free: Free, // a solid body
     prop: PropSlot, // an awake level prop
+    hosted: Free, // a car its host steps, as RBR's in Odin: its velocity before the solve, its move after; the world only solves its contacts
 };
 
 // whose ground a cast finds: anyone's, or a slot's car's, whose own body is never its ground and which stands only on
@@ -50,7 +51,7 @@ pub const Cast = struct { fraction: f32, point: V3, normal: V3, velocity: V3, on
 fn slotKind(slot: Slot) contact.Kind {
     return switch (slot) {
         .open => unreachable, // a caster's slot holds a body
-        .d3, .dr1 => .car,
+        .d3, .dr1, .hosted => .car,
         .free => .free,
         .prop => .prop,
     };
@@ -90,8 +91,9 @@ pub const Free = struct {
     }
 };
 
-// a kind of level prop, its placements share it: its body, and when a woken one sleeps again
-pub const PropModel = struct { body: FreeBody, settle: Settle };
+// a kind of level prop, its placements share it: its body, when a woken one sleeps again, and whether casts stand on
+// it: not one the wheels go through, as RBR's cones and signs (its VerySoft, read only by the wheel probes)
+pub const PropModel = struct { body: FreeBody, settle: Settle, ground: bool };
 
 // RBR's rule: still for delay s, speed under speed m/s and spin under spin rad/s, resting on a body nothing moves.
 // Or never: once woken it keeps its slot
@@ -155,7 +157,7 @@ fn stateSize(slot: Slot) u32 {
         .open => 0,
         .d3 => d3_size,
         .dr1 => dr1_size,
-        .free => free_size,
+        .free, .hosted => free_size,
         .prop => prop_size,
     };
 }
@@ -263,6 +265,7 @@ pub const World = struct {
             .open, .dr1 => null,
             .d3 => |*d3| if (d3.car.hull) |hull| .of(d3.car.rigid(), hull, &d3.state.body, .car) else null,
             .free => |*free| free.contactBody(),
+            .hosted => |*hosted| .of(hosted.body.rigid(), hosted.body.hull, &hosted.state, .car),
             .prop => |*prop| .of(world.propModel(prop.index).body.rigid(), world.propModel(prop.index).body.hull, &prop.state, .prop),
         };
     }
@@ -300,8 +303,8 @@ pub const World = struct {
         return next;
     }
 
-    // the nearest face along from -> to: the level's triangles, the slots' bodies and the sleeping props. A level of
-    // planes has no faces here; loose bodies are never ground, as they never push a solid body. A tie goes to the
+    // the nearest face along from -> to: the level's triangles, the slots' bodies and the sleeping props, not the props
+    // that are no ground. A level of planes has no faces here; loose bodies are never ground, as they never push a solid body. A tie goes to the
     // level, then the slots, then the props, each by index
     pub fn cast(world: *World, from: V3, to: V3, caster: Caster) ?Cast {
         const ray = to - from;
@@ -313,6 +316,7 @@ pub const World = struct {
             if (caster == .slot and caster.slot == slot_index) continue; // its own body
             const body = world.pairBody(slot) orelse continue;
             if (!world.standsOn(caster, body.kind)) continue;
+            if (slot.* == .prop and !world.propModel(slot.prop.index).ground) continue;
             const face = cast_model.throughBody(body, from, ray) orelse continue;
             if (best != null and face.fraction >= best.?.fraction) continue;
             const point = from + ray * vec.splat(face.fraction);
@@ -322,6 +326,7 @@ pub const World = struct {
         for (0..world.props.places.len) |index| {
             const pose = world.sleepingPose(@intCast(index)) orelse continue;
             const model = world.propModel(@intCast(index));
+            if (!model.ground) continue;
             const face = cast_model.throughBody(.of(model.body.rigid(), model.body.hull, pose, .prop), from, ray) orelse continue;
             if (best != null and face.fraction >= best.?.fraction) continue;
             best = .{ .fraction = face.fraction, .point = from + ray * vec.splat(face.fraction), .normal = face.normal, .velocity = vec.splat(0), .on = .{ .prop = @intCast(index) } };
@@ -390,6 +395,11 @@ pub const World = struct {
         world.slots[slot] = .{ .free = free };
     }
 
+    // a car its host steps, in an open slot
+    pub fn addHosted(world: *World, slot: usize, car: Free) void {
+        world.slots[slot] = .{ .hosted = car };
+    }
+
     // a loose body in an open place
     pub fn addLoose(world: *World, index: usize, free: Free) void {
         world.loose[index] = free;
@@ -426,7 +436,7 @@ pub const World = struct {
     // a D3 or DR1 car in a slot: their wheels read a track's materials
     pub fn hasGameWheels(world: *const World) bool {
         for (world.slots) |slot| switch (slot) {
-            .open, .free, .prop => {},
+            .open, .free, .prop, .hosted => {},
             .d3, .dr1 => return true,
         };
         return false;
@@ -441,13 +451,13 @@ pub const World = struct {
         @memset(fits, &.{});
         errdefer for (fits) |fit| allocator.free(fit);
         for (world.slots, fits) |slot, *fit| switch (slot) {
-            .open, .d3, .free, .prop => {},
+            .open, .d3, .free, .prop, .hosted => {},
             .dr1 => |dr1| fit.* = try dr1Ground(dr1.materials, &level),
         };
         world.level.deinit();
         world.level = level;
         for (world.slots, fits) |*slot, fit| switch (slot.*) {
-            .open, .d3, .free, .prop => {},
+            .open, .d3, .free, .prop, .hosted => {},
             .dr1 => |*dr1| {
                 allocator.free(dr1.game.track_materials);
                 dr1.game.track_materials = fit;
@@ -465,7 +475,7 @@ pub const World = struct {
                 allocator.free(dr1.game.track_materials);
                 dr1.files.deinit();
             },
-            .free => |*free| free.files.deinit(),
+            .free, .hosted => |*free| free.files.deinit(),
             .prop => |prop| { // asleep where it is
                 var pose = prop.state;
                 pose.velocity = @splat(0);
@@ -476,7 +486,7 @@ pub const World = struct {
         world.slots[slot] = .open;
     }
 
-    // each body's own step in slot order (a car's vehicle step, a solid body's fall); then one solve over every
+    // each body's own step in slot order (a car's vehicle step, a solid body's fall; a hosted car's host stepped it); then one solve over every
     // contact, the level's and the pairs', so a body held between a wall and another is solved against both; then the
     // solid bodies move and the still props sleep. The loose bodies are not stepped: a rollback steps again, they are
     // not in it (stepLoose)
@@ -488,10 +498,11 @@ pub const World = struct {
             .dr1 => |*dr1| if (world.level.track) |*track| dr1.game.step(dr1.car, track, input, dt), // DR1 needs a mesh
             .free => |*free| free.fall(dt),
             .prop => |*prop| prop.fall(dt),
+            .hosted => {},
         };
         world.collideSolid(dt);
         for (world.slots, 0..) |*slot, slot_index| switch (slot.*) {
-            .open, .d3, .dr1 => {},
+            .open, .d3, .dr1, .hosted => {},
             .free => |*free| free.move(dt),
             .prop => |*prop| {
                 prop.move(dt);
@@ -616,7 +627,7 @@ pub const World = struct {
             .open => {},
             .d3 => |*d3| pack.move(&d3.state, cursor, .save),
             .dr1 => |*dr1| pack.move(&dr1.game.state, cursor, .save),
-            .free => |*free| pack.move(&free.state, cursor, .save),
+            .free, .hosted => |*free| pack.move(&free.state, cursor, .save),
             .prop => |*prop| pack.move(prop, cursor, .save),
         }
     }
@@ -642,6 +653,7 @@ pub const World = struct {
                 .d3 => pack.move(&slot.d3.state, &cursor, .load),
                 .dr1 => pack.move(&slot.dr1.game.state, &cursor, .load),
                 .free => pack.move(&slot.free.state, &cursor, .load),
+                .hosted => pack.move(&slot.hosted.state, &cursor, .load),
                 .prop => {
                     var prop: PropSlot = undefined;
                     pack.move(&prop, &cursor, .load);
@@ -677,7 +689,7 @@ pub const World = struct {
                 .open => 0,
                 .d3 => d3_size,
                 .dr1 => dr1_size,
-                .free => free_size,
+                .free, .hosted => free_size,
                 .prop => prop_size,
             };
             if (end - cursor < size) return false;
@@ -686,7 +698,7 @@ pub const World = struct {
                 .open => true,
                 .d3 => pack.fits(force.State, &cursor),
                 .dr1 => pack.fits(dr1_car.State, &cursor),
-                .free => pack.fits(body_model.State, &cursor),
+                .free, .hosted => pack.fits(body_model.State, &cursor),
                 .prop => pack.fits(PropSlot, &cursor) and world.claim(std.mem.readInt(u32, state_start[0..4], .little)),
             };
             if (!fits) return false; // an enum's bytes name no tag
@@ -739,5 +751,5 @@ pub const World = struct {
 };
 
 comptime {
-    std.debug.assert(@backingInt(Kind.open) == 0 and @backingInt(Kind.d3) == 1 and @backingInt(Kind.dr1) == 2 and @backingInt(Kind.free) == 3 and @backingInt(Kind.prop) == 4); // the snapshot's kind bytes
+    std.debug.assert(@backingInt(Kind.open) == 0 and @backingInt(Kind.d3) == 1 and @backingInt(Kind.dr1) == 2 and @backingInt(Kind.free) == 3 and @backingInt(Kind.prop) == 4 and @backingInt(Kind.hosted) == 5); // the snapshot's kind bytes
 }

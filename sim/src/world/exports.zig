@@ -108,6 +108,25 @@ pub export fn world_add_body(world: ?*World, slot: u32, body: ?*const FreeBody, 
     return true;
 }
 
+// a car its host steps, at the pose, in an open slot. Each step, as a solid body's: the host steps its vehicle up to
+// its new velocity and sets its state (world_set_hosted_state); world_step solves its contacts, the level's and the
+// other bodies', as a car's; the host reads the state back and moves it
+pub export fn world_add_hosted_car(world: ?*World, slot: u32, body: ?*const FreeBody, pose: ?*const sim_model.State) bool {
+    const target = world orelse return false;
+    if (slot >= target.slots.len or target.slots[slot] != .open) return false;
+    target.addHosted(slot, placeFree(body, pose) orelse return false);
+    return true;
+}
+
+// a hosted car's state after its host's step. false: not a hosted car's slot, or a state that would break a step
+pub export fn world_set_hosted_state(world: ?*World, slot: u32, state: ?*const sim_model.State) bool {
+    const target = world orelse return false;
+    const given = state orelse return false;
+    if (slot >= target.slots.len or target.slots[slot] != .hosted or !sim_model.validState(given.*)) return false;
+    target.slots[slot].hosted.state = sim_model.fromAbi(given.*);
+    return true;
+}
+
 // a loose body at the pose, in an open place: the solid ones push it, it never pushes them, it is not in
 // the snapshot, and world_step_loose steps it
 pub export fn world_add_loose_body(world: ?*World, index: u32, body: ?*const FreeBody, pose: ?*const sim_model.State) bool {
@@ -263,7 +282,7 @@ pub export fn world_remove(world: ?*World, slot: u32) bool {
     if (slot >= target.slots.len) return false;
     switch (target.slots[slot]) {
         .open, .prop => return false, // a prop's slot is the world's: its sleep rule hands it back
-        .d3, .dr1, .free => {},
+        .d3, .dr1, .free, .hosted => {},
     }
     target.remove(slot);
     return true;
@@ -276,7 +295,7 @@ pub export fn world_step(world: ?*World, inputs: ?[*]const sim_model.Input, coun
     const list = inputs orelse return false;
     if (count != target.slots.len or !sim_model.validDt(dt)) return false;
     for (target.slots, list[0..count]) |slot, input| switch (slot) {
-        .open, .free, .prop => {},
+        .open, .free, .prop, .hosted => {},
         .d3, .dr1 => if (!sim_model.validInput(input)) return false,
     };
     target.step(list[0..count], dt);
@@ -299,7 +318,7 @@ pub export fn world_get_state(world: ?*const World, slot: u32, out: ?*sim_model.
         .open => return false,
         .d3 => |d3| result.* = sim_model.toAbi(d3.state.body),
         .dr1 => |dr1| result.* = sim_model.toAbiDr1(dr1.game.state.body),
-        .free => |free| result.* = sim_model.toAbi(free.state),
+        .free, .hosted => |free| result.* = sim_model.toAbi(free.state),
         .prop => |prop| result.* = sim_model.toAbi(prop.state),
     }
     return true;
@@ -327,14 +346,15 @@ pub export fn world_hits(world: ?*const World, out: ?[*]solver.Hit, limit: u32, 
 
 pub const max_props = 1 << 16;
 
-// a kind of level prop: its body, and whether a woken one sleeps again after delay s still, under speed m/s and spin
-// rad/s, resting on something nothing moves
+// a kind of level prop: its body, whether a woken one sleeps again after delay s still, under speed m/s and spin
+// rad/s, resting on something nothing moves, and whether casts stand on it
 pub const PropModel = extern struct {
     body: FreeBody,
     settle: u32, // Settle
     delay: f32, // s
     speed: f32, // m/s
     spin: f32, // rad/s
+    ground: bool, // false: the wheels go through it, as RBR's cones and signs
 };
 
 pub const Settle = enum(u32) { never = 0, after = 1 }; // never: delay, speed and spin are not read
@@ -370,7 +390,7 @@ fn buildProps(props: *world_model.Props, models: []const PropModel, placements: 
     const arena = props.memory.allocator();
     props.models = arena.alloc(world_model.PropModel, models.len) catch return false;
     for (props.models, models) |*model, given| {
-        model.* = .{ .body = copyBody(given.body, arena) catch return false, .settle = settleOf(given) catch return false };
+        model.* = .{ .body = copyBody(given.body, arena) catch return false, .settle = settleOf(given) catch return false, .ground = given.ground };
     }
     props.model_of = arena.alloc(u32, placements.len) catch return false;
     props.placements = arena.alloc(body_model.State, placements.len) catch return false;
@@ -416,7 +436,7 @@ pub export fn world_slot_prop(world: ?*const World, slot: u32, index: ?*u32) boo
     if (slot >= target.slots.len) return false;
     switch (target.slots[slot]) {
         .prop => |prop| result.* = prop.index,
-        .open, .d3, .dr1, .free => return false,
+        .open, .d3, .dr1, .free, .hosted => return false,
     }
     return true;
 }

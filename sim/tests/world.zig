@@ -798,7 +798,7 @@ const post_rest = 0.65; // m, its centre on the track: half its core, its margin
 fn propModel(mass: f32) exports.PropModel {
     const inertia = @Vector(3, f32){ 0.36 + 1.44, 0.36 + 1.44, 0.36 + 0.36 } * @as(@Vector(3, f32), @splat(mass / 12));
     const body: exports.FreeBody = .{ .mass = mass, .inertia = inertia, .margin = 0.03, .friction = 0.6, .softness = 1000, .pieces = &post_pieces, .piece_count = 1 };
-    return .{ .body = body, .settle = @intFromEnum(exports.Settle.after), .delay = 0.5, .speed = 0.1, .spin = 0.1 };
+    return .{ .body = body, .settle = @intFromEnum(exports.Settle.after), .delay = 0.5, .speed = 0.1, .spin = 0.1, .ground = true };
 }
 
 fn placeAt(model: u32, x: f32, y: f32, z: f32) exports.PropPlacement {
@@ -1181,6 +1181,29 @@ test "a cast finds the nearest face: the level's triangle, a body's top with its
     try expect(exports.world_cast(&world, &.{ 80, 0, 3 }, &.{ 80, 0, -1 }, &hit, &found) and !found); // off the level
 }
 
+test "casts go through a prop that is no ground, asleep and awake, and find one that is" {
+    for ([2]bool{ true, false }) |ground| {
+        var world = try World.init(max_slots);
+        defer world.deinit();
+        var model = propModel(25);
+        model.ground = ground;
+        try world.level.setTrack(try level());
+        try expect(exports.world_set_props(&world, &[_]exports.PropModel{model}, 1, &[_]exports.PropPlacement{placeAt(0, 0, -2.5, post_rest)}, 1));
+        const asleep = try castDown(&world, 0, -2.5);
+        try expect(asleep.on == @intFromEnum(if (ground) exports.CastOn.prop else exports.CastOn.level));
+        var sliding = boxAt(0, 0, box_rest);
+        sliding.velocity[1] = -6;
+        try expect(exports.world_add_body(&world, 0, &box, &sliding));
+        const none: [max_slots]sim.Input = @splat(.{});
+        for (0..15) |_| world.step(&none, dt);
+        try expect(propSlot(&world, 0) != null);
+        var state: sim.State = undefined;
+        try expect(exports.world_get_prop_state(&world, 0, &state));
+        const awake = try castDown(&world, state.position[0], state.position[1]);
+        try expect(awake.on == @intFromEnum(if (ground) exports.CastOn.slot else exports.CastOn.level));
+    }
+}
+
 test "a slot's own body is never its ground, and it stands only on kinds it meets" {
     var world = try World.init(max_slots);
     defer world.deinit();
@@ -1209,4 +1232,140 @@ test "a slot's own body is never its ground, and it stands only on kinds it meet
     try expect(!exports.world_cast(&world, &.{ 0, 0, 1 }, &.{ 0, 0, -1 - exports.max_cast_length }, &hit, &found));
     try expect(!exports.world_cast_for_slot(&world, 2, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found)); // open
     try expect(!exports.world_cast_for_slot(&world, max_slots, &.{ 0, 0, 1 }, &.{ 0, 0, -1 }, &hit, &found));
+}
+
+// the test as the hosted cars' host, slots[i] held along -y at along[i] when given: each car's vehicle step up to its
+// new velocity is gravity and the hold; then the world's step; then each one's move
+fn stepHosted(world: *World, slots: []const u32, along: []const ?f32) !void {
+    for (slots, along) |slot, speed| {
+        var body = try hostedBody(world, slot);
+        body.velocity[2] -= 9.81 * dt;
+        if (speed) |held| body.velocity[1] = held;
+        try setHosted(world, slot, body);
+    }
+    const none: [max_slots]sim.Input = @splat(.{});
+    world.step(&none, dt);
+    for (slots) |slot| try setHosted(world, slot, root.body.advance(try hostedBody(world, slot), dt));
+}
+
+fn hostedBody(world: *const World, slot: u32) !root.body.State {
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(world, slot, &state));
+    return sim.fromAbi(state);
+}
+
+fn setHosted(world: *World, slot: u32, body: root.body.State) !void {
+    const state = sim.toAbi(body);
+    try expect(exports.world_set_hosted_state(world, slot, &state));
+}
+
+test "a hosted car moves only as its host moves it, and the world holds it on the track" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_hosted_car(&world, 0, &box, &boxAt(0, 0, 1)));
+    const none: [max_slots]sim.Input = @splat(.{});
+    const before = sim.toAbi(try hostedBody(&world, 0)); // the C form: the vectors' padding is no state
+    world.step(&none, dt); // in the air: nothing to solve, nothing moves it
+    const after = sim.toAbi(try hostedBody(&world, 0));
+    try expect(std.mem.eql(u8, std.mem.asBytes(&before), std.mem.asBytes(&after)));
+    for (0..100) |_| try stepHosted(&world, &.{0}, &.{null});
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(&world, 0, &state));
+    try expectRestsAt(state, box_rest);
+}
+
+// a hosted car in slot 0 held at 3 m/s along -y into a body in slot 1, 3 m on, of kind
+fn hostedInto(world: *World, kind: enum { solid, hosted }) !void {
+    try world.level.setTrack(try level());
+    try expect(exports.world_add_hosted_car(world, 0, &box, &boxAt(0, 0, box_rest)));
+    try expect(switch (kind) {
+        .solid => exports.world_add_body(world, 1, &box, &boxAt(0, -3, box_rest)),
+        .hosted => exports.world_add_hosted_car(world, 1, &box, &boxAt(0, -3, box_rest)),
+    });
+}
+
+// steps the cars of hostedInto, the struck one too when it is hosted; true: slot 0 hit slot 1
+fn hostedRun(world: *World, struck: enum { solid, hosted }) !bool {
+    var hit = false;
+    for (0..60) |_| {
+        switch (struck) {
+            .solid => try stepHosted(world, &.{0}, &.{-3}),
+            .hosted => try stepHosted(world, &.{ 0, 1 }, &.{ -3, null }),
+        }
+        for (world.hits[0..world.hit_count]) |each| hit = hit or (each.first == 0 and each.second == 1);
+    }
+    return hit;
+}
+
+test "a hosted car pushes a solid body, and the hit names its slot" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try hostedInto(&world, .solid);
+    try expect(try hostedRun(&world, .solid));
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(&world, 1, &state));
+    try expect(state.position[1] < -3.5);
+}
+
+test "a hosted car is a car: with car on car off it passes through another, on it pushes it" {
+    for ([2]bool{ false, true }) |meet| {
+        var world = try World.init(max_slots);
+        defer world.deinit();
+        try hostedInto(&world, .hosted);
+        try expect(exports.world_set_kinds_meet(&world, @intFromEnum(root.contact.Kind.car), @intFromEnum(root.contact.Kind.car), meet));
+        try expect(try hostedRun(&world, .hosted) == meet);
+        var state: sim.State = undefined;
+        try expect(exports.world_get_state(&world, 1, &state));
+        try expect((state.position[1] < -3.2) == meet);
+    }
+}
+
+test "a restored world with a hosted car runs the same bits" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    try hostedInto(&world, .solid);
+    for (0..10) |_| try stepHosted(&world, &.{0}, &.{-3});
+    var size: u32 = undefined;
+    try expect(exports.world_snapshot_size(&world, &size));
+    var saved: [max_snapshot_size]u8 = undefined;
+    try expect(exports.world_snapshot(&world, &saved, size));
+    var first: [40]u64 = undefined;
+    for (&first) |*hash| {
+        try stepHosted(&world, &.{0}, &.{-3});
+        try expect(exports.world_hash(&world, hash));
+    }
+    try expect(exports.world_restore(&world, &saved, size));
+    for (first) |hash| {
+        try stepHosted(&world, &.{0}, &.{-3});
+        var again: u64 = undefined;
+        try expect(exports.world_hash(&world, &again));
+        try expect(again == hash);
+    }
+}
+
+test "the C ABI refuses a hosted car it cannot step, and a state for a slot not a hosted car's" {
+    var world = try World.init(max_slots);
+    defer world.deinit();
+    const pose = boxAt(0, 0, 1);
+    try expect(!exports.world_add_hosted_car(null, 0, &box, &pose));
+    try expect(!exports.world_add_hosted_car(&world, 0, null, &pose));
+    try expect(!exports.world_add_hosted_car(&world, 0, &box, null));
+    try expect(!exports.world_add_hosted_car(&world, max_slots, &box, &pose));
+    try expect(exports.world_add_hosted_car(&world, 0, &box, &pose));
+    try expect(!exports.world_add_hosted_car(&world, 0, &box, &pose)); // taken
+    try expect(exports.world_add_body(&world, 1, &box, &pose));
+    try expect(!exports.world_set_hosted_state(null, 0, &pose));
+    try expect(!exports.world_set_hosted_state(&world, 0, null));
+    try expect(!exports.world_set_hosted_state(&world, 1, &pose)); // a solid body's
+    try expect(!exports.world_set_hosted_state(&world, 2, &pose)); // open
+    try expect(!exports.world_set_hosted_state(&world, max_slots, &pose));
+    var bad = pose;
+    bad.velocity[0] = std.math.nan(f32);
+    try expect(!exports.world_set_hosted_state(&world, 0, &bad));
+    var state: sim.State = undefined;
+    try expect(exports.world_get_state(&world, 0, &state));
+    try expect(std.mem.eql(u8, std.mem.asBytes(&state), std.mem.asBytes(&pose)));
+    try expect(exports.world_remove(&world, 0));
+    try expect(!exports.world_set_hosted_state(&world, 0, &pose));
 }
