@@ -82,9 +82,6 @@ assemble_level :: proc(parts: Level_Parts, bodies: dataset.Prop_Body_Table, tabl
 	level.prop_shapes = moving.shapes[:]
 	level.prop_bodies = moving.bodies[:]
 	level.props = moving.props[:]
-	boxes := make([][2][2]f32, len(level.props), context.temp_allocator)
-	for prop, index in level.props do boxes[index] = sim.prop_box(prop)
-	level.prop_grid = sim.build_box_grid(boxes, allocator)
 	soft := make([dynamic]sim.Soft_Volume, allocator)
 	if soft_problem := add_soft_volumes(&soft, prop_collision, bodies); soft_problem != "" do return level, problem("%s: %s", name, soft_problem, allocator = allocator)
 	level.soft_volumes = soft[:]

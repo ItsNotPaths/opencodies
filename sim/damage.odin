@@ -263,3 +263,16 @@ apply_damage :: proc(entry: Damage_Entry, setting: Damage_Setting, state: ^Damag
 		state.broken_lamps += {lamp}
 	}
 }
+
+// An impulse on the body at a world point; contacts that only touched do nothing.
+hit :: proc(car: Car, state: ^Car_State, point: [3]f32, impulse: f32) {
+	if impulse <= 0 do return
+	damage_car(car, state, unplace(pose_of(state.body), point), impulse)
+}
+
+// A hit on the car at a point in the car frame damages it at the zones of the hull there.
+damage_car :: proc(car: Car, state: ^Car_State, point: [3]f32, impulse: f32) {
+	part_zone, body_zone := hull_zones_at(car.hull, point)
+	targets := Damage_Targets{&state.engine_health, &state.drivetrain_health, &state.corners, &state.hinges, &state.mounts}
+	report_hit(car.damage, &state.damage, targets, part_zone, body_zone, impulse)
+}

@@ -171,39 +171,6 @@ face_normal :: proc(corners: [3][3]f32) -> [3]f32 {
 	return linalg.normalize(linalg.cross(corners[1] - corners[0], corners[2] - corners[0]))
 }
 
-POINT_LEAST_DEPTH :: 1e-5 // m under a face before a point counts as under it
-POINT_MOST_DEPTH :: 0.5 // m; deeper, the face is taken for another layer of ground
-
-// The face a point sits shallowest under, with the point moved up onto it.
-point_under_ground :: proc(level: Level, point: [3]f32) -> (nearest: Ground_Cast, found: bool) {
-	grid := level.ground_grid
-	first, last, overlaps := grid_cells(grid, {point.xy, point.xy})
-	if !overlaps do return
-	shallowest := f32(POINT_MOST_DEPTH)
-	for row in first.y ..= last.y {
-		for column in first.x ..= last.x {
-			cell := row * grid.columns + column
-			for index in grid.entries[grid.starts[cell]:grid.starts[cell + 1]] {
-				triangle := level.ground[index]
-				a, b, c := triangle.corners[0], triangle.corners[1], triangle.corners[2]
-				normal := linalg.cross(b - a, c - a)
-				length := linalg.length(normal)
-				if length == 0 do continue
-				normal /= length
-				depth := -linalg.dot(normal, point - a)
-				if depth < POINT_LEAST_DEPTH || depth > shallowest do continue
-				on_face := point + depth * normal
-				weights := [3]f32{linalg.dot(linalg.cross(c - b, on_face - b), normal), linalg.dot(linalg.cross(a - c, on_face - c), normal), linalg.dot(linalg.cross(b - a, on_face - a), normal)} / length
-				if weights.x < 0 || weights.y < 0 || weights.z < 0 do continue
-				shallowest = depth
-				nearest = {0, on_face, normal, {surface_at(level, triangle, 0, weights), surface_at(level, triangle, 1, weights)}, linalg.dot(weights, triangle.blends)}
-				found = true
-			}
-		}
-	}
-	return
-}
-
 // The material a contact meets: B's surface from half way along the blend.
 ground_material :: proc(level: Level, hit: Ground_Cast) -> Material {
 	return level.materials[hit.surfaces[hit.blend >= 0.5 ? 1 : 0]]
@@ -254,4 +221,10 @@ grid_cells :: proc(grid: Box_Grid, box: [2][2]f32) -> (first, last: [2]int, over
 	first = {max(int(math.floor(low.x)), 0), max(int(math.floor(low.y)), 0)}
 	last = {min(int(high.x), grid.columns - 1), min(int(high.y), grid.rows - 1)}
 	return first, last, true
+}
+
+// Whether this cell is the lowest one, within the search, of the cells a filed box covers.
+first_cell :: proc(grid: Box_Grid, box: [2][2]f32, search_first: [2]int, row, column: int) -> bool {
+	own_first, _, _ := grid_cells(grid, box)
+	return row == max(own_first.y, search_first.y) && column == max(own_first.x, search_first.x)
 }

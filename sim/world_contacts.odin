@@ -4,19 +4,9 @@ import "core:math"
 import "core:math/linalg"
 import "opencodies"
 
-// Who meets the car's hull and moves the props: RBR's own pass, kept for players who want its exact crashes, or
-// opencodies' world (its ws.md, workstream W), where the ground, the props and the hull meet in one solve.
-Contacts :: enum u8 {
-	Original,
-	World,
-}
+// (hole collision :tags (physics base) :sev unchecked :needs (math rigid-body surface level-load)) every body meets every other through opencodies' world (its ws.md, workstream W): the ground, the props and the car's hull in one solve each step, its hits damaging the car. The original's own response (impacts, contact springs, push out, a pass every 4th step rewound to each contact's time) is archived at f4cc706 (user: the world in its place); ledger: ledger/collision.txt
 
-// What the car's wheels and hull meet besides the stage's own data: the original's props, or the world that holds the
-// ground and the props too.
-Contact_World :: union #no_nil {
-	Prop_World,
-	^World_Link,
-}
+// (hole car-hull :tags (physics vehicle) :sev missing-system :needs (car-step level-load)) the body's hull in the world, one convex piece; each hit damages the car at the hull's zones there. Not yet: the part hulls (doors, bonnet, exhaust, bumpers, wing), which do not import
 
 // The stage in opencodies' world: the ground with the fixed props as triangles, the moving props asleep where placed,
 // and the car in a slot of its own that this sim steps.
@@ -53,28 +43,12 @@ end_world :: proc(link: World_Link, allocator := context.allocator) {
 	delete(link.ground_of, allocator)
 }
 
-// Switches who meets the car. The original's pass starts over from where the car is, so it never sweeps the hull
-// across the stage from where it last ran; false, and nothing changed, for the world when there is none.
-set_contacts :: proc(sim: ^Sim, contacts: Contacts) -> bool {
-	if _, started := sim.world.?; contacts == .World && !started do return false
-	sim.contacts = contacts
-	sim.car_state.latch = pose_of(sim.car_state.body)
-	sim.car_state.spring_count = 0
-	return true
-}
-
-// Where a prop is now, in the contacts the sim runs.
-current_prop_pose :: proc(sim: ^Sim, prop: int) -> Body_Pose {
-	switch sim.contacts {
-	case .Original:
-		return prop_pose(sim.level, sim.props, prop)
-	case .World:
-		state: opencodies.State
-		read := opencodies.world_get_prop_state(sim.world.?.world, u32(prop), &state)
-		assert(read)
-		return {state.position, orientation_of(state.axes)}
-	}
-	return {}
+// Where a prop is now.
+prop_pose :: proc(link: World_Link, prop: int) -> Body_Pose {
+	state: opencodies.State
+	read := opencodies.world_get_prop_state(link.world, u32(prop), &state)
+	assert(read)
+	return {state.position, orientation_of(state.axes)}
 }
 
 // The car's step in the world, between its new velocity and its move: the world solves its contacts with the ground

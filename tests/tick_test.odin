@@ -31,13 +31,10 @@ step_keeps_world_time_with_uneven_frames :: proc(test: ^testing.T) {
 	if !built do return
 	world := new(sim.Sim, context.temp_allocator)
 	world.car, world.tyre = car^, tyre
-	world.level = {
-		ground       = FLAT_GRAVEL[:],
-		ground_grid  = sim.build_ground_grid(FLAT_GRAVEL[:], context.temp_allocator),
-		surface_maps = FLAT_SURFACE_MAPS[:],
-		materials    = FLAT_MATERIALS[:],
-	}
+	world.level = flat_gravel()
 	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.6}, 1)
+	put_in_world(test, world)
+	defer sim.end_world(world.world, context.temp_allocator)
 	frames := [?]f32{0.0083, 0.0121, 0.0094, 0.0140, 0.0072, 0.0105}
 	wall: f64
 	for index in 0 ..< 600 {
@@ -58,13 +55,10 @@ shift_press_shifts_once :: proc(test: ^testing.T) {
 	if !built do return
 	world := new(sim.Sim, context.temp_allocator)
 	world.car, world.tyre = car^, tyre
-	world.level = {
-		ground       = FLAT_GRAVEL[:],
-		ground_grid  = sim.build_ground_grid(FLAT_GRAVEL[:], context.temp_allocator),
-		surface_maps = FLAT_SURFACE_MAPS[:],
-		materials    = FLAT_MATERIALS[:],
-	}
+	world.level = flat_gravel()
 	world.car_state = sim.rest_car(car^, .Full, {0, 0, 0.6}, 1)
+	put_in_world(test, world)
+	defer sim.end_world(world.world, context.temp_allocator)
 	world.car_state.recovery.phase = sim.Driving{}
 	sim.step(world, {gear = sim.Shift_Up{}}, 4 * sim.STEP_TIME)
 	testing.expect_value(test, world.car_state.control.wanted, sim.Gear(sim.Forward_Gear{0}))

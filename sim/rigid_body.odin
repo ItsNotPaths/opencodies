@@ -4,6 +4,25 @@ import "core:math/linalg"
 
 // (hole rigid-body :tags (physics base) :sev unchecked :needs (math)) integration, point motion, impulses, ported; not yet checked against the original; ledger: ledger/rigid_body.txt
 
+GRAVITY :: 9.81 // m/s2
+
+Body_Pose :: struct {
+	position:    [3]f32,
+	orientation: quaternion128, // body to world
+}
+
+pose_of :: proc(state: Body_State) -> Body_Pose {
+	return {state.position, state.orientation}
+}
+
+place :: proc(pose: Body_Pose, point: [3]f32) -> [3]f32 {
+	return pose.position + linalg.quaternion_mul_vector3(pose.orientation, point)
+}
+
+unplace :: proc(pose: Body_Pose, point: [3]f32) -> [3]f32 {
+	return linalg.quaternion_mul_vector3(conj(pose.orientation), point - pose.position)
+}
+
 // What a body is, fixed for a run.
 Body :: struct {
 	inverse_mass:    f32, // 1/kg

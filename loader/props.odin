@@ -93,10 +93,8 @@ add_moving_props :: proc(props: ^Moving_Props, materials: ^[dynamic]sim.Material
 		append(&props.shapes, sim.Prop_Shape{hull, material})
 		for placement in shape.placements {
 			if placement.scale.x * placement.scale.y * placement.scale.z <= 0 do return fmt.tprintf("prop %s: a moving prop mirrored or flat", shape.name)
-			reach: f32
-			for corner in solid.corners do reach = max(reach, linalg.length(placement.scale * corner))
 			rest := sim.Body_Pose{placement.position, placement.rotation}
-			append(&props.props, sim.Level_Prop{len(props.shapes) - 1, body, rest, placement.scale, placement.handle, reach})
+			append(&props.props, sim.Level_Prop{len(props.shapes) - 1, body, rest, placement.scale, placement.handle})
 		}
 	}
 	return ""
