@@ -606,7 +606,7 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
     const nan_piece = [1]exports.Piece{.{ .corners = &nan_corners, .corner_count = 1 }};
     const many_corners: [root.contact.max_corners + 1][3]f32 = @splat(.{ 0, 0, 0 });
     const many_piece = [1]exports.Piece{.{ .corners = &many_corners, .corner_count = many_corners.len }};
-    var bad = [_]exports.FreeBody{ box, box, box, box, box, box, box, box, box, box };
+    var bad = [_]exports.FreeBody{ box, box, box, box, box, box, box, box, box, box, box, box };
     bad[0].pieces = null;
     bad[1].piece_count = 0;
     bad[2].pieces = &empty_piece;
@@ -617,6 +617,8 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
     bad[7].inertia[1] = -1;
     bad[8].softness = 0;
     bad[9].margin = std.math.inf(f32);
+    bad[10].crush_speed = 0;
+    bad[11].crush_speed = nan;
     for (&bad) |*body| {
         try expect(!exports.world_add_body(world, 0, body, &pose));
         try expect(!exports.world_add_loose_body(world, 0, body, &pose));
@@ -637,8 +639,8 @@ test "the C ABI refuses a free body it cannot step, and places it can't take" {
     try expect(world.slots[0] == .open and world.loose[0] == null);
 }
 
-// the hatch with no vehicle and no gravity, turned 10 degrees, flown at 12 m/s along -y into what stands at y = -30:
-// each step it moves, then its contacts are solved
+// the hatch with no vehicle and no gravity, turned and flown into what stands at y = -30: each step it moves, then its
+// contacts are solved
 const Into = union(enum) {
     wall,
     fixed_box, // the slab, moved by no push
@@ -647,10 +649,15 @@ const Into = union(enum) {
 
 const Flight = struct { car: root.body.State, box: root.body.State, car_mass: f32 };
 
-fn flyInto(into: Into) !Flight {
+// along: it travels where it faces, else along -y. crush_speed: the hatch hull's
+const Start = struct { turn_degrees: f32 = 10, speed: f32 = 12, along: bool = false, crush_speed: f32 = std.math.inf(f32), steps: usize = 60 };
+
+fn flyInto(into: Into, start: Start) !Flight {
     var one: sim.Sim = .{};
-    const turn = std.math.degreesToRadians(10.0);
-    var car_state: root.body.State = .{ .position = .{ 0.3, -24, 2 }, .axes = .{ .{ @cos(turn), @sin(turn), 0 }, .{ -@sin(turn), @cos(turn), 0 }, .{ 0, 0, 1 } }, .velocity = .{ 0, -12, 0 }, .angular_velocity = @splat(0) };
+    const turn = std.math.degreesToRadians(start.turn_degrees);
+    const forward = @Vector(3, f32){ @sin(turn), -@cos(turn), 0 };
+    const travel = if (start.along) forward else @Vector(3, f32){ 0, -1, 0 };
+    var car_state: root.body.State = .{ .position = .{ 0.3, -24, 2 }, .axes = .{ .{ @cos(turn), @sin(turn), 0 }, .{ -@sin(turn), @cos(turn), 0 }, .{ 0, 0, 1 } }, .velocity = travel * @as(@Vector(3, f32), @splat(start.speed)), .angular_velocity = @splat(0) };
     var wall = try tarmac(&wall_triangles);
     defer wall.deinit();
     var level_pose = root.contact.still;
@@ -663,13 +670,15 @@ fn flyInto(into: Into) !Flight {
         hull.pieces = &pieces;
         break :blk hull;
     };
-    const car: root.contact.Body = .of(one.car.rigid(), one.car.hull.?, &car_state, .car);
+    var car_hull = one.car.hull.?;
+    car_hull.crush_speed = start.crush_speed;
+    const car: root.contact.Body = .of(one.car.rigid(), car_hull, &car_state, .car);
     const bodies = [2]root.contact.Body{ car, switch (into) {
         .wall => root.contact.levelBody(&level_pose),
         .fixed_box => slabOf(1, box_hull, &box_state).fixed(),
         .box => |mass| slabOf(mass, box_hull, &box_state),
     } };
-    for (0..60) |_| {
+    for (0..start.steps) |_| {
         car_state = root.body.advance(car_state, dt);
         box_state = root.body.advance(box_state, dt);
         var found: [root.contact.max_contacts]root.contact.Pair = undefined;
@@ -692,9 +701,9 @@ fn slabOf(mass: f32, hull: root.chassis.Hull, state: *root.body.State) root.cont
 
 // a static is a body that nothing moves: the same contacts and rows, whatever it is made of
 test "a car hits a wall, a box of the same face that nothing moves and a very heavy one alike" {
-    const wall = (try flyInto(.wall)).car;
-    const fixed_box = (try flyInto(.fixed_box)).car;
-    const heavy_box = (try flyInto(.{ .box = 1e9 })).car;
+    const wall = (try flyInto(.wall, .{})).car;
+    const fixed_box = (try flyInto(.fixed_box, .{})).car;
+    const heavy_box = (try flyInto(.{ .box = 1e9 }, .{})).car;
     try expect(wall.velocity[1] > 0); // it hit and came off
     try expectNear(wall, fixed_box, 0.005); // two triangles against one box: the same face, other pieces
     try expectNear(fixed_box, heavy_box, 1e-4);
@@ -703,12 +712,12 @@ test "a car hits a wall, a box of the same face that nothing moves and a very he
 // one shape, one car, the slab from 1 kg to 1e8 kg: nothing outside pushes, so the two keep the car's momentum; the
 // heavier the slab, the more the car comes back off it, until it comes off as off the wall
 test "a car into the same slab at rising masses keeps its momentum and comes off it more, to the wall's" {
-    const wall = (try flyInto(.wall)).car;
+    const wall = (try flyInto(.wall, .{})).car;
     var last_rebound = -std.math.inf(f32);
     var last_gap = std.math.inf(f32);
     var lightest_speed: f32 = undefined;
     for ([_]f32{ 1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8 }, 0..) |mass, index| {
-        const flight = try flyInto(.{ .box = mass });
+        const flight = try flyInto(.{ .box = mass }, .{});
         const brought = flight.car_mass * 12;
         const momentum = flight.car.velocity * @as(@Vector(3, f32), @splat(flight.car_mass)) + flight.box.velocity * @as(@Vector(3, f32), @splat(mass));
         try expect(@reduce(.Max, @abs(momentum - @Vector(3, f32){ 0, -brought, 0 })) < 1e-4 * brought);
@@ -1369,4 +1378,30 @@ test "the C ABI refuses a hosted car it cannot step, and a state for a slot not 
     try expect(std.mem.eql(u8, std.mem.asBytes(&state), std.mem.asBytes(&pose)));
     try expect(exports.world_remove(&world, 0));
     try expect(!exports.world_set_hosted_state(&world, 0, &pose));
+}
+
+// the heading's angle from +x, counter-clockwise; the hatch faces -y in its body frame
+fn heading(state: root.body.State) f32 {
+    return std.math.atan2(-state.axes[1][1], -state.axes[1][0]);
+}
+
+// 50 mph at 45 degrees to the wall: past its crush speed the front gives way and slides, so the hull is turned along
+// the wall and leaves along it. Rigid, the corner holds the full friction of the hit and the car spins about it
+test "a hard glancing hit past the crush speed slides along the wall; a rigid hull pins its corner and spins" {
+    const crushed = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .crush_speed = 5, .steps = 30 })).car;
+    try expect(@abs(heading(crushed)) < std.math.degreesToRadians(3.0)); // along +x, the wall's way
+    try expect(crushed.velocity[0] > 8);
+    const rigid = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .steps = 30 })).car;
+    try expect(heading(rigid) < std.math.degreesToRadians(-90.0)); // turned the other way, past square to the wall
+}
+
+// 8 m/s at 10 degrees to the wall closes at 1.4 m/s: under the crush speed, the scrape is the rigid one to the bit
+test "a scrape under the crush speed is untouched by it" {
+    const start: Start = .{ .turn_degrees = 80, .speed = 8, .along = true, .steps = 120 };
+    var crushing = start;
+    crushing.crush_speed = 5;
+    const rigid = (try flyInto(.wall, start)).car;
+    const crushed = (try flyInto(.wall, crushing)).car;
+    try expect(@reduce(.Max, @abs(rigid.velocity)) < 7.5); // it rubbed the wall
+    try expect(std.meta.eql(rigid, crushed));
 }

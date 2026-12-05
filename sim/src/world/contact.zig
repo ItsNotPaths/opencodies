@@ -58,7 +58,7 @@ pub const Meets = struct {
 
 // what a contact's second side brings: a body's hull, or the level's surface under the contact. softness: N s/m,
 // infinite for a rigid one
-pub const Surface = struct { friction: f32, softness: f32 };
+pub const Surface = struct { friction: f32, softness: f32, crush_speed: f32 = std.math.inf(f32) };
 pub const track_surface: Surface = .{ .friction = 0.55, .softness = std.math.inf(f32) }; // the D3 track material [measured], as chassis
 
 // the level as a body: no mass, at the world frame and still; its pieces are its track's triangles, each with its
@@ -107,7 +107,7 @@ fn collidePair(body_a: Body, all_a: []const V3, index_a: u16, body_b: Body, all_
     for (body_a.hull.pieces, 0..) |piece_a, piece_index| {
         const corners_a = all_a[at_a..][0..piece_a.len];
         at_a += piece_a.len;
-        var keep: Keep = .{ .out = out, .first = next, .count = next, .first_body = index_a, .second_body = index_b, .piece = @intCast(piece_index), .surface = .{ .friction = body_b.hull.friction, .softness = body_b.hull.softness } };
+        var keep: Keep = .{ .out = out, .first = next, .count = next, .first_body = index_a, .second_body = index_b, .piece = @intCast(piece_index), .surface = .{ .friction = body_b.hull.friction, .softness = body_b.hull.softness, .crush_speed = body_b.hull.crush_speed } };
         var at_b: usize = 0;
         for (body_b.hull.pieces) |piece_b| {
             const corners_b = all_b[at_b..][0..piece_b.len];
@@ -408,7 +408,7 @@ fn signedBy(axis: V3, references: []const V3) V3 {
 }
 
 // a hull from a file that the contacts can take: pieces with corners, max_corners in all, finite values, a positive
-// softness
+// softness and crush speed
 pub fn validHull(hull: chassis.Hull) bool {
     var corners: usize = 0;
     for (hull.pieces) |piece| {
@@ -417,7 +417,7 @@ pub fn validHull(hull: chassis.Hull) bool {
         for (piece) |corner| for (@as([3]f32, corner)) |value| if (!std.math.isFinite(value)) return false;
     }
     const finite = std.math.isFinite(hull.margin) and std.math.isFinite(hull.friction) and std.math.isFinite(hull.softness);
-    return corners > 0 and corners <= max_corners and finite and hull.margin >= 0 and hull.friction >= 0 and hull.softness > 0;
+    return corners > 0 and corners <= max_corners and finite and hull.margin >= 0 and hull.friction >= 0 and hull.softness > 0 and hull.crush_speed > 0; // NaN fails
 }
 
 fn close(kept: []Pair, point: V3) ?*Pair {

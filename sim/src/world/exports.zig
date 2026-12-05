@@ -53,6 +53,7 @@ pub const FreeBody = extern struct {
     margin: f32, // m the shape reaches past its corners
     friction: f32,
     softness: f32, // N s/m: the normal impulse per m of depth a track contact may give
+    crush_speed: f32 = std.math.inf(f32), // m/s closing past which it gives way and slides; infinite: rigid
     pieces: ?[*]const Piece,
     piece_count: u32,
 };
@@ -91,7 +92,7 @@ fn copyBody(given: FreeBody, arena: std.mem.Allocator) !world_model.FreeBody {
     const free_body: world_model.FreeBody = .{
         .mass = given.mass,
         .inertia = given.inertia,
-        .hull = .{ .pieces = pieces, .margin = given.margin, .friction = given.friction, .softness = given.softness },
+        .hull = .{ .pieces = pieces, .margin = given.margin, .friction = given.friction, .softness = given.softness, .crush_speed = given.crush_speed },
     };
     const positive = given.mass > 0 and std.math.isFinite(given.mass) and for (given.inertia) |value| {
         if (!(value > 0 and std.math.isFinite(value))) break false;

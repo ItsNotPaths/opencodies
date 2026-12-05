@@ -21,6 +21,8 @@ pub const Hull = struct {
     friction: f32, // the body material; the track's joins it in a geometric mean
     softness: f32, // N s/m: the normal impulse per m of depth that a contact may give [stub]
     impact_softness: ?[]const f32 = null, // the softness divides by this, by impact speed in steps of 10 mph; null: 1
+    // (hole game-crush-speeds :tags world :sev tune) every game's cars rigid here: a hard glancing hit pins a corner
+    crush_speed: f32 = std.math.inf(f32), // m/s closing past which the body gives way and slides; infinite: rigid
 };
 
 pub const Contact = struct { point: V3, normal: V3, depth: f32, piece: u16 = 0 }; // normal: the way out for the car

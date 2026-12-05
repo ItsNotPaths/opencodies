@@ -211,6 +211,10 @@ const Patch = struct {
         patch.normal = normal;
         patch.speed = dot(normal, body_model.pointVelocity(second.state.*, point) - body_model.pointVelocity(first.state.*, point));
         patch.friction = if (first.kind == .car and second.kind == .car) pair_friction else @sqrt(first.hull.friction * pair.surface.friction);
+        // past the softer side's crush speed its front gives way and slides along: the friction falls as the impact grows,
+        // as a tyre's grip falls past its peak, so a hard hit cannot pin a corner
+        const crush_speed = @min(first.hull.crush_speed, pair.surface.crush_speed);
+        if (patch.speed > crush_speed) patch.friction *= crush_speed / patch.speed;
         patch.rows = .{ .twist(pair, normal), .at(pair, bodies, point, slide), .at(pair, bodies, point, cross(slide, normal)) };
     }
 };
