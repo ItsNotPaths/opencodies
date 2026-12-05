@@ -3,3 +3,4 @@ zig-out/
 runs/
 .venv/
 __pycache__/
+ws.md
