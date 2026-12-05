@@ -28,10 +28,13 @@ World_Link :: struct {
 WORLD_SLOTS :: 64 // the car and the props awake at once
 CAR_SLOT :: 0
 MOST_WORLD_HITS :: 256 // read back a step; the rest do no damage
-// (hole world-hull-values :tags (physics world) :sev tune :needs (car-hull)) the hulls' margin and softness in the world are opencodies' made-up hatch's, not RBR's. Every hull takes friction 1 and every surface its slow hit friction squared (the original rose to the fast one with closing speed: departure, see world_surface), so a hull meets the surface's slow friction (the world's is the geometric mean of the two sides'); the car against a prop meets 1, not the prop's material. A surface that gives (brush) is a soft surface of its stiffness over a step, with no force limit
+// (hole world-hull-values :tags (physics world) :sev tune :needs (car-hull)) the hulls' margin and softness in the world are opencodies' made-up hatch's, not RBR's. Every hull takes friction 1 and every surface its slow hit friction squared (the original rose to the fast one with closing speed: departure, see world_surface), so a hull meets the surface's slow friction (the world's is the geometric mean of the two sides'); the car against a prop meets 1, not the prop's material. A surface that gives (brush) is a soft surface of its stiffness over a step, with no force limit. Every hull's crush speed is one value, tuned on the Xsara
 WORLD_HULL_MARGIN :: 0.03 // m
 WORLD_HULL_SOFTNESS :: 50000.0 // N s/m
 WORLD_HULL_FRICTION :: 1.0
+// past this closing speed a hull's friction falls as a crumpling front's would: a hard glancing hit slides along the
+// wall rather than pinning a corner (departure: the original's rose with closing speed). Tuned on the 45 degree crash
+WORLD_HULL_CRUSH_SPEED :: 5.0 // m/s
 
 // The level's ground, props and the car at its state, in a new world; false, and nothing kept, when the world refuses
 // them.
@@ -186,7 +189,7 @@ free_body :: proc(body: Body, corners: [][3]f32) -> opencodies.Free_Body {
 	piece := new(opencodies.Piece, context.temp_allocator)
 	piece^ = {raw_data(corners), u32(len(corners))}
 	inertia := [3]f32{1 / body.inverse_inertia[0, 0], 1 / body.inverse_inertia[1, 1], 1 / body.inverse_inertia[2, 2]}
-	return {1 / body.inverse_mass, inertia, WORLD_HULL_MARGIN, WORLD_HULL_FRICTION, WORLD_HULL_SOFTNESS, piece, 1}
+	return {1 / body.inverse_mass, inertia, WORLD_HULL_MARGIN, WORLD_HULL_FRICTION, WORLD_HULL_SOFTNESS, WORLD_HULL_CRUSH_SPEED, piece, 1}
 }
 
 @(private = "file")

@@ -36,6 +36,7 @@ Free_Body :: struct {
 	margin:      f32, // m the shape reaches past its corners
 	friction:    f32, // a contact's is the geometric mean of its two sides'
 	softness:    f32, // N s/m, the normal impulse per m of depth a contact may give
+	crush_speed: f32, // m/s closing past which it gives way and slides; infinite: rigid
 	pieces:      [^]Piece,
 	piece_count: u32,
 }
