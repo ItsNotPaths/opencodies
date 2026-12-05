@@ -28,7 +28,7 @@ World_Link :: struct {
 WORLD_SLOTS :: 64 // the car and the props awake at once
 CAR_SLOT :: 0
 MOST_WORLD_HITS :: 256 // read back a step; the rest do no damage
-// (hole world-hull-values :tags (physics world) :sev tune :needs (car-hull)) the hulls' margin and softness in the world are opencodies' made-up hatch's, not RBR's. Every hull takes friction 1 and every surface its hit friction squared (the slow and fast mean), so a hull meets the surface's friction as the original did (the world's is the geometric mean of the two sides'); the car against a prop meets 1, not the prop's material. A surface that gives (brush) is a soft surface of its stiffness over a step, with no force limit
+// (hole world-hull-values :tags (physics world) :sev tune :needs (car-hull)) the hulls' margin and softness in the world are opencodies' made-up hatch's, not RBR's. Every hull takes friction 1 and every surface its slow hit friction squared (the original rose to the fast one with closing speed: departure, see world_surface), so a hull meets the surface's slow friction (the world's is the geometric mean of the two sides'); the car against a prop meets 1, not the prop's material. A surface that gives (brush) is a soft surface of its stiffness over a step, with no force limit
 WORLD_HULL_MARGIN :: 0.03 // m
 WORLD_HULL_SOFTNESS :: 50000.0 // N s/m
 WORLD_HULL_FRICTION :: 1.0
@@ -139,11 +139,13 @@ hand_over_ground :: proc(link: ^World_Link, level: Level) -> bool {
 	return opencodies.world_set_triangles(link.world, raw_data(triangles), u32(len(triangles)), raw_data(surfaces), u32(len(surfaces)))
 }
 
-// A material as the world's hulls meet it: friction squared against their friction of 1; rigid, or soft by its
-// stiffness over a step when it gives.
+// A material as the world's hulls meet it: its slow hit friction squared against their friction of 1; rigid, or soft
+// by its stiffness over a step when it gives. The original's friction rose to its fast value with the closing speed,
+// which held a car's nose to a wall and spun the car round it at any angle; a body sliding on a hard face meets
+// about 0.3 to 0.4, so a glancing hit turns the car along the wall, as barrier crash tests do.
 @(private = "file")
 world_surface :: proc(material: Material) -> opencodies.Level_Surface {
-	friction := 0.5 * (material.impact_friction_slow + material.impact_friction_fast)
+	friction := material.impact_friction_slow
 	softness := math.inf_f32(1) // rigid
 	if give, gives := material.response.(Give); gives do softness = give.stiffness * STEP_TIME
 	return {friction * friction, softness}
