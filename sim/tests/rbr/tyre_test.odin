@@ -2,7 +2,7 @@ package tests
 
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 // tarmac dry, in the range of the shipped tyres
 TARMAC :: sim.Tyre {

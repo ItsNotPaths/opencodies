@@ -1,8 +1,7 @@
 package tests
 
 import "core:testing"
-import importer "../import"
-import sim "../sim"
+import sim "../../rbr"
 
 // A cast in the world reads the ground triangle it struck, though one with no area before it stays out of the world.
 @(test)
@@ -17,8 +16,7 @@ a_world_cast_reads_the_surface_of_the_triangle_it_struck :: proc(test: ^testing.
 	for &cell in maps[1] do cell = 1
 	materials := [2]sim.Material{{kind = .Gravel, response = sim.Bounce{}}, {kind = .Tarmac, response = sim.Bounce{}}}
 	level := sim.Level{ground = ground[:], ground_grid = sim.build_ground_grid(ground[:], context.temp_allocator), surface_maps = maps, materials = materials[:]}
-	hull, problem := importer.import_hull({cube_hull()}, {0, 0, 0}, context.temp_allocator)
-	testing.expect_value(test, problem, "")
+	hull := cube_hull(test, {0.5, 0, 2})
 	car := sim.Car{body = {inverse_mass = 1.0 / 1000, inverse_inertia = matrix[3, 3]f32{0.001, 0, 0, 0, 0.001, 0, 0, 0, 0.001}}, hull = hull}
 	link, started := sim.start_world(car, level, sim.Body_State{position = {0, 0, 50}, orientation = 1}, context.temp_allocator)
 	testing.expect(test, started)

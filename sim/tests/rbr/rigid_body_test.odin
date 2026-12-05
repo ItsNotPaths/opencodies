@@ -3,7 +3,7 @@ package tests
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 BOX :: sim.Body{inverse_mass = 1.0 / 1200, inverse_inertia = matrix[3, 3]f32{1.0 / 400, 0, 0, 0, 1.0 / 1600, 0, 0, 0, 1.0 / 1500}}
 STEP :: f32(1.0 / 400)

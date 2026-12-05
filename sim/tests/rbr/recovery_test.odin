@@ -3,7 +3,7 @@ package tests
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 RECOVERY_STEP :: f32(1.0 / 256)
 WALLS :: sim.Brake_Walls{buffer = 2, factor = 2}

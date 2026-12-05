@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 LOOSE_STEP :: f32(1.0 / 256)
 

@@ -1,8 +1,8 @@
-// opencodies' world through its C ABI (vendor/opencodies, sim/src/world/exports.zig): the level, the props and the car's
+// gravlparty's world through its C ABI (../../src/world/exports.zig): the level, the props and the car's
 // hull meet there. Every call checks its pointers and slots; false: nothing changed.
-package opencodies
+package gravlparty
 
-foreign import world_library "../../vendor/opencodies/sim/zig-out/lib/libsim.a"
+foreign import world_library "../../zig-out/lib/libsim.a"
 
 World :: struct {}
 

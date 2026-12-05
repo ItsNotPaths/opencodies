@@ -3,7 +3,7 @@ package tests
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 PASSENGER_STEP :: f32(1.0 / 256)
 

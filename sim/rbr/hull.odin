@@ -7,6 +7,8 @@ MOST_HULL_POINTS :: 30
 MOST_HULL_TRIANGLES :: 56
 MOST_HULL_EDGES :: 84
 
+HULL_EDGE_ANGLE :: 0.17453293 // rad, faces meeting flatter than this share no edge
+
 // A convex collision hull in its body's frame. Each face winds so (b - a) x (c - a) points out.
 Hull :: struct {
 	points:    [][3]f32,

@@ -1,6 +1,6 @@
 package sim
 
-// (hole prop-bodies :tags (physics world) :sev missing-system :needs (car-hull level-load)) props that move: cones, signs, fences, logs, concrete pigs, as opencodies' world holds them (world_contacts.odin): each rests where the stage put it, static to the car, until a hit wakes it into a slot; awake it falls, meets the ground, the car and the other props, and sleeps again by its body's rule where it settled. The wheels ride on props as on the ground, all but cones and signs (the original's wheel dropped those hits). Not yet: a prop that falls off the level keeps its slot (the world has no lost rule); a hit on a prop that found no slot does no damage (the world's prop-hits). The original's own pass is archived at f4cc706
+// (hole prop-bodies :tags (physics world) :sev missing-system :needs (car-hull)) props that move: cones, signs, fences, logs, concrete pigs, as gravlparty's world holds them (world_contacts.odin): each rests where the stage put it, static to the car, until a hit wakes it into a slot; awake it falls, meets the ground, the car and the other props, and sleeps again by its body's rule where it settled. The wheels ride on props as on the ground, all but cones and signs (the original's wheel dropped those hits). Not yet: a prop that falls off the level keeps its slot (the world has no lost rule); a hit on a prop that found no slot does no damage (the world's prop-hits). The original's own pass is archived at f4cc706
 
 // How a kind of prop moves.
 Prop_Body :: struct {

@@ -62,7 +62,7 @@ brake_wall_push :: proc(walls: Brake_Walls, wall: Brake_Wall_Contact, velocity: 
 }
 
 // The original left out the air's density, so its drag is that of air at 1 kg/m3; the cars were tuned on it.
-// (hole world-tunables :tags (physics world) :sev tune :needs (level-load)) move to the stage's weather
+// (hole world-tunables :tags (physics world) :sev tune) move to the stage's weather
 AIR_DENSITY :: 1.0 // kg/m3
 
 // (hole car-tunables :tags (physics vehicle) :sev tune :needs (car-dataset)) move to the car's data
@@ -84,7 +84,7 @@ air_drag :: proc(drag_area: f32, state: Body_State) -> (force, torque: [3]f32) {
 	return
 }
 
-// (hole world-tunables :tags (physics world) :sev tune :needs (level-load)) move to the level's brake wall zones
+// (hole world-tunables :tags (physics world) :sev tune) move to the level's brake wall zones
 ZONE_FULL_DEPTH :: 1.0 / 3 // share of the zone from which the drag is full
 ZONE_SLOW_DRAG :: 0.3 // share of the load, full from ZONE_SLOW_SPEED
 ZONE_SLOW_SPEED :: 0.5 // m/s

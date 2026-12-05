@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 
 // the gravel and snow maps every car shares

@@ -2,7 +2,7 @@ package tests
 
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 STEERING :: sim.Steering{lock = 2.35, rack_ratio = 0.04}
 STEERING_STEP :: f32(1.0 / 256)

@@ -3,7 +3,7 @@ package tests
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 // a front left strut from the shipped data
 FRONT_LEFT :: sim.Suspension {

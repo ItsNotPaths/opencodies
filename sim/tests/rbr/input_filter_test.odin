@@ -2,7 +2,7 @@ package tests
 
 import "core:math/linalg"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 @(test)
 stick_lock_fades_with_speed :: proc(test: ^testing.T) {

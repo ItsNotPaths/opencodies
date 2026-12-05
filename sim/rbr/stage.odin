@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole stage :tags (physics world) :sev unchecked :needs (level-load)) route spline, stage clock, stuck sampling and the brake wall point test, ported; walls are not solid: the step reports the car's centre crossing a wall's barrier edge outward or entering a penetration quad (only the practice stages have them), and the host decides; the go comes 15 s after the world starts unless the host sets it; ledger: ledger/stage.txt
+// (hole stage :tags (physics world) :sev unchecked) route spline, stage clock, stuck sampling and the brake wall point test, ported; walls are not solid: the step reports the car's centre crossing a wall's barrier edge outward or entering a penetration quad (only the practice stages have them), and the host decides; the go comes 15 s after the world starts unless the host sets it; ledger: ledger/stage.txt
 
 // The road's centre line as control points one progress unit apart. A progress is the index of the control point
 // at or behind the car plus the Hermite parameter into the next segment. The level gives at least 2 points.

@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 // a front corner in the range of the shipped cars
 CORNER :: sim.Spring_Damper {

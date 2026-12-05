@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 Damaged :: struct {
 	engine:     sim.Engine_Health,

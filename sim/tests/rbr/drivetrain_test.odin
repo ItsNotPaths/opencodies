@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 // the Xsara on gravel
 xsara_drivetrain :: proc() -> sim.Drivetrain {

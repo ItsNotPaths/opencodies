@@ -2,7 +2,7 @@ package tests
 
 import "core:math"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 AXIS :: [4]f32{0, 150000, 300000, 500000}
 VALUES :: [4]f32{0.5, 1, 0.8, 0.2}

@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 // a straight road along x, a control point every 2 m
 straight_route :: proc() -> [11]sim.Route_Point {

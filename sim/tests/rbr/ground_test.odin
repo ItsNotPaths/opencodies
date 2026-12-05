@@ -1,7 +1,7 @@
 package tests
 
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 @(test)
 ground_hit_reads_both_surfaces_and_the_blend :: proc(test: ^testing.T) {

@@ -2,7 +2,7 @@ package sim
 
 import "core:math/linalg"
 
-// (hole soft-volumes :tags (physics world) :sev unchecked :needs (level-load prop-bodies)) the stage's soft boxes and spheres (snow walls, bushes, the spectator areas) against the car's probe box every step, at most 8 touches. A box pushes the car out along the line from its centre, up to SOFT_PUSH by the probe's half sizes and the overlap; a sphere has no weight, so no push; every touch also pushes from the touch toward the car's centre by its distance. A spectator area the car enters is reported and the host decides (the original froze the car and put it back on the road after 0.5 s). guess: the probe box is the hull's bounding box; a box touch is at the probe's centre and its fraction the overlap over the probe's width along the least axis; both forces act through the car's centre
+// (hole soft-volumes :tags (physics world) :sev unchecked :needs (prop-bodies)) the stage's soft boxes and spheres (snow walls, bushes, the spectator areas) against the car's probe box every step, at most 8 touches. A box pushes the car out along the line from its centre, up to SOFT_PUSH by the probe's half sizes and the overlap; a sphere has no weight, so no push; every touch also pushes from the touch toward the car's centre by its distance. A spectator area the car enters is reported and the host decides (the original froze the car and put it back on the road after 0.5 s). guess: the probe box is the hull's bounding box; a box touch is at the probe's centre and its fraction the overlap over the probe's width along the least axis; both forces act through the car's centre
 
 SOFT_PUSH :: 5000 // N at full weight
 SOFT_CENTRING :: 50 // N per m from the car's centre to the touch

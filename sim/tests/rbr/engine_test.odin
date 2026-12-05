@@ -2,7 +2,7 @@ package tests
 
 import "core:math"
 import "core:testing"
-import sim "../sim"
+import sim "../../rbr"
 
 RPM :: math.PI / 30
 
