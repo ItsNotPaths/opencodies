@@ -15,14 +15,16 @@ const toWorld = vec.toWorld;
 
 pub const Piece = []const V3; // the corners of a convex shape, body frame
 
+// (hole crush-speed :tags world :sev tune) one value for every game's hulls, tuned on RBR's Xsara at 50 mph and 45 degrees
+pub const default_crush_speed = 5.0; // m/s
+
 pub const Hull = struct {
     pieces: []const Piece,
     margin: f32, // m the shapes reach past their corners
     friction: f32, // the body material; the track's joins it in a geometric mean
     softness: f32, // N s/m: the normal impulse per m of depth that a contact may give [stub]
     impact_softness: ?[]const f32 = null, // the softness divides by this, by impact speed in steps of 10 mph; null: 1
-    // (hole game-crush-speeds :tags world :sev tune) every game's cars rigid here: a hard glancing hit pins a corner
-    crush_speed: f32 = std.math.inf(f32), // m/s closing past which the body gives way and slides; infinite: rigid
+    crush_speed: f32 = default_crush_speed, // m/s closing past which the body gives way and slides; infinite: rigid
 };
 
 pub const Contact = struct { point: V3, normal: V3, depth: f32, piece: u16 = 0 }; // normal: the way out for the car

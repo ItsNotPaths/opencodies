@@ -53,7 +53,7 @@ pub const FreeBody = extern struct {
     margin: f32, // m the shape reaches past its corners
     friction: f32,
     softness: f32, // N s/m: the normal impulse per m of depth a track contact may give
-    crush_speed: f32 = std.math.inf(f32), // m/s closing past which it gives way and slides; infinite: rigid
+    crush_speed: f32 = chassis.default_crush_speed, // m/s closing past which it gives way and slides; infinite: rigid
     pieces: ?[*]const Piece,
     piece_count: u32,
 };

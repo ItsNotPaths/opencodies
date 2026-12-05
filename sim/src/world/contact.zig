@@ -63,7 +63,7 @@ pub const track_surface: Surface = .{ .friction = 0.55, .softness = std.math.inf
 
 // the level as a body: no mass, at the world frame and still; its pieces are its track's triangles, each with its
 // surface
-pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = track_surface.friction, .softness = track_surface.softness };
+pub const level_hull: chassis.Hull = .{ .pieces = &.{}, .margin = chassis.track_margin, .friction = track_surface.friction, .softness = track_surface.softness, .crush_speed = std.math.inf(f32) };
 pub const still: body_model.State = .{ .position = splat(0), .axes = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .velocity = splat(0), .angular_velocity = splat(0) };
 
 pub fn levelBody(state: *body_model.State) Body {

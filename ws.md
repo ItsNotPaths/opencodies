@@ -122,10 +122,13 @@ Order: pair-phase golden (done), then the shared module with car pairs on it (do
 `contact.collideTrack`; the thin post tests in `tests/d3.zig`), then the world and its ABI (done: `world/world.zig`, `world/exports.zig`), then free bodies
 (done: `World.stepLoose`, `contact.collideMoving`; tests in `tests/world.zig`).
 
-Planned (user, 2026-12-04, from rb-rowser, the RBR port in Odin that moves here once done; not built): RBR runs in
+Planned (user, 2026-12-04, from rb-rowser, the RBR port in Odin; it moves here as Odin, linking this world through its
+C ABI, none of it ported to Zig): RBR runs in
 this world shape too, so one architecture serves both. RBR's stage props are real free bodies in rollback (but
 cones and signs, loose: below), and cars may collide for D3-style modes later. No web build is aimed for now: native games from the sims.
 
+- The world is an optional module (user, 2026-12-04): a sim may keep its own collision; one that takes the world takes
+  all of it. RBR takes it in place of its own.
 - The slot count is each sim's own: 16 here, 64 for RBR (done, above). Slots hold cars and awake free bodies.
 - The sim may fill a slot itself: a level prop wakes into one when a contact impulse in the deterministic solve
   reaches it, on every peer at the same step, and leaves when it sleeps. The snapshot records each slot's occupant
@@ -146,12 +149,9 @@ cones and signs, loose: below), and cars may collide for D3-style modes later. N
   cost nothing in it. A restore may swap a slot between open and a prop, never a car or solid body's; it refuses a
   prop past the props or named twice, and changes nothing when it refuses. A rollback crosses wakes and sleeps.
 - Sleeping props and statics are level data with inverse mass 0 and cost nothing a step.
-- Props meet each other (a hit prop wakes the next). rb-rowser does this for now with its own pass: a separating
-  axis overlap of two convex hulls (face normals and edge crossings, the least overlap as the way out), one impulse
-  and a push apart per pair. When rb-rowser moves in, its pairs move onto this world's contacts and solver.
+- Props meet each other (a hit prop wakes the next), through this world's contacts and solver.
 - Shared code stays Zig (user, 2026-12-04): whatever rb-rowser takes from this world (loose bodies, contacts,
-  solver) it links as this Zig through the C ABI, never a copy redone in Odin, so the move is a copy. rb-rowser's own
-  Odin prop pass is to be folded into this world in a cleanliness pass over both prop and physics codes.
+  solver) it links as this Zig through the C ABI, never a copy redone in Odin.
 - Bodies the wheels go through (RBR's cones and signs, VerySoft) are loose, not in rollback: the car pushes them,
   they never push it. Every other RBR prop stays solid and in rollback.
 - Planned, not soon: Box3D (C, MIT, deterministic across platforms and thread counts) as the loose world, the cars
@@ -199,24 +199,24 @@ redone per game.
   its own integrator. The world never pushes gravity on it or moves it; it is in the snapshot by its body state, the
   rest of its vehicle is the host's to keep. A prop kind says whether casts stand on it (`ground`): RBR's cones and
   signs are no ground, as its VerySoft, read only by the wheel probes; the hull still meets them.
-- RBR's own crash code is kept, for players who want the original's exact crashes: at the move it is ported to Zig
-  as a frozen path, as FH keeps `shared/chassis.zig`, chosen per match as "original crashes" (single player: it
-  does not mix with the world's pairs). Until then it lives in rb-rowser (`sim/hull_contact.odin`, `sim/props.odin`
-  at commit dab28d3).
+- RBR's own crash code is archived, not ported (user, 2026-12-04): rb-rowser takes this world in its place. It stays
+  in rb-rowser's history (`sim/hull_contact.odin`, `sim/props.odin` at commit f4cc706, before their removal).
 - Crush as grip (done 2026-12-04, user): a hull has a crush speed, m/s closing past which its front gives way and
   slides. Past the softer side's crush speed a patch's friction falls as crush speed over closing speed, as a tyre's
   grip falls past its peak, so a hard hit cannot pin a corner and spin the car about it. Under it nothing changes,
-  to the bit. Rigid (infinite) by default, so D3, DR1 and FH keep their bits (`game-crush-speeds`); the level is
-  rigid. No crush of the shape itself: the contact does not move in from the corner. Tests: the hatch at 50 mph and
-  45 degrees to a wall leaves along it with crush speed 5 m/s and spins past square without; a 10 degree scrape at
-  8 m/s is the rigid one to the bit.
+  to the bit. Every hull takes 5 m/s unless it is given its own (`crush-speed`, infinite: rigid); the level is
+  rigid. The scripted runs keep their bits: no hull in them slides on a hard hit. The car pair test measures the
+  overlap after the pair solve, as drawn: at 400 km/h closing, the vehicle steps leave 0.15 m that the solve clears.
+  No crush of the shape itself: the contact does not move in from the corner. Tests: the hatch at 50 mph and
+  45 degrees to a wall leaves along it and, rigid, spins past square; a 10 degree scrape at 8 m/s is the rigid one
+  to the bit.
 - The wall-against-box test (`tests/world.zig`): the hatch flown into a wall of two triangles and into a box of
   the same face with inverse mass 0 end within 5 mm and 5 mm/s; the fixed box and a 1e9 kg box within 0.1 mm.
   Bit-equal is not asked (user: practically the same): a wall and a box are other pieces.
 
 Order: `static-as-body` with its test (done), and `hit-point`, `collision-kinds` (done); then `slot-count` (done),
 `level-props` (done), `prop-restore` (done); then the entries rb-rowser needs (`level-from-triangles`, `wheel-cast`, the hosted car: done); then
-rb-rowser links the world, its Odin hull and prop pass kept beside it behind a runtime toggle for now (user); `loose-props` and Box3D last.
+rb-rowser links the world (done), its Odin hull and prop pass archived (user); `loose-props` and Box3D last.
 
 <!-- (skeleton :tags (world)) -->
 
@@ -228,8 +228,8 @@ _5 holes, 5 marks, 5 ready. Generated by `swiss sync`; edits inside this block a
   - [sim/src/world/world.zig:30](sim/src/world/world.zig#L30) · missing-system · 16 loose places; RBR's cones and signs run to hundreds a stage: loose props asleep in the level, waking into a place, as the solid ones
 - **prop-hits** · world · ready
   - [sim/src/world/world.zig:563](sim/src/world/world.zig#L563) · missing-system · a hit on a sleeping prop that found no slot open is not kept; damage reads none
-- **game-crush-speeds** · world · ready
-  - [sim/src/shared/chassis.zig:24](sim/src/shared/chassis.zig#L24) · tune · every game's cars rigid here: a hard glancing hit pins a corner
+- **crush-speed** · world · ready
+  - [sim/src/shared/chassis.zig:18](sim/src/shared/chassis.zig#L18) · tune · one value for every game's hulls, tuned on RBR's Xsara at 50 mph and 45 degrees
 - **stack-creep** · world · ready
   - [sim/src/world/contact.zig:293](sim/src/world/contact.zig#L293) · tune · a stack of two moving bodies holds but walks, about 5 mm/s: the lower one
 

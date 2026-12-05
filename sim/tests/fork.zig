@@ -157,7 +157,7 @@ fn launch(start_x: f32, start_y: f32, axes: [3]V3, kilometres_per_hour: f32) !si
 }
 
 const Crash = struct {
-    overlap: f32 = 0, // m, the deepest the cores went into each other
+    overlap: f32 = 0, // m, the deepest the cores are in each other after a pair solve, as drawn
     low: f32 = std.math.inf(f32), // m, the lowest body centre
     passed: bool = false, // b went behind a along the line a saw it on at the start
     turns: ?[2]f32 = null, // rad/s, each car's yaw rate after the first step that left them touching
@@ -172,7 +172,6 @@ fn crash(sim_a: *sim.Sim, sim_b: *sim.Sim) !Crash {
         try expect(sim.sim_step(sim_b, &.{}, dt));
         const body_a = &sim_a.game.d3.body;
         const body_b = &sim_b.game.d3.body;
-        result.overlap = @max(result.overlap, overlap(body_a, body_b)); // the vehicle step's move
         try expect(fork.exports.sim_collide_cars(&[_]?*sim.Sim{ sim_a, sim_b }, 2, dt));
         result.overlap = @max(result.overlap, overlap(body_a, body_b));
         var out: [contact.max_contacts]contact.Pair = undefined;

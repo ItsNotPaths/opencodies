@@ -650,7 +650,7 @@ const Into = union(enum) {
 const Flight = struct { car: root.body.State, box: root.body.State, car_mass: f32 };
 
 // along: it travels where it faces, else along -y. crush_speed: the hatch hull's
-const Start = struct { turn_degrees: f32 = 10, speed: f32 = 12, along: bool = false, crush_speed: f32 = std.math.inf(f32), steps: usize = 60 };
+const Start = struct { turn_degrees: f32 = 10, speed: f32 = 12, along: bool = false, crush_speed: f32 = root.chassis.default_crush_speed, steps: usize = 60 };
 
 fn flyInto(into: Into, start: Start) !Flight {
     var one: sim.Sim = .{};
@@ -1388,20 +1388,20 @@ fn heading(state: root.body.State) f32 {
 // 50 mph at 45 degrees to the wall: past its crush speed the front gives way and slides, so the hull is turned along
 // the wall and leaves along it. Rigid, the corner holds the full friction of the hit and the car spins about it
 test "a hard glancing hit past the crush speed slides along the wall; a rigid hull pins its corner and spins" {
-    const crushed = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .crush_speed = 5, .steps = 30 })).car;
+    const crushed = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .steps = 30 })).car;
     try expect(@abs(heading(crushed)) < std.math.degreesToRadians(3.0)); // along +x, the wall's way
     try expect(crushed.velocity[0] > 8);
-    const rigid = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .steps = 30 })).car;
+    const rigid = (try flyInto(.wall, .{ .turn_degrees = 45, .speed = 22.4, .along = true, .crush_speed = std.math.inf(f32), .steps = 30 })).car;
     try expect(heading(rigid) < std.math.degreesToRadians(-90.0)); // turned the other way, past square to the wall
 }
 
 // 8 m/s at 10 degrees to the wall closes at 1.4 m/s: under the crush speed, the scrape is the rigid one to the bit
 test "a scrape under the crush speed is untouched by it" {
     const start: Start = .{ .turn_degrees = 80, .speed = 8, .along = true, .steps = 120 };
-    var crushing = start;
-    crushing.crush_speed = 5;
-    const rigid = (try flyInto(.wall, start)).car;
-    const crushed = (try flyInto(.wall, crushing)).car;
+    var rigid_start = start;
+    rigid_start.crush_speed = std.math.inf(f32);
+    const rigid = (try flyInto(.wall, rigid_start)).car;
+    const crushed = (try flyInto(.wall, start)).car;
     try expect(@reduce(.Max, @abs(rigid.velocity)) < 7.5); // it rubbed the wall
     try expect(std.meta.eql(rigid, crushed));
 }
